@@ -51,6 +51,22 @@ test "OCS and OCP have deterministic minimal integer encodings" {
     }
 }
 
+test "a proof file cannot introduce constants, holes or trailing declarations" {
+    let m = nat_claim()
+    let payloads: Vec<Vec<u8>> = [[1,1,5,25], [1,0], [1,1,5,1,0], [1,1,7,0]]
+    let huge: Vec<u8> = [1]
+    bind.Pack.pack(MAX_SOURCE + 1, mut huge.items)
+    payloads.push(move huge)
+    for payload in payloads {
+        let bytes = reframe(m,payload.view_of())?
+        assert (try decode_proofs(m,bytes.view_of())) is .Err(_)
+    }
+    let proof = m.certificate([Terms { nodes: [.Const(.Zero)] }])?
+    for n in 0..proof.len() {
+        assert (try decode_proofs(m,proof.view_of()[0..n])) is .Err(_)
+    }
+}
+
 test "statement names exclude control characters, invalid bytes and duplicate labels" {
     let m = nat_claim()
     let spec = m.encode()?
@@ -91,7 +107,6 @@ test "the maximum encodings and full transparent prefix leave room for conversio
     let declaration = bind.varint_len(MAX_LABEL) + MAX_LABEL + 2 * size + 1
     assert header + MAX_DECLARATIONS * declaration + nodes <= MAX_FRAME
     assert header + 64 + MAX_DECLARATIONS * size + nodes <= MAX_FRAME
-    assert 4 + size + MAX_SOURCE * wide.len() <= 131072
     assert MAX_NODES <= max.to_u64()
     let base = signature().terms.nodes.len() + MAX_MODULE_NODES
     assert base + 3 * MAX_SOURCE <= MAX_NODES

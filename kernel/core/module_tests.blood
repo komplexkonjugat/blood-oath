@@ -59,7 +59,10 @@ test "no circular imports, free globals, unproved assumptions or extra proofs" {
     let nat = Terms { nodes: [.Const(.Nat)] }
     let self_ref = Terms { nodes: [.Global(0)] }
     assert (try check(nat, self_ref)) is .Err(.Unbound)
-    assert (try replay(nat, self_ref.encode().view_of())) is .Err(.Unbound)
+    let one = Module { entries: [Declaration { name: "self", statement: nat.clone() }] }
+    let cyclic = one.certificate([self_ref.clone()])?
+    let restored = decode_proofs(one, cyclic.view_of())?
+    assert (try check_module(one, restored)) is .Err(Rejection { slot: 0, reason: .Unbound })
     assert (try check_module(m, [])) is .Err(Rejection { slot: 1, reason: .Malformed })
     let r = reflexive_zero()
     assert (try check_module(m, [r.clone()])) is .Err(Rejection { slot: 2, reason: .Malformed })

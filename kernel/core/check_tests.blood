@@ -22,26 +22,6 @@ test "predicative universes and independent statements" {
     assert (try check(nat, Terms { nodes: [.Var(0)] })) is .Err(.Unbound)
 }
 
-test "a proof file cannot introduce constants, holes or trailing declarations" {
-    let nat = Terms { nodes: [.Const(.Nat)] }
-    let zero = Terms { nodes: [.Const(.Zero)] }
-    let bytes = zero.encode()
-    replay(nat, bytes.view_of())?
-    for n in 0..bytes.len() {
-        assert (try replay(nat, bytes.view_of()[0..n])) is .Err(.Malformed)
-    }
-    bytes.push(0)
-    assert (try replay(nat, bytes.view_of())) is .Err(.Malformed)
-    let invalid = zero.encode()
-    invalid[invalid.len() - 1] = 25 // one past the last built-in primitive
-    assert (try replay(nat, invalid.view_of())) is .Err(.Malformed)
-    let blank = Terms {}.encode()
-    assert (try replay(nat, blank.view_of())) is .Err(.Malformed)
-    let huge: Vec<u8> = [79, 67, 84, 1]
-    bind.Pack.pack(MAX_SOURCE + 1, mut huge.items)
-    assert (try replay(nat, huge.view_of())) is .Err(.Limit)
-}
-
 test "type checking refuses to guess when conversion fuel runs out" {
     let k = Kernel { sig: signature(), fuel: 1 }
     let x = k.emit(.Const(.Zero))?

@@ -53,31 +53,3 @@ pub fn Terms.lam(mut g: Terms, domains: Vec<u32>, body: u32) -> u32 {
     for i in 0..domains.len() { result = g.add(.Lam { domain: domains[domains.len() - 1 - i], body: result }) }
     result
 }
-
-/// A versioned table containing only the proof. A consumer supplies the
-/// expected type independently. In particular there is no definitions table.
-pub fn Terms.encode(g: Terms) -> Vec<u8> {
-    let bytes: Vec<u8> = [79, 67, 84, 1] // OCT, version 1
-    bind.Pack.pack(g, mut bytes.items)
-    bytes
-}
-
-/// Read a flat table with a fixed maximum length before allocating any
-/// nodes. Reject trailing bytes and unknown tags as well as truncation.
-pub fn replay(statement: Terms, bytes: [u8]) fails { Refusal } {
-    let reader = bind.reader_with_limit(bytes, 131072) ?? fail Refusal.Limit
-    let proof = Terms {}
-    try {
-        bind.expect_header(bytes, mut reader, "OCT", 1)?
-        let count = bind.Pack.unpack<u64>(bytes, mut reader)?
-        if count > MAX_SOURCE { fail Refusal.Limit }
-        for _i in 0..count {
-            proof.nodes.push(bind.Pack.unpack<Node>(bytes, mut reader)?)
-        }
-        bind.finished(bytes, reader)?
-    } catch {
-        std.Malformed { .. } => fail Refusal.Malformed
-        _ => ?
-    }
-    check(statement, proof)?
-}

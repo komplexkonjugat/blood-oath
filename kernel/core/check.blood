@@ -116,14 +116,3 @@ fn Kernel.infer(mut k: Kernel, expr: u32, depth: u64) -> u32 fails { Refusal } {
         }
     }
 }
-
-/// Successful return means `statement` is a type and `proof` inhabits it.
-/// Resource exhaustion always refuses, including during conversion.
-pub fn check(statement: Terms, proof: Terms) fails { Refusal } {
-    let k = Kernel { sig: signature() }
-    let expected = k.load(statement)?
-    let term = k.load(proof)?
-    let _ = k.sort(expected, 0)?
-    let actual = k.infer(term, 0)?
-    k.equal(actual, expected, 0)?
-}
