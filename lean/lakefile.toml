@@ -8,3 +8,7 @@ name = "Oath"
 [[lean_exe]]
 name = "oath-replay"
 root = "Main"
+
+[[lean_exe]]
+name = "oath-tests"
+root = "Tests"

@@ -1,0 +1,57 @@
+name: Independent core certification
+
+on:
+  pull_request:
+  push:
+    branches: [main, unified-core-lean]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  certify:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Install pinned Lean
+        run: |
+          test "$(cat lean/lean-toolchain)" = leanprover/lean4:v4.37.1
+          cd "$RUNNER_TEMP"
+          curl --proto '=https' -fsSL --retry 3 --max-time 700 -o lean.tar.zst \
+            https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-linux.tar.zst
+          echo 'dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1  lean.tar.zst' | sha256sum -c -
+          tar --zstd -xf lean.tar.zst
+          echo "$RUNNER_TEMP/lean-4.37.1-linux/bin" >> "$GITHUB_PATH"
+      - name: Build, audit and test without Blood
+        working-directory: lean
+        run: |
+          lake build
+          lake env lean Audit.lean
+          lake exe oath-tests
+      - name: Generate the release pairs with Blood 0.0.19
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang-21 lld-21 libclang-rt-21-dev
+          curl --proto '=https' -fsSL --retry 3 --max-time 600 -o "$RUNNER_TEMP/blood.tar.gz" \
+            https://github.com/anomalyco/blood/releases/download/v0.0.19/blood-0.0.19-linux-x86_64.tar.gz
+          echo "1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/blood"
+          tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
+          export PATH="$RUNNER_TEMP/blood:/usr/lib/llvm-21/bin:$PATH"
+          blood run integration/build.blood -- --dist
+          tar -xzf build/blood-oath-*.tar.gz -C build blood-oath/proofs
+          cd build/blood-oath
+          sha256sum -c ../../integration/proofs.sha256
+      - name: Cross-check real and forged pairs and kernel-check paths
+        working-directory: lean
+        run: |
+          export OATH_PROOFS="$PWD/../build/blood-oath/proofs"
+          lake exe oath-tests "$OATH_PROOFS" ../build/bin/blood-oath
+          lake env lean -s 65536 KernelReplay.lean
+          for name in paths sorting search index; do
+            .lake/build/bin/oath-replay "$OATH_PROOFS/$name.ocs" "$OATH_PROOFS/$name.ocp"
+          done
