@@ -1,11 +1,11 @@
 namespace oath
 
-fn verified(p: Program) -> Verdict fails { Problem } {
-    let bytes = generate(p, oath.kernel.MAX_ROWS)?
-    replay(p, bytes.view_of())?
+fn verified(p: Program) -> Verdict needs { std.sys.Fs } fails { Problem } {
+    let e = generate(p,MAX_SEARCH)?
+    replay(p,e)?
 }
 
-fn refutation(p: Program) -> Violation fails { Problem } {
+fn refutation(p: Program) -> Violation needs { std.sys.Fs } fails { Problem } {
     let verdict = verified(p)?
     let .Refuted(v) = verdict else { fail Problem { why: "expected a refutation" } }
     v
@@ -13,9 +13,10 @@ fn refutation(p: Program) -> Violation fails { Problem } {
 
 test "only one complete claim for the selected subject fits an evidence file" {
     let subject = blood.zero_hash()
-    let bytes = encode(subject, move Claim.Violation(7))
-    assert std.bytes.eq(bytes.view_of()[0..FORMAT.len], FORMAT)
-    assert decode(subject, bytes.view_of())? is .Violation(7)
+    let bytes = encode(subject,move Claim.Violation([7]))
+    assert std.bytes.eq(bytes.view_of()[0..VIOLATION.len],VIOLATION)
+    let .Violation(xs) = decode(subject,bytes.view_of())? else { assert false; return }
+    assert xs == [7u64]
     for n in 0..bytes.len() {
         assert (try decode(subject, bytes.view_of()[0..n])) is .Err(_)
     }
@@ -24,21 +25,36 @@ test "only one complete claim for the selected subject fits an evidence file" {
     assert format.why.contains("format")
 
     // Checksums only catch damage. Even correctly checksummed claims must
-    // respect the subject, discriminants, row limits and end of the record.
+    // respect the subject, discriminants, lengths and end of the record.
     let wrong = blood.digest("oath.test.v1", "another subject")
-    let claims: Vec<Vec<u8>> = [[2], [1], [1, 7, 0], [1, 7, 1, 8], [0]]
-    bind.Pack.pack(oath.kernel.MAX_ROWS + 1, mut claims[4].items)
+    let claims: Vec<Vec<u8>> = [[2,0],[1,0],[0,1,7,0],[0,1,7,1,8],[0]]
+    bind.Pack.pack(MAX_SEARCH + 1,mut claims[4].items)
     for claim in claims {
-        let file = std.bytes.of_str(FORMAT)
+        let file = std.bytes.of_str(VIOLATION)
         for byte in blood.hash_to_bytes(subject) { file.push(byte) }
         for byte in claim { file.push(byte) }
-        let sum = blood.digest("oath.evidence.v1", file.view_of())
-        for byte in blood.hash_to_bytes(sum) { file.push(byte) }
+        let sum = std.crypto.sha256(file.view_of())
+        for byte in sum { file.push(byte) }
         let .Err(mismatch) = (try decode(wrong, file.view_of())) else { assert false; return }
         assert mismatch.why.contains("does not match")
         let .Err(problem) = (try decode(subject, file.view_of())) else { assert false; return }
         assert problem.why.contains("malformed evidence")
     }
+}
+
+test "a checksummed legacy diagram cannot prove a zero-input function" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let p = compile("fn f() {}","f")?
+    // The old Total tag, two empty tables and witness 0 sufficed for
+    // safe = normal = true with no inputs. Give it today's subject too.
+    let bytes = std.bytes.of_str("OATH1")
+    for b in blood.hash_to_bytes(p.key) { bytes.push(b) }
+    for _i in 0..4 { bytes.push(0) }
+    let sum = blood.digest("oath.evidence.v1",bytes.view_of())
+    for b in blood.hash_to_bytes(sum) { bytes.push(b) }
+    let modern = generate(p,MAX_SEARCH)?
+    assert replay(p,modern)? is .Proved
+    assert (try replay(p,Evidence { body: bytes.clone() })) is .Err(Problem { why: "unrecognized counterexample format" })
+    assert (try replay(p,Evidence { spec: modern.spec, body: bytes })) is .Err(_)
 }
 
 test "a witness identifies the overflowing expression" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
@@ -72,35 +88,48 @@ test "false postcondition with no normal return" provide { std.os.Libc, std.sys.
 
 test "damaged, incomplete and wrong-subject evidence is inconclusive" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let p = compile(midpoint_source("lo", "lo < hi", ""), "demo.midpoint")?
-    let bytes = generate(p, oath.kernel.MAX_ROWS)?
-    assert replay(p, bytes.view_of())? is .Proved { .. }
+    let e = generate(p,MAX_SEARCH)?
+    assert replay(p,e)? is .Proved { .. }
     let changed = compile(midpoint_source("lo", "lo < hi", EXACT), "demo.midpoint")?
-    assert (try replay(changed, bytes.view_of())) is .Err(_)
+    assert (try replay(changed,e)) is .Err(_)
     let different = compile(midpoint_source(SAFE, "lo < hi", ""), "demo.midpoint")?
-    assert (try replay(different, bytes.view_of())) is .Err(_)
-    let .Total(proof) = decode(p.key, bytes.view_of())? else { assert false; return }
-    proof.steps = []
-    let forged = encode(p.key, move Claim.Total(move proof))
-    assert (try replay(p, forged.view_of())) is .Err(_)
-    let truncated = bytes.view_of()[0..bytes.len() - 1]
-    assert (try replay(p, truncated)) is .Err(_)
-    bytes[10] = bytes[10] ^ 1
-    assert (try replay(p, bytes.view_of())) is .Err(_)
-    let false_witness = encode(p.key, move Claim.Violation(0))
-    assert (try replay(p, false_witness.view_of())) is .Err(_)
+    assert (try replay(different,e)) is .Err(_)
+    let m = oath.core.decode_module(e.spec.view_of())?
+    let forged = Evidence { spec: e.spec.clone(), body: m.certificate([])? }
+    assert (try replay(p,forged)) is .Err(_)
+    let damaged = e.clone()
+    damaged.body[10] = damaged.body[10] ^ 1
+    assert (try replay(p,damaged)) is .Err(_)
+    let n = e.body.len()-1
+    e.body.truncate(n)
+    assert (try replay(p,e)) is .Err(_)
+    let invalid: Vec<Vec<u64>> = [[0,0],[0,1],[0,256],[0]]
+    for input in invalid {
+        let fake = Evidence { body: encode(p.key,move Claim.Violation(input.clone())) }
+        assert (try replay(p,fake)) is .Err(_)
+    }
+}
+
+/// Keep every old proof term but recompute the new statements, full
+/// subject label, OCS digest and OCP checksum.
+fn rebind(p: Program, e: Evidence) -> Evidence fails { Problem, oath.core.BadFrame } {
+    let old = oath.core.decode_module(e.spec.view_of())?
+    let proofs = proof_tables(old,e.body.view_of())?
+    let base = prefix(e.spec.view_of())?
+    let goal = reconstruct(p,trace(p)?,move base)?
+    Evidence { spec: goal.spec.encode()?, body: goal.spec.certificate(proofs)? }
 }
 
 test "a singleton proof cannot transfer to the original contract" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let p = compile(midpoint_source("lo", "lo < hi && hi - lo == 1", EXACT), "demo.midpoint")?
-    let bytes = generate(p, oath.kernel.MAX_ROWS)?
-    let .Proved { admitted, .. } = replay(p, bytes.view_of())? else { assert false; return }
-    assert admitted == 255
+    let e = generate(p,MAX_SEARCH)?
+    let .Proved { admitted, .. } = replay(p,e)? else { assert false; return }
+    assert admitted == "255"
     let wide = compile(midpoint_source("lo", "lo < hi", EXACT), "demo.midpoint")?
-    assert (try replay(wide, bytes.view_of())) is .Err(_)
+    assert (try replay(wide,e)) is .Err(_)
     // Even replacing the subject digest cannot change the goal the kernel sees.
-    let claim = decode(p.key, bytes.view_of())?
-    let forged = encode(wide.key, move claim)
-    assert (try replay(wide, forged.view_of())) is .Err(_)
+    let forged = rebind(wide,e)?
+    assert (try replay(wide,forged)) is .Err(_)
     assert refutation(wide)?.trap == "ensures_violation"
 }
 
@@ -110,11 +139,11 @@ test "a linked signature change invalidates evidence even with the same entry an
     let q = compile("${lead}fn equal(n: u16) -> bool { n == 7 }", "call")?
     assert p.sources.len() == 2 && q.sources.len() == 2
     assert p.sources[0].text == q.sources[0].text && p.bir != q.bir && p.key != q.key
-    let evidence = generate(p, oath.kernel.MAX_ROWS)?
-    assert replay(p, evidence.view_of())? is .Proved { admitted: 1, .. }
-    let .Err(problem) = try replay(q, evidence.view_of()) else { assert false; return }
+    let evidence = generate(p,MAX_SEARCH)?
+    assert replay(p,evidence)? is .Proved { admitted: "1", .. }
+    let .Err(problem) = try replay(q,evidence) else { assert false; return }
     assert problem.why.contains("does not match")
-    assert verified(q)? is .Proved { admitted: 1, .. }
+    assert verified(q)? is .Proved { admitted: "1", .. }
 }
 
 test "nested precondition failure keeps the inner clause and blames the direct caller" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
@@ -128,7 +157,7 @@ test "nested precondition failure keeps the inner clause and blames the direct c
 
 test "evaluator step exhaustion is inconclusive for both kinds of evidence" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     // A small acyclic program with 512 leaf calls. Each Boolean update
-    // uses a load, a negation and a store, but only one circuit gate.
+    // uses a load, a negation and a store. Double negations cancel in the VC.
     let source = "fn run0(x: bool) -> bool { let v = x; "
     for _i in 0..100 { source = "${source}v = !v; " }
     source = "${source}v }\n"
@@ -138,8 +167,8 @@ test "evaluator step exhaustion is inconclusive for both kinds of evidence" prov
     }
     for (post,kind) in [("r == x","normal-return witness"),("r != x","counterexample")] {
         let p = compile("${source}fn f(x: bool) -> bool ensures { r => $post } { run9(x) }","f")?
-        let bytes = generate(p,oath.kernel.MAX_ROWS)?
-        let .Err(problem) = try replay(p,bytes.view_of()) else { assert false; return }
+        let e = generate(p,MAX_SEARCH)?
+        let .Err(problem) = try replay(p,e) else { assert false; return }
         assert problem.why == "Blood exceeded 100000 steps replaying the $kind"
     }
 }

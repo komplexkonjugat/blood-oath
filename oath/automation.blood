@@ -1,0 +1,282 @@
+/// Untrusted, goal-directed construction of ordinary core terms. A missed
+/// rule is inconclusive. The consumer never calls this code during replay.
+namespace oath
+
+@derive(Copy)
+priv struct Fact { condition: u32, yes: bool, proof: u32 }
+
+priv struct Context {
+    facts: Vec<Fact> = []
+    depth: u64
+    wide: Option<(u32,u32)> = .None
+}
+
+priv fn Context.get(c: Context, condition: u32, yes: bool) -> Option<u32> {
+    for f in c.facts {
+        if f.condition == condition && f.yes == yes { return .Some(f.proof) }
+    }
+    .None
+}
+
+priv fn Context.add(mut c: Context, mut g: Tree, condition: u32, yes: bool, proof: u32) {
+    c.facts.push(Fact { condition, yes, proof })
+    if g.args(condition,"lt",2) is .Some(a) {
+        if yes {
+            let succ = g.prim(.Succ)
+            let next = g.app(succ,a[0])
+            let strict = g.call("le",[next,a[1]])
+            c.facts.push(Fact { condition: strict, yes, proof })
+        }
+        let le = if yes { g.call("le",a) } else { g.call("le",[a[1],a[0]]) }
+        let p = g.call(if yes { "weaken" } else { "not_lt" },[a[0],a[1],proof])
+        c.facts.push(Fact { condition: le, yes: true, proof: p })
+    }
+    if yes && g.args(condition,"same",2) is .Some(a) {
+        let eq = g.call("same",[a[1],a[0]])
+        let p = g.call("same_symm",[a[0],a[1],proof])
+        c.facts.push(Fact { condition: eq, yes: true, proof: p })
+    }
+}
+
+priv fn reflexive(mut g: Tree, yes: bool) -> u32 {
+    let refl = g.prim(.Refl)
+    let b = g.prim(.Bool)
+    let v = g.prim(if yes { .True } else { .False })
+    let f = g.app(refl,b)
+    g.app(f,v)
+}
+
+priv fn fitted(mut g: Tree, c: Context, w: u32, x: u32) -> Option<u32> {
+    let cap = g.call("capacity",[w])
+    let le = g.call("le",[x,cap])
+    c.get(le,true)
+}
+
+// Recognize the arguments of the general half_difference and translate_half
+// lemmas. Every use passes the actual endpoints and their comparison proof.
+priv fn difference(g: Tree, n: u32) -> Option<(u32,u32)> {
+    let sum = g.args(n,"add",2) ?? return .None
+    let half = g.args(sum[1],"right_size",1) ?? return .None
+    let sub = g.args(half[0],"sub",2) ?? return .None
+    if sum[0] != sub[1] { return .None }
+    .Some((sum[0],sub[0]))
+}
+
+priv fn strict(mut g: Tree, c: Context, x: u32, y: u32) -> Option<u32> {
+    let lt = g.call("lt",[x,y])
+    if c.get(lt,true) is .Some(p) { return .Some(p) }
+    let zero = g.num(0)
+    if x == zero && g.nodes[y.to_u64()] is .App { callee, .. } && g.nodes[callee.to_u64()] is .Const(.Succ) {
+        return .Some(reflexive(mut g,true))
+    }
+    if difference(g,x) is .Some((a,b)) && b == y {
+        let order = g.call("lt",[a,b])
+        let h = c.get(order,true) ?? return .None
+        return .Some(g.call("half_difference",[a,b,h]))
+    }
+    if g.args(x,"remainder",2) is .Some(a) && a[1] == y {
+        let nz = g.call("lt",[zero,y])
+        let h = c.get(nz,true) ?? return .None
+        return .Some(g.call("remainder_lt",[a[0],y,h]))
+    }
+    let one = g.num(1)
+    if g.args(y,"wrap_add",3) is .Some(a) && a[1] == x && a[2] == one {
+        let hx = fitted(mut g,c,a[0],x) ?? return .None
+        let eq = g.call("same",[y,zero])
+        let h = c.get(eq,false) ?? return .None
+        return .Some(g.call("wraps_or_rises",[a[0],x,hx,h]))
+    }
+    .None
+}
+
+priv fn weak_order(mut g: Tree, c: Context, x: u32, y: u32) -> Option<u32> {
+    if x == y { return .Some(g.call("le_refl",[x])) }
+    if x == g.num(0) { return .Some(reflexive(mut g,true)) }
+    if g.args(y,"add",2) is .Some(a) && a[0] == x { return .Some(g.call("le_add",a)) }
+    if g.args(x,"quotient",2) is .Some(a) && a[0] == y { return .Some(g.call("quotient_le",a)) }
+    if strict(mut g,c,x,y) is .Some(h) { return .Some(g.call("weaken",[x,y,h])) }
+    let bound = g.args(y,"capacity",1) ?? return .None
+    let w = bound[0]
+    let sum = g.args(x,"add",2) ?? return .None
+    let a = sum[0]
+    let b = sum[1]
+    if g.args(w,"add",2) is .Some(parts) && parts[0] == parts[1] {
+        let n = parts[0]
+        let hw = if c.wide is .Some((i,h)) && i == n { h } else { reflexive(mut g,true) }
+        let ha = fitted(mut g,c,n,a) ?? return .None
+        let hb = fitted(mut g,c,n,b) ?? return .None
+        return .Some(g.call("double_sum",[n,a,b,hw,ha,hb]))
+    }
+    if difference(g,x) is .Some((_,hi)) {
+        let lt = strict(mut g,c,x,hi) ?? return .None
+        let hy = fitted(mut g,c,w,hi) ?? return .None
+        return .Some(g.call("below_fits",[w,x,hi,lt,hy]))
+    }
+    // Given a literal upper bound on a, prove a+b <= capacity(w)
+    // by monotonicity and a closed comparison on small constants.
+    if g.nodes[b.to_u64()] is .App { callee: inc, .. } && g.nodes[inc.to_u64()] is .Const(.Succ) {
+        for fact in c.facts {
+            if !fact.yes { continue }
+            let limit = g.args(fact.condition,"lt",2) ?? continue
+            if limit[0] != a { continue }
+            let .App { callee, argument: last } = g.nodes[limit[1].to_u64()] else { continue }
+            if !(g.nodes[callee.to_u64()] is .Const(.Succ)) { continue }
+            let rhs = g.call("add",[last,b])
+            let refl = g.call("le_refl",[b])
+            let mono = g.call("plus_mono",[a,b,last,b,fact.proof,refl])
+            let bound_ok = reflexive(mut g,true)
+            return .Some(g.call("le_trans",[x,rhs,y,mono,bound_ok]))
+        }
+    }
+    if b == g.num(1) {
+        let lt = strict(mut g,c,a,y) ?? return .None
+        return .Some(g.call("increment",[a,y,lt]))
+    }
+    .None
+}
+
+priv fn equality(mut g: Tree, c: Context, x: u32, y: u32) -> Option<u32> {
+    if x == y { return .Some(g.call("same_refl",[x])) }
+    let half = g.args(y,"right_size",1) ?? return .None
+    let sum = g.args(half[0],"add",2) ?? return .None
+    let a = sum[0]
+    let b = sum[1]
+    let le = g.call("le",[a,b])
+    let h = c.get(le,true) ?? return .None
+    if difference(g,x) == .Some((a,b)) { return .Some(g.call("translate_half",[a,b,h])) }
+    if x == a {
+        let d = g.call("sub",[b,a])
+        let one = g.num(1)
+        let eq = g.call("same",[d,one])
+        let p = c.get(eq,true) ?? return .None
+        return .Some(g.call("adjacent_half",[a,b,h,p]))
+    }
+    .None
+}
+
+priv fn establish(mut g: Tree, c: Context, goal: u32, yes: bool) -> Option<u32> {
+    if c.get(goal,yes) is .Some(p) { return .Some(p) }
+    if g.nodes[goal.to_u64()] == oath.core.Node.Const(if yes { .True } else { .False }) {
+        return .Some(reflexive(mut g,yes))
+    }
+    if g.args(goal,"neg",1) is .Some(a) {
+        let p = establish(mut g,c,a[0],!yes) ?? return .None
+        return .Some(g.call(if yes { "neg_true" } else { "neg_false" },[a[0],p]))
+    }
+    if g.args(goal,"both",2) is .Some(a) {
+        if !yes {
+            if c.get(a[0],false) is .Some(h) { return .Some(g.call("both_false_left",[a[0],a[1],h])) }
+            let h = c.get(a[1],false) ?? return .None
+            return .Some(g.call("both_false_right",[a[0],a[1],h]))
+        }
+        let p = c.get(a[0],true) ?? return .None
+        let q = c.get(a[1],true) ?? return .None
+        return .Some(g.call("both_intro",[a[0],a[1],p,q]))
+    }
+    if g.args(goal,"lt",2) is .Some(a) {
+        if yes { return strict(mut g,c,a[0],a[1]) }
+        let le = g.call("le",[a[1],a[0]])
+        let h = c.get(le,true) ?? return .None
+        return .Some(g.call("fail_lt",[a[0],a[1],h]))
+    }
+    if !yes { return .None }
+    if g.args(goal,"le",2) is .Some(a) { return weak_order(mut g,c,a[0],a[1]) }
+    if g.args(goal,"same",2) is .Some(a) { return equality(mut g,c,a[0],a[1]) }
+    if g.args(goal,"equal_bool",2) is .Some(a) && a[0] == a[1] { return .Some(g.call("equal_bool_refl",[a[0]])) }
+    .None
+}
+
+priv fn result_proof(mut g: Tree, c: Context, post: u32, n: u32) -> u32 fails { Problem } {
+    let a = g.args(post,"Mean",2) ?? return g.call("any_value",[n])
+    let lo = g.call("le",[a[0],n])
+    let hi = g.call("lt",[n,a[1]])
+    let sum = g.call("add",a)
+    let half = g.call("right_size",[sum])
+    let eq = g.call("same",[n,half])
+    let low = establish(mut g,c,lo,true) ?? fail Problem { why: "unproved lower bound" }
+    let high = establish(mut g,c,hi,true) ?? fail Problem { why: "unproved strict upper bound" }
+    let exact = establish(mut g,c,eq,true) ?? fail Problem { why: "unproved exact floor average" }
+    g.call("mean_intro",[a[0],a[1],n,low,high,exact])
+}
+
+priv fn solve(mut g: Tree, c: Context, d: u32, post: u32, run: u32, mut budget: u64, depth: u64)
+    -> u32 fails { Problem }
+{
+    if depth >= 128 || budget == 0 { fail Problem { why: "proof search budget exhausted" } }
+    budget -= 1
+    if g.args(run,"returned",1) is .Some(a) {
+        let h = establish(mut g,c,d,true) ?? fail Problem { why: "unproved return domain" }
+        let p = result_proof(mut g,c,post,a[0])?
+        return g.call("done",[d,post,a[0],h,p])
+    }
+    if g.args(run,"denied",0) is .Some {
+        let h = establish(mut g,c,d,false) ?? fail Problem { why: "unproved exclusion or vacuous precondition" }
+        return g.call("rejected",[d,post,h])
+    }
+    if g.args(run,"guard",2) is .Some(a) {
+        let h = establish(mut g,c,a[0],true) ?? fail Problem { why: "unproved arithmetic guard" }
+        let p = solve(mut g,c,d,post,a[1],mut budget,depth+1)?
+        return g.call("safe_guard",[d,post,a[0],a[1],h,p])
+    }
+    let a = g.args(run,"branch",3) ?? fail Problem { why: "unproved fault path" }
+    for yes in [true,false] {
+        if establish(mut g,c,a[0],yes) is .Some(h) {
+            let arm = if yes { a[1] } else { a[2] }
+            let p = solve(mut g,c,d,post,arm,mut budget,depth+1)?
+            return g.call(if yes { "take_yes" } else { "take_no" },[d,post,a[0],a[1],a[2],h,p])
+        }
+    }
+    let args: Vec<u32> = [d,post,a[0],a[1],a[2]]
+    for yes in [true,false] {
+        let sub = c.clone()
+        let h = g.var(c.depth)
+        sub.add(mut g,a[0],yes,h)
+        sub.depth += 1
+        let ty = g.call(if yes { "Holds" } else { "Fails" },[a[0]])
+        let arm = if yes { a[1] } else { a[2] }
+        let p = solve(mut g,sub,d,post,arm,mut budget,depth+1)?
+        args.push(g.bind_all([ty],p,false))
+    }
+    g.call("decide_path",args)
+}
+
+priv fn derive(mut g: Tree, o: Obligation, limit: u64) -> oath.core.Terms fails { Problem } {
+    let c = Context { depth: o.domains.len() }
+    for i in 0..o.domains.len() {
+        let h = g.var(i)
+        if g.args(o.domains[i],"Le",2) is .Some(a) { c.wide = .Some((a[1],h)) }
+        if g.args(o.domains[i],"Fits",2) is .Some(a) {
+            let cap = g.call("capacity",[a[0]])
+            let le = g.call("le",[a[1],cap])
+            c.add(mut g,le,true,h)
+        }
+    }
+    let budget = limit
+    let term = solve(mut g,c,o.domain,o.post,o.run,mut budget,0)?
+    let result = g.bind_all(o.domains,term,false)
+    g.close(result)?
+}
+
+fn produce(goals: Goals, t: Trace, mut proofs: Vec<oath.core.Terms>, limit: u64) fails { Problem } {
+    let g = goals.tree.clone()
+    let truth = reflexive(mut g,true)
+    if goals.general is .Some(o) {
+        proofs.push(derive(mut g,o,limit)?)
+        let w = g.num(t.values[0].width)
+        let instance = g.call("all_widths",[w,truth])
+        proofs.push(g.close(instance)?)
+    } else {
+        proofs.push(derive(mut g,goals.entry,limit)?)
+    }
+    let live = goals.live
+    let args: Vec<u32> = [live.inputs[i] for i in 0..t.inputs if t.values[i].width != 0]
+    for i in 0..t.inputs {
+        if t.values[i].width < 8 { continue }
+        let w = g.num(t.values[i].width)
+        args.push(if goals.policy.witness[i] == 0 { g.call("zero_fits",[w]) } else { g.call("one_fits",[w,truth]) })
+    }
+    let label = goals.spec.entries[goals.spec.entries.len()-2].name
+    let ok = g.call(label,args)
+    let admission = g.call("admission",[live.domain,live.post,live.run,ok,truth])
+    proofs.push(g.close(admission)?)
+}

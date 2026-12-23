@@ -1,9 +1,16 @@
-/// Boolean circuits shared by the BIR model, the prover and the checker.
+/// Untrusted Boolean search. No diagram or derivation is a certificate.
 /// Wire 0 is false, 1 is true, then come the input bits, then the gates.
-namespace oath.kernel
+namespace oath.prover
 
 pub const MAX_INPUTS: u32 = 32
 pub const MAX_GATES: u64 = 65536
+pub const MAX_ROWS: u64 = 200000
+
+@derive(Copy, Eq, Hash, bind.Pack)
+pub struct Fork { bit: u32, zero: u32, one: u32 }
+@derive(Copy, bind.Pack)
+pub struct Step { lhs: Ite, result: u32 }
+pub struct Diagram { forks: Vec<Fork>, steps: Vec<Step>, witness: u64 }
 
 @derive(Copy, Eq, Hash, bind.Pack)
 pub struct Ite { cond: u32, yes: u32, no: u32 }

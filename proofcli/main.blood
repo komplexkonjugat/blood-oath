@@ -1,5 +1,8 @@
 namespace oath.math
 
+pub const CHECKER: str = "oath.core"
+pub const FORMAT: str = "OCS1/OCP1"
+
 pub const HELP: str = "Dependent proofs:\n  blood-oath proof check FILE.proof [--json]\n  blood-oath proof goals FILE.proof [--json]\n  blood-oath proof certify FILE.proof --out FILE.ocp [--json]\n  blood-oath proof export FILE.proof --out FILE.ocs [--json]\n  blood-oath proof replay FILE.proof|FILE.ocs FILE.ocp [--json]\n  blood-oath proof bench FILE.proof [--json]\nReplay checks evidence against separate statements. Source theorem bodies are ignored during replay.\nExit: 0 checked, 1 rejected or incomplete, 2 invalid usage or file error.\n"
 
 struct Request {
@@ -53,7 +56,8 @@ struct Summary {
     verdict: str = "REJECTED"
     file: str
     action: str
-    checker: str = "oath-core-module-v1"
+    checker: str = CHECKER
+    evidence_format: str = FORMAT
     declarations: u64 = 0
     theorems: Vec<str> = []
     axioms: Vec<str> = []
@@ -104,27 +108,29 @@ priv fn execute(r: Request, mut sources: Sources, mut result: Summary) needs { s
         let bytes = read(r.path, oath.core.MAX_FRAME)?
         c.replay(bytes.view_of())?
         result.certificate_bytes = bytes.view_of().len
-    } else if r.action == "certify" {
+    } else if r.action != "bench" {
+        // Check the actual certificate even for in-memory checks and
+        // statement exports. Only certify persists the proof stream.
         let bytes = c.certify()?
-        sources.write(r.path, ".ocp", bytes.view_of())?
-        result.certificate_bytes = bytes.len()
+        if r.action == "certify" {
+            sources.write(r.path, ".ocp", bytes.view_of())?
+            result.certificate_bytes = bytes.len()
+        }
     } else {
         let cost = c.check_cost()?
         let checked = std.perf.now_ns()
-        if r.action == "bench" {
-            let bytes = c.statements.certificate(c.proofs)?
-            let encoded = std.perf.now_ns()
-            let replay = c.replay_cost(bytes.view_of())?
-            let replayed = std.perf.now_ns()
-            result.certificate_bytes = bytes.len()
-            result.benchmark = .Some(Measurement {
-                elaborate_ns: elaborated - start, check_ns: checked - elaborated
-                encode_ns: encoded - checked, replay_ns: replayed - encoded, module_nodes: c.nodes
-                elaborate_fuel: c.elaboration.fuel, check_fuel: cost.fuel, replay_fuel: replay.fuel
-                elaborate_peak_nodes: c.elaboration.peak_nodes, check_peak_nodes: cost.peak_nodes, replay_peak_nodes: replay.peak_nodes
-                heap_bytes: std.perf.heap_bytes() - heap, peak_rss_bytes: std.perf.peak_rss_bytes()
-            })
-        }
+        let bytes = c.statements.certificate(c.proofs)?
+        let encoded = std.perf.now_ns()
+        let replay = c.replay_cost(bytes.view_of())?
+        let replayed = std.perf.now_ns()
+        result.certificate_bytes = bytes.len()
+        result.benchmark = .Some(Measurement {
+            elaborate_ns: elaborated - start, check_ns: checked - elaborated
+            encode_ns: encoded - checked, replay_ns: replayed - encoded, module_nodes: c.nodes
+            elaborate_fuel: c.elaboration.fuel, check_fuel: cost.fuel, replay_fuel: replay.fuel
+            elaborate_peak_nodes: c.elaboration.peak_nodes, check_peak_nodes: cost.peak_nodes, replay_peak_nodes: replay.peak_nodes
+            heap_bytes: std.perf.heap_bytes() - heap, peak_rss_bytes: std.perf.peak_rss_bytes()
+        })
     }
     let spec = c.statements.encode()?
     if r.action == "export" { sources.write(r.path, ".ocs", spec.view_of())? }

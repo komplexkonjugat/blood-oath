@@ -1,0 +1,67 @@
+/// Render the actual checked suffix of the OCS, including the witness.
+/// Expand sharing for readability. Refuse an oversized rendering in full.
+namespace oath
+
+@derive(Copy)
+priv struct Display { remaining: u64 = 32768 }
+
+priv fn Display.show(mut out: Display, m: oath.core.Module, g: oath.core.Terms, id: u32,
+                     depth: u64, pad: str) -> str fails { Problem }
+{
+    if out.remaining == 0 { fail Problem { why: "goal too large to print in full" } }
+    out.remaining -= 1
+    let node = g.nodes[id.to_u64()]
+    match node {
+        .Var(i) => "v${depth-1-i.to_u64()}"
+        .Global(i) => m.entries[i.to_u64()].name.clone()
+        .Const(.Zero) => "0"
+        .Const(.Nat) => "Nat"
+        .Const(.Bool) => "Bool"
+        .Const(.True) => "True"
+        .Const(.False) => "False"
+        .Pi { domain, body } => {
+            let ty = out.show(m,g,domain,depth,pad)?
+            let result = out.show(m,g,body,depth+1,pad)?
+            "forall (v$depth: $ty) ->\n$pad$result"
+        }
+        .App { .. } => {
+            let head = id
+            let args: Vec<u32> = []
+            while g.nodes[head.to_u64()] is .App { callee, argument } {
+                args.push(argument)
+                head = callee
+            }
+            if g.nodes[head.to_u64()] is .Const(.Succ) && args.len() == 1 {
+                let prev = out.show(m,g,args[0],depth,pad)?
+                let n = prev.parse_u64() ?? return "Succ($prev)"
+                return "${n+1}"
+            }
+            let name = out.show(m,g,head,depth,pad)?
+            let parts: Vec<str> = []
+            args.reverse()
+            let inner = "$pad  "
+            for i in 0..args.len() {
+                let split = (name == "branch" && i > 0) || (name == "guard" && i == 1) ||
+                    ((name == "Correct" || name == "Admitted") && i+1 == args.len())
+                let text = out.show(m,g,args[i],depth,if split { inner } else { pad })?
+                parts.push(if split { "\n$inner$text" } else { text })
+            }
+            let values = std.text.join(parts,",")
+            "$name($values)"
+        }
+        _ => fail Problem { why: "unexpected syntax in linked goal" }
+    }
+}
+
+fn dump(spec: [u8]) -> str fails { Problem } {
+    let m = parse_spec(spec)?
+    let out = Display {}
+    let text = "base OCS SHA-256 $BASE_SHA256\n"
+    for i in BASE_SIZE..m.entries.len() {
+        let d = m.entries[i]
+        let root = (d.statement.nodes.len()-1).to_u32()
+        let statement = out.show(m,d.statement,root,0,"  ")?
+        text = "$text\n${d.name}:\n  $statement\n"
+    }
+    text
+}

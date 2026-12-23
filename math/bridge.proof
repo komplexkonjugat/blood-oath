@@ -1,0 +1,78 @@
+import run
+
+// A specification includes a separate predicate on the value of every
+// admitted return. A fault is neither an exclusion nor a normal return.
+def Correct(d: Bool, P: Nat -> Type, t: Run) -> Type {
+    And(Total(d,t),Holds(d) -> P(value(t)))
+}
+def AnyValue(n: Nat) -> Type { Unit }
+theorem any_value(n: Nat) -> AnyValue(n) { refl }
+
+// Independent result specification. The right side uses the widened sum.
+def Mean(x: Nat, y: Nat, n: Nat) -> Type {
+    And(And(Le(x,n),Lt(n,y)),
+        And(n == right_size(x+y),And(Le(twice(n),x+y),Lt(x+y,Succ(Succ(twice(n)))))))
+}
+theorem mean_intro(x: Nat, y: Nat, n: Nat, lo: Le(x,n), hi: Lt(n,y),
+                   exact: Holds(same(n,right_size(x+y)))) -> Mean(x,y,n) {
+    let e = same_eq(n,right_size(x+y),exact);
+    pair(pair(lo,hi),pair(e,rw(e,floor_half(x+y))))
+}
+theorem done(d: Bool, P: Nat -> Type, n: Nat, h: Holds(d), p: P(n))
+    -> Correct(d,P,returned(n)) {
+    pair(complete(d,n,h),fn(_) => p)
+}
+theorem rejected(d: Bool, P: Nat -> Type, h: Fails(d)) -> Correct(d,P,denied) {
+    pair(exclude(d,h),fn(t) => void(P(value(denied)),clash(d,t,h)))
+}
+theorem safe_guard(d: Bool, P: Nat -> Type, c: Bool, t: Run, h: Holds(c), p: Correct(d,P,t))
+    -> Correct(d,P,guard(c,t)) { rw(h,p) }
+theorem take_yes(d: Bool, P: Nat -> Type, c: Bool, x: Run, y: Run, h: Holds(c), p: Correct(d,P,x))
+    -> Correct(d,P,branch(c,x,y)) { rw(h,p) }
+theorem take_no(d: Bool, P: Nat -> Type, c: Bool, x: Run, y: Run, h: Fails(c), p: Correct(d,P,y))
+    -> Correct(d,P,branch(c,x,y)) { rw(h,p) }
+theorem decide_path(d: Bool, P: Nat -> Type, c: Bool, x: Run, y: Run,
+                    yes: Holds(c) -> Correct(d,P,x), no: Fails(c) -> Correct(d,P,y))
+    -> Correct(d,P,branch(c,x,y)) {
+    cases c {
+        True(h) => take_yes(d,P,c,x,y,h,yes(h))
+        False(h) => take_no(d,P,c,x,y,h,no(h))
+    }
+}
+theorem admission(d: Bool, P: Nat -> Type, t: Run, ok: Correct(d,P,t), h: Holds(d))
+    -> Admitted(d,t) { live(d,t,fst(ok),h) }
+
+// Keep the capacity symbolic, including when instantiating the theorem.
+theorem zero_fits(w: Nat) -> Fits(w,0) { refl }
+theorem one_fits(w: Nat, h: Le(2,w)) -> Fits(w,1) {
+    wider(2,w,1,refl,h)
+}
+theorem word_bound(w: Nat, n: Nat, h: Fits(w,n)) -> Lt(n,pow2(w)) {
+    rw(capacity_power(w),h)
+}
+theorem double_width(w: Nat, h: Le(2,w)) -> Lt(w,w+w) {
+    let pos = weaken(1,w,h);
+    rewrite(add_one(w),fn(n) => Le(n,w+w),add_mono(w,1,w,pos))
+}
+// x+y < 2^(w+1) = 2^w + 2^w, and w+1 <= w+w.
+theorem sum_bound(w: Nat, x: Nat, y: Nat, hx: Fits(w,x), hy: Fits(w,y))
+    -> Lt(x+y,pow2(w)+pow2(w)) {
+    word_bound(Succ(w),x+y,wide_sum(w,Succ(w),x,y,hx,hy,le_refl(Succ(w))))
+}
+theorem double_sum(w: Nat, x: Nat, y: Nat, h: Le(2,w), hx: Fits(w,x), hy: Fits(w,y))
+    -> Fits(w+w,x+y) {
+    let small: Fits(Succ(w),x+y) = rewrite(capacity_power(Succ(w)),Lt(x+y),sum_bound(w,x,y,hx,hy));
+    wider(Succ(w),w+w,x+y,small,double_width(w,h))
+}
+theorem below_fits(w: Nat, x: Nat, y: Nat, h: Lt(x,y), hy: Fits(w,y)) -> Fits(w,x) {
+    le_trans(x,y,capacity(w),weaken(x,y,h),hy)
+}
+theorem wraps_or_rises(w: Nat, x: Nat, hx: Fits(w,x), h: Fails(same(wrap_add(w,x,1),0)))
+    -> Lt(x,wrap_add(w,x,1)) {
+    cases lt(x,capacity(w)) {
+        True(t) =>
+            let s = choose_yes(Nat,le(x+1,capacity(w)),x+1,sub(x+1,pow2(w)),increment(x,capacity(w),t));
+            rewrite(symm(trans(s,add_one(x))),Lt(x),le_refl(Succ(x)))
+        False(f) => void(Lt(x,wrap_add(w,x,1)),clash(same(wrap_add(w,x,1),0),wrap_next(w,x,hx,f),h))
+    }
+}

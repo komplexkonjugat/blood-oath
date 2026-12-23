@@ -1,0 +1,115 @@
+namespace oath
+
+test "all inferred operations have real guard events and false guards remain inconclusive" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let rows: Vec<(str,compiler.BirBinOp,compiler.BirBinOp,u64,u64)> = [
+        ("+",.IntAddChecked,.IntAddNoWrap,255,1)
+        ("-",.IntSubChecked,.IntSubNoWrap,0,1)
+        ("/",.IntDivChecked,.IntDivNonZero,10,0)
+        ("%",.IntRemChecked,.IntRemNonZero,10,0)
+    ]
+    for (op,checked,inferred,x,y) in rows {
+        let p = compile("fn f(x: u8, y: u8) -> u8 { x $op y }","f")?
+        let e = Evidence { body: encode(p.key,move Claim.Violation([x,y])) }
+        assert replay(p,e)? is .Refuted
+        let edit = false
+        for b in mut p.module.functions[0].function.blocks {
+            for inst in mut b.insts {
+                if inst.op is .Binary { dst, op: old, lhs, rhs, operand_ty } {
+                    assert match (old,checked) {
+                        (.IntAddChecked,.IntAddChecked) | (.IntSubChecked,.IntSubChecked)
+                        | (.IntDivChecked,.IntDivChecked) | (.IntRemChecked,.IntRemChecked) => true
+                        _ => false
+                    }
+                    inst.op = .Binary { dst, op: inferred, lhs, rhs, operand_ty }
+                    edit = true
+                }
+            }
+        }
+        assert edit
+        repack(mut p)?
+        let t = trace(p)?
+        assert t.events[0] is .Guard { trap: .None, .. }
+        assert t.observe([x,y])? is .Fault { kind: .None, .. }
+        let bad = Evidence { body: encode(p.key,move Claim.Violation([x,y])) }
+        let .Err(error) = try replay(p,bad) else { assert false; return }
+        assert error.why.contains("guard is false")
+        let heap = blood.eval.heap_new()
+        let args: Vec<blood.eval.Val> = [.Bits { bits: x },.Bits { bits: y }]
+        let gap = try {
+            let how = blood.eval.EvalRun { budget: blood.eval.Budget { max_steps: 300 } }
+            let _ = blood.eval.eval_run(p.module,0,args,mut heap,move how)?
+            false
+        } catch {
+            blood.eval.Gap { what } => what == "unsound proved arithmetic"
+            blood.eval.Trap { .. } => false
+        }
+        assert gap
+        let bytes = load("${p.base}.ocs")?
+        let g = reconstruct(p,t,move prefix(bytes.view_of())?)?
+        let text = dump(g.spec.encode()?.view_of())?
+        assert text.contains("guard(")
+    }
+}
+
+test "unsigned extensions, mixed widths and full u64 domains have no 32-bit search ceiling" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let wide = compile("fn id(x: u64) -> u64 ensures { n => n == x } { x }","id")?
+    assert verified(wide)? is .Proved { admitted: "18446744073709551616", total: "18446744073709551616", .. }
+    let literal = compile("fn f() -> u64 { 64u64 }","f")?
+    assert verified(literal)? is .Proved
+    for src in ["u8","u16","u32"] {
+        let cast = compile("fn f(x: $src) -> u64 ensures { n => n == x.to_u64() } { x.to_u64() }","f")?
+        assert verified(cast)? is .Proved
+    }
+    let mixed = compile("fn f(b: bool, x: u8, y: u32) -> u64 { if b { x.to_u64() } else { y.to_u64() } }","f")?
+    assert verified(mixed)? is .Proved { admitted: "2199023255552", .. }
+    for src in ["fn f() -> u8 { 65 }","fn f(x: i32) -> i32 { x }","fn f(x: u32) -> u32 { x * x }"] {
+        assert (try verified(compile(src,"f")?)) is .Err(_)
+    }
+}
+
+test "a decoder bypass cannot inject wrong literals, operand types, destinations, slots or branch indices" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let p = compile(published(false),"example.midpoint")?
+    let max = std.u32.MAX
+    for i in 0..8 {
+        let q = p.clone()
+        let edited = false
+        for block in mut q.module.functions[0].function.blocks {
+            if i == 7 && block.term is .Branch { cond, then_bb, weights, .. } {
+                block.term = .Branch { cond, then_bb, else_bb: max, weights }
+                edited = true
+            }
+            for inst in mut block.insts {
+                if i < 4 && inst.op is .Const { dst, value: .Scalar { scalar: .U8, .. } } {
+                    let scalar = if i == 0 { compiler.BirScalar.I8 } else if i == 1 { compiler.BirScalar.U16 } else { compiler.BirScalar.U8 }
+                    let bits = if i == 2 { 256u64 } else { 2u64 }
+                    inst.op = .Const { dst: if i == 3 { max } else { dst }, value: .Scalar { scalar, bits } }
+                    edited = true
+                }
+                if i == 4 && inst.op is .Binary { op, dst, lhs, rhs, .. } {
+                    inst.op = .Binary { op, dst, lhs, rhs, operand_ty: max }
+                    edited = true
+                }
+                if i == 5 && inst.op is .LoadPlace { place, .. } {
+                    inst.op = .LoadPlace { dst: max, place: place.clone() }
+                    edited = true
+                }
+                if i == 6 && inst.op is .StorePlace { src, .. } {
+                    inst.op = .StorePlace { place: compiler.BirPlace { root: max, projections: [] }, src }
+                    edited = true
+                }
+            }
+        }
+        assert edited && (try trace(q)) is .Err(_)
+    }
+}
+
+test "nested branching calls keep both caller stacks and exactly the selected postcondition" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let src = "fn choose(b: bool, x: u8, y: u8) -> u8 { if b { x } else { y } }
+        fn helper(b: bool, x: u8, y: u8) -> u8 { choose(b,x,y) }
+        fn f(b: bool, x: u8, y: u8) -> u8 ensures { r => r == x } { helper(b,x,x) }"
+    let p = compile(src,"f")?
+    assert verified(p)? is .Proved { total: "131072", .. }
+    let bad = compile(src.replace("helper(b,x,x)","helper(b,x,y)"),"f")?
+    let v = refutation(bad)?
+    assert v.trap == "ensures_violation" && v.at.function == "f" && v.input[0].value == 0
+}

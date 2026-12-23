@@ -1,0 +1,38 @@
+// The operator is notation for an ordinary declaration.
+def add(n: Nat, m: Nat) -> Nat {
+    induction n {
+        Zero => m
+        Succ(k, ih) => Succ(ih)
+    }
+}
+infix + = add
+
+theorem zero_add(n: Nat) -> 0 + n == n { refl }
+
+theorem add_zero(n: Nat) -> n + 0 == n {
+    induction n {
+        Zero => refl
+        Succ(k, ih) => cong(Succ, ih)
+    }
+}
+
+theorem add_assoc(a: Nat, b: Nat, c: Nat) -> (a + b) + c == a + (b + c) {
+    induction a {
+        Zero => refl
+        Succ(k, ih) => cong(Succ, ih)
+    }
+}
+
+theorem add_succ(a: Nat, b: Nat) -> a + Succ(b) == Succ(a + b) {
+    induction a {
+        Zero => refl
+        Succ(k, ih) => cong(Succ, ih)
+    }
+}
+
+theorem add_comm(a: Nat, b: Nat) -> a + b == b + a {
+    induction a {
+        Zero => symm(add_zero(b))
+        Succ(k, ih) => trans(cong(Succ, ih), symm(add_succ(b, k)))
+    }
+}

@@ -26,3 +26,12 @@ fn singleton(lo: u8, hi: u8) -> u8
 }
 
 fn caller() -> u8 { singleton(200u8, 250u8) }
+
+@oath
+fn midpoint_u32(lo: u32, hi: u32) -> u32
+    requires lo < hi
+    ensures { result => lo <= result && result < hi }
+    ensures { result => result.to_u64() == (lo.to_u64() + hi.to_u64()) / 2 }
+{
+    lo + (hi - lo) / 2
+}

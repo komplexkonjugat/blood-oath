@@ -10,6 +10,5 @@ Package {
         Dep { name: "blood_core" }
         Dep { name: "oath_kernel" }
         Dep { name: "oath_math", caps: [.Env, .Fs, .Stdio] }
-        Dep { name: "oath_prover" }
     ]
 }

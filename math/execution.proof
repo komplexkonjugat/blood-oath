@@ -1,60 +1,19 @@
-import unsigned
+import run
 
-// Boolean operations used by both the contract and the BIR translation.
-def neg(b: Bool) -> Bool { Choose(Bool,b,False,True) }
+// Derived Boolean and totality laws for users of the run semantics.
 def either(a: Bool, b: Bool) -> Bool { Choose(Bool,a,True,b) }
-def equal_bool(a: Bool, b: Bool) -> Bool { Choose(Bool,a,b,neg(b)) }
-def bit(b: Bool) -> Nat { Choose(Nat,b,1,0) }
-theorem neg_true(b: Bool, h: Fails(b)) -> Holds(neg(b)) { rw(h,refl) }
-theorem neg_false(b: Bool, h: Holds(b)) -> Fails(neg(b)) { rw(h,refl) }
-theorem both_false_left(a: Bool, b: Bool, h: Fails(a)) -> Fails(both(a,b)) { rw(h,refl) }
-theorem both_false_right(a: Bool, b: Bool, h: Fails(b)) -> Fails(both(a,b)) {
-    cases a { True(t) => rw(t,h) False(f) => rw(f,refl) }
-}
 theorem either_left(a: Bool, b: Bool, h: Holds(a)) -> Holds(either(a,b)) { rw(h,refl) }
 theorem either_right(a: Bool, b: Bool, h: Holds(b)) -> Holds(either(a,b)) {
     cases a { True(t) => rw(t,refl) False(f) => rw(f,h) }
 }
 theorem either_false(a: Bool, b: Bool, x: Fails(a), y: Fails(b)) -> Fails(either(a,b)) { rw(x,y,refl) }
-theorem equal_bool_refl(b: Bool) -> Holds(equal_bool(b,b)) {
-    cases b { True(t) => rw(t,refl) False(f) => rw(f,refl) }
-}
-theorem same_symm(a: Nat, b: Nat, h: Holds(same(a,b))) -> Holds(same(b,a)) {
-    eq_same(b,a,symm(same_eq(a,b,h)))
-}
 
-// A run records normal return, entry exclusion and the returned value
-// (zero for unit; a Boolean is represented by its bit). Fault includes
-// failed assertions, failed promises and false arithmetic assumptions.
-def Run -> Type { And(Bool,And(Bool,Nat)) }
-def normal(t: Run) -> Bool { fst(t) }
-def excluded(t: Run) -> Bool { fst(snd(t)) }
-def value(t: Run) -> Nat { snd(snd(t)) }
-def returned(n: Nat) -> Run { pair(True,pair(False,n)) }
-def denied -> Run { pair(False,pair(True,0)) }
-def fault -> Run { pair(False,pair(False,0)) }
-def branch(c: Bool, yes: Run, no: Run) -> Run { Choose(Run,c,yes,no) }
-def guard(c: Bool, t: Run) -> Run { branch(c,t,fault) }
-
-// Both directions matter. Neither excluding a permitted input nor
-// returning on a forbidden one establishes this specification.
-def Total(d: Bool, t: Run) -> Type { And(normal(t) == d,excluded(t) == neg(d)) }
-def Admitted(d: Bool, t: Run) -> Type { And(Holds(d),Holds(normal(t))) }
-theorem live(d: Bool, t: Run, valid: Total(d,t), h: Holds(d)) -> Admitted(d,t) {
-    pair(h,trans(fst(valid),h))
-}
-theorem complete(d: Bool, n: Nat, h: Holds(d)) -> Total(d,returned(n)) {
-    pair(symm(h),symm(neg_false(d,h)))
-}
-theorem exclude(d: Bool, h: Fails(d)) -> Total(d,denied) {
-    pair(symm(h),symm(neg_true(d,h)))
-}
 theorem yes_path(d: Bool, c: Bool, x: Run, y: Run, h: Holds(c), p: Total(d,x))
     -> Total(d,branch(c,x,y)) { rw(h,p) }
 theorem no_path(d: Bool, c: Bool, x: Run, y: Run, h: Fails(c), p: Total(d,y))
     -> Total(d,branch(c,x,y)) { rw(h,p) }
 theorem split_path(d: Bool, c: Bool, x: Run, y: Run,
-                   yes: Holds(c) -> Total(d,x), no: Fails(c) -> Total(d,y))
+                    yes: Holds(c) -> Total(d,x), no: Fails(c) -> Total(d,y))
     -> Total(d,branch(c,x,y)) {
     cases c {
         True(h) => yes_path(d,c,x,y,h,yes(h))

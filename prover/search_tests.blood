@@ -4,9 +4,9 @@ test "all two-bit conditionals agree with their truth tables" {
     for a in 0..4 {
         for b in 0..4 {
             for c in 0..4 {
-                let g = oath.kernel.Ite { cond: a.to_u32(), yes: b.to_u32(), no: c.to_u32() }
-                let goal = oath.kernel.Goal {
-                    circuit: oath.kernel.Circuit { inputs: 2, gates: [g] }
+                let g = Ite { cond: a.to_u32(), yes: b.to_u32(), no: c.to_u32() }
+                let goal = Goal {
+                    circuit: Circuit { inputs: 2, gates: [g] }
                     safe: 1, normal: 4
                 }
                 let count = 0u64
@@ -15,7 +15,7 @@ test "all two-bit conditionals agree with their truth tables" {
                     if bits[4] { count += 1 }
                 }
                 match search(goal, 100) {
-                    .Positive(p) => assert oath.kernel.check(goal, p) == .Some(count)
+                    .Positive(p) => assert inspect(goal, p) == .Some(count)
                     .Vacuous => assert count == 0
                     _ => assert false
                 }
@@ -23,7 +23,7 @@ test "all two-bit conditionals agree with their truth tables" {
                 match search(goal, 100) {
                     .Positive(p) => {
                         assert count == 4
-                        assert oath.kernel.check(goal, p) == .Some(4u64)
+                        assert inspect(goal, p) == .Some(4u64)
                     }
                     .Negative(input) => {
                         let .Some(bits) = goal.evaluate(input) else { assert false; return }
@@ -37,6 +37,6 @@ test "all two-bit conditionals agree with their truth tables" {
 }
 
 test "search limits do not produce evidence" {
-    let c = oath.kernel.Circuit { inputs: 2 }
-    assert search(oath.kernel.Goal { circuit: c, safe: 1, normal: 1 }, 1) is .Exhausted
+    let c = Circuit { inputs: 2 }
+    assert search(Goal { circuit: c, safe: 1, normal: 1 }, 1) is .Exhausted
 }

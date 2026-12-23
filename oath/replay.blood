@@ -15,7 +15,7 @@ struct Violation {
 }
 
 enum Verdict {
-    Proved { admitted: u64, total: u64, steps: u64 }
+    Proved { admitted: str, excluded: str, total: str, usage: oath.core.Usage, nodes: u64, ocs: u64, ocp: u64 }
     Refuted(Violation)
 }
 
@@ -35,8 +35,8 @@ fn locate(p: Program, site: Site) -> Location {
     at
 }
 
-fn argument(word: Word, bits: u64) -> blood.eval.Val {
-    match word.bits.len() {
+fn argument(width: u64, bits: u64) -> blood.eval.Val {
+    match width {
         0 => .Unit
         1 => .Bool { b: bits == 1 }
         _ => .Bits { bits }
@@ -45,19 +45,18 @@ fn argument(word: Word, bits: u64) -> blood.eval.Val {
 
 priv const REPLAY_STEPS: u64 = 100000
 
-priv fn execute(p: Program, m: Model, values: Vec<bool>) -> blood.eval.Val fails { blood.eval.Trap, blood.eval.Gap } {
-    let args: Vec<blood.eval.Val> = [argument(w, w.value(values)) for w in m.inputs]
+priv fn execute(p: Program, t: Trace, input: Vec<u64>) -> blood.eval.Val fails { blood.eval.Trap, blood.eval.Gap } {
+    let args: Vec<blood.eval.Val> = [argument(t.values[i].width,input[i]) for i in 0..t.inputs]
     let heap = blood.eval.heap_new()
     let how = blood.eval.EvalRun { budget: blood.eval.Budget { max_steps: REPLAY_STEPS } }
     blood.eval.eval_run(p.module, 0, args, mut heap, move how)?.value
 }
 
-/// The kernel checks non-vacuity against the circuit. Independently run
-/// that same witness in Blood and check the modeled result bits as well.
-priv fn confirm_return(p: Program, m: Model, input: u64) fails { Problem } {
-    let values = m.goal.evaluate(input) ?? fail Problem { why: "invalid normal-return witness" }
-    let expected = argument(m.output, m.output.value(values))
-    let actual = try { execute(p, m, values)? } catch {
+/// Run the very same values used in the Admitted theorem.
+fn confirm_return(p: Program, t: Trace, input: Vec<u64>) fails { Problem } {
+    let .Normal(bits) = t.observe(input)? else { fail Problem { why: "invalid normal-return witness" } }
+    let expected = argument(t.result_width,bits)
+    let actual = try { execute(p,t,input)? } catch {
         blood.eval.Trap { kind: .StepBudgetExceeded, .. } =>
             fail Problem { why: "Blood exceeded $REPLAY_STEPS steps replaying the normal-return witness" }
         blood.eval.Trap { .. } => fail Problem { why: "the normal-return witness trapped in Blood" }
@@ -74,28 +73,23 @@ priv fn confirm_return(p: Program, m: Model, input: u64) fails { Problem } {
 
 /// Replay in Blood's own evaluator. A requires_violation in a callee is
 /// blamed on its caller, so retain the callee's failed clause separately.
-priv fn confirm(p: Program, m: Model, input: u64) -> Violation fails { Problem } {
-    let values = m.goal.evaluate(input) ?? fail Problem { why: "invalid counterexample input" }
-    if values[m.goal.safe.to_u64()] {
+priv fn confirm(p: Program, t: Trace, input: Vec<u64>) -> Violation fails { Problem } {
+    let .Fault { kind: observed_kind, site: at, caller } = t.observe(input)? else {
         fail Problem { why: "counterexample returns normally or fails the entry precondition" }
     }
-    let fault = for f in m.failures {
-        if values[f.path.to_u64()] { break f }
-    } else { fail Problem { why: "no modeled violation at this input" } }
-    let kind = fault.kind ?? fail Problem { why: "compiler-inferred arithmetic guard is false", site: .Some(fault.site) }
+    let kind = observed_kind ?? fail Problem { why: "compiler-inferred arithmetic guard is false", site: .Some(at) }
     let bindings: Vec<Binding> = []
-    for i in 0..m.inputs.len() {
-        let value = m.inputs[i].value(values)
-        bindings.push(Binding { name: p.sources[0].params[i].clone(), value })
+    for i in 0..t.inputs {
+        bindings.push(Binding { name: p.sources[0].params[i].clone(), value: input[i] })
     }
-    let expected = fault.site
+    let expected = at
     let requires_at: Option<Location> = .None
     if kind is .RequiresViolation {
-        expected = fault.caller ?? fail Problem { why: "entry precondition excluded the counterexample" }
-        requires_at = .Some(locate(p, fault.site))
+        expected = caller ?? fail Problem { why: "entry precondition excluded the counterexample" }
+        requires_at = .Some(locate(p,at))
     }
     try {
-        let _ = execute(p, m, values)?
+        let _ = execute(p,t,input)?
     } catch {
         blood.eval.Trap { kind: .StepBudgetExceeded, .. } =>
             fail Problem { why: "Blood exceeded $REPLAY_STEPS steps replaying the counterexample" }
@@ -112,16 +106,27 @@ priv fn confirm(p: Program, m: Model, input: u64) -> Violation fails { Problem }
 
 /// Rebuild the goal even for a freshly generated certificate. A rejected
 /// proof is never interpreted as a refutation.
-fn replay(p: Program, bytes: [u8]) -> Verdict fails { Problem } {
-    let claim = decode(p.key, bytes)?
-    let m = model(p.module)?
-    match claim {
-        .Total(proof) => {
-            let admitted = oath.kernel.check(m.goal, proof) ?? fail Problem { why: "kernel rejected proof" }
-            confirm_return(p, m, proof.witness)?
-            let total = 1u64 << m.goal.circuit.inputs.to_u64()
-            .Proved { admitted, total, steps: proof.steps.len() }
-        }
-        .Violation(input) => .Refuted(confirm(p, m, input)?)
+fn replay(p: Program, e: Evidence) -> Verdict fails { Problem } {
+    let t = trace(p)?
+    if e.spec.len() == 0 {
+        let .Violation(input) = decode(p.key,e.body.view_of())? else { fail Problem { why: "missing counterexample" } }
+        return .Refuted(confirm(p,t,input)?)
     }
+    let base = prefix(e.spec.view_of())?
+    let goal = reconstruct(p,t,move base)?
+    let expected = statements(goal.spec)?
+    if expected != e.spec { fail Problem { why: "evidence does not match reconstructed statements or subject" } }
+    let proofs = proof_tables(goal.spec,e.body.view_of())?
+    let used = try { oath.core.check_module(goal.spec,proofs)? } catch {
+        oath.core.Rejection { slot, reason } => fail Problem { why: "core rejected declaration $slot: ${refusal(reason)}" }
+    }
+    confirm_return(p,t,goal.policy.witness)?
+    let (admitted,excluded,total) = goal.policy.counts(t)
+    let nodes = 0u64
+    for d in goal.spec.entries {
+        nodes += d.statement.nodes.len()
+        if d.definition is .Some(v) { nodes += v.nodes.len() }
+    }
+    for proof in proofs { nodes += proof.nodes.len() }
+    .Proved { admitted, excluded, total, usage: used, nodes, ocs: e.spec.len(), ocp: e.body.len() }
 }

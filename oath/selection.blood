@@ -7,6 +7,8 @@ struct Capture {
     root: str
     single_file: bool = false
     marked: Vec<Target> = []
+    functions: Set<str> = Set.new()
+    other: Set<str> = Set.new()
     refusal: str = ""
     held: Map<str, blood_core.ContentDigest> = Map.new()
 }
@@ -19,12 +21,17 @@ priv fn rejected(path: str, source: str, diags: Vec<blood.Diag>) -> str {
 
 fn Capture.include(mut capture: Capture, path: str, source: str, display: str = "") fails { Problem } {
     capture.held.insert(path.clone(), blood.query.as_digest(blood.ingest.source_digest(source)))
-    if !source.contains("@") || !source.contains("oath") { return }
     let label = if display == "" { path } else { display }
     let tree = try { blood.parse(source)? } catch {
         blood.Rejected { diags } => fail Problem { why: rejected(label, source, diags) }
     }
     for item in tree.items {
+        let name = blood.surface_binding(tree,item)
+        if !(item.kind is .Fn) {
+            let _ = capture.other.insert(name.clone())
+            continue
+        }
+        let _ = capture.functions.insert(name.clone())
         let marked = try { blood.resolve.oath_marked(item)? } catch {
             blood.Rejected { diags } => {
                 // This is a load error for the whole checkout. Keep collecting
@@ -35,7 +42,7 @@ fn Capture.include(mut capture: Capture, path: str, source: str, display: str = 
         }
         if marked {
             let file = if capture.single_file { "" } else { path.clone() }
-            capture.marked.push(Target { name: blood.surface_binding(tree, item), file })
+            capture.marked.push(Target { name, file })
         }
     }
 }

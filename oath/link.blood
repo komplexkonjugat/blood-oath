@@ -8,6 +8,7 @@ priv struct Subject {
     image: blood.Hash
     model: str = MODEL
     checker: str = CHECKER
+    base: str = BASE_SHA256
     library: blood.Hash
     axioms: Vec<str> = []
     target: str
@@ -16,18 +17,34 @@ priv struct Subject {
 }
 
 @derive(Copy, Eq, Hash)
-priv struct ClauseSite { promise: bool, offset: u32, len: u32 }
+pub struct ClauseSite { promise: bool, offset: u32, len: u32 }
+
+fn Source.matches_clause(s: Source, index: u64, kind: compiler.BirTrapKind, origin: Option<u32>,
+                         block: compiler.BirBlock, condition: u32) -> bool {
+    let check = s.checks.get_cloned(index) ?? return false
+    let span = s.spans.get_cloned((origin ?? return false).to_u64()) ?? return false
+    if check.promise != (kind is .EnsuresViolation) || span.rel_lo != check.offset || span.len != check.len { return false }
+    // Blood materializes each clause's Boolean in the branching block,
+    // including the join of a short-circuit expression. A prior test cannot
+    // substitute for this register while retaining the original trap.
+    for i in 0..block.insts.len() {
+        let inst = block.insts[block.insts.len()-1-i]
+        let (dst,_) = compiler.op_defs(inst.op)
+        if dst == .Some(condition) { return inst.origin == origin }
+    }
+    false
+}
 
 /// A requires trap in the entry can exclude an input from the theorem.
 /// Check that each contract trap belongs to a written clause of that kind,
 /// and that each clause still has a trap in the linked function. Source
 /// offsets are relative to the item, excluding its synthetic namespace.
-fn contract_traps_match(f: compiler.BirFunction, tree: blood.Surface, prefix: u32, spans: Vec<blood.ingest.ExprSpan>) -> bool {
-    let declared = Set.new<ClauseSite>()
+priv fn clause_sites(tree: blood.Surface, prefix: u32) -> Option<Vec<ClauseSite>> {
+    let declared: Vec<ClauseSite> = []
     for c in tree.items[0].contracts {
         let id = c.cond
         if c.promise {
-            let .Closure { body, .. } = tree.exprs[id.index()].kind else { return false }
+            let .Closure { body, .. } = tree.exprs[id.index()].kind else { return .None }
             id = body
         }
         // Blood resolves a block with no statements to its tail expression.
@@ -37,9 +54,14 @@ fn contract_traps_match(f: compiler.BirFunction, tree: blood.Surface, prefix: u3
             id = next
         }
         let at = tree.exprs[id.index()].span
-        if at.lo < prefix || at.hi <= at.lo { return false }
-        let _ = declared.insert(ClauseSite { promise: c.promise, offset: at.lo - prefix, len: at.hi - at.lo })
+        if at.lo < prefix || at.hi <= at.lo { return .None }
+        declared.push(ClauseSite { promise: c.promise, offset: at.lo - prefix, len: at.hi - at.lo })
     }
+    .Some(move declared)
+}
+
+fn contract_traps_match(f: compiler.BirFunction, tree: blood.Surface, prefix: u32, spans: Vec<blood.ingest.ExprSpan>) -> bool {
+    let declared = clause_sites(tree,prefix) ?? return false
     let seen = Set.new<ClauseSite>()
     for block in f.blocks {
         let .Trap { kind, origin } = block.term else { continue }
@@ -76,7 +98,14 @@ priv fn describe(sites: blood.drive.ImportSites, name: blood_core.DefName, singl
     let locations = blood.drive.query_source(ctx, .Traps).expr_locs
     let text = ctx.item_text[ctx.smap.prefix_bytes.to_u64()..ctx.item_text.len].clone()
     let file = if single_file && name.pkg == "oath_input" { "" } else { ctx.path.clone() }
-    Source { name: full, file, params: [p.name.clone() for p in params], clauses, text, spans: ctx.smap.expr_spans, locations }
+    let checks = clause_sites(tree,ctx.smap.prefix_bytes) ?? fail Problem { why: "missing clause positions" }
+    Source { definition: name.clone(), name: full, file, params: [p.name.clone() for p in params], clauses, checks, text, spans: ctx.smap.expr_spans, locations }
+}
+
+fn subject_key(target: str, image: blood.Hash, library: blood.Hash, sources: Vec<Source>, bir: blood.Hash) -> blood.Hash {
+    let definitions = [(s.definition.clone(),s.text.clone()) for s in sources]
+    let binding = blood.codec.pack(Subject { target: target.clone(), image, library, definitions, bir })
+    blood.digest("oath.subject.v2",binding.view_of())
 }
 
 /// Blood closes over runtime roots as well. Follow the selected entry's
@@ -122,21 +151,18 @@ fn link_program(prog: blood.query.ClosedBundle, link: blood.query.LinkInputs, si
     let by_id = Map.new<blood.link.UnitId, blood_core.DefName>()
     for row in link.units { by_id.insert(row.id, row.name.clone()) }
     let sources: Vec<Source> = []
-    let definitions: Vec<(blood_core.DefName, str)> = []
     for f in wire.module.functions {
         let hash = linked.row_hashes.get_cloned(f.def.to_u64()) ?? fail Problem { why: "missing link row" }
         let i = prog.unit_by_hash.get_cloned(hash) ?? fail Problem { why: "unidentified link unit" }
         let name = by_id.get_cloned(prog.units[i].id) ?? fail Problem { why: "unidentified definition" }
         let item = describe(sites, name, single_file, f.function)?
         if item.params.len() != f.function.params.len() { fail Problem { why: "unexpected parameter lowering" } }
-        definitions.push((name, item.text.clone()))
         sources.push(move item)
     }
     if sources.len() == 0 || sources[0].name != target || wire.module.functions[0].def != wire.module.entry {
         fail Problem { why: "linked entry differs from requested definition" }
     }
     let bir = blood.digest("oath.bir.v1", bytes.view_of())
-    let binding = blood.codec.pack(Subject { target: target.clone(), image, library, definitions, bir })
-    let key = blood.digest("oath.subject.v1", binding.view_of())
+    let key = subject_key(target,image,library,sources,bir)
     Program { target: target.clone(), platform: wire.target, image, library, bir, key, module: wire.module, sources }
 }

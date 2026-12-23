@@ -1,6 +1,6 @@
 namespace oath
 
-priv const USAGE: str = "Blood Oath verification:\n  blood-oath prove PATH FUNCTION [--out FILE] [--cache DIR] [--budget N] [--json]\n  blood-oath prove [PATH] [--cache DIR] [--budget N] [--json]\n  blood-oath replay PATH FUNCTION EVIDENCE [--json]\nPATH is a Blood file, package or workspace (default: current directory).\nOmit FUNCTION to select every @oath function. --budget bounds proof search (0 to 200000).\nExit: 0 proved, 1 refuted, 2 unknown or invalid usage.\n"
+priv const USAGE: str = "Blood Oath verification:\n  blood-oath prove PATH FUNCTION [--out FILE.ocp] [--cache DIR] [--budget N] [--dump] [--json]\n  blood-oath prove [PATH] [--cache DIR] [--budget N] [--dump] [--json]\n  blood-oath replay PATH FUNCTION EVIDENCE [--dump] [--json]\nPATH is a Blood file, package or workspace (default: current directory).\nOmit FUNCTION to select every @oath function. --budget bounds proof search (0 to 200000).\nProofs use a sibling .ocs file. --dump prints the checked linked goals.\nExit: 0 proved, 1 refuted, 2 unknown or invalid usage.\n"
 
 struct Options {
     file: str
@@ -9,8 +9,9 @@ struct Options {
     evidence: Option<str> = .None
     output: Option<str> = .None
     cache: Option<str> = .None
-    budget: u64 = oath.kernel.MAX_ROWS
+    budget: u64 = MAX_SEARCH
     json: bool = false
+    dump: bool = false
 }
 
 fn options(args: Vec<str>) -> Option<Options> {
@@ -38,6 +39,7 @@ fn options(args: Vec<str>) -> Option<Options> {
         let flag = args[i]
         i += 1
         if flag == "--json" && !opt.json { opt.json = true; continue }
+        if flag == "--dump" && !opt.dump { opt.dump = true; continue }
         if opt.evidence is .Some || i == args.len() { return .None }
         let value = args[i]
         if value == "" || value.starts_with("--") { return .None }
@@ -47,19 +49,18 @@ fn options(args: Vec<str>) -> Option<Options> {
         else if flag == "--budget" && !has_budget {
             has_budget = true
             opt.budget = value.parse_u64() ?? return .None
-            if opt.budget > oath.kernel.MAX_ROWS { return .None }
+            if opt.budget > MAX_SEARCH { return .None }
         } else { return .None }
     }
     .Some(move opt)
 }
 
-priv fn load(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { Problem } {
-    try { std.sys.Fs.read_regular_bounded(path, MAX_FILE)? }
-    catch { _ => fail Problem { why: "cannot read evidence at $path (maximum $MAX_FILE bytes)" } }
+fn load(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { Problem } {
+    try { std.sys.Fs.read_regular_bounded(path, oath.core.MAX_FRAME)? }
+    catch { _ => fail Problem { why: "cannot read evidence at $path (maximum ${oath.core.MAX_FRAME} bytes)" } }
 }
 
-priv fn save(source: str, dest: str, bytes: [u8]) needs { std.sys.Fs } fails { Problem } {
-    // Atomic writes replace the named directory entry, even when it is a symlink.
+priv fn validate_output(source: str, dest: str) needs { std.sys.Fs } fails { Problem } {
     let name = std.path.file_name_in(std.path.host_flavor(), dest) ?? ""
     if std.text.eq_ignore_ascii_case(name, "package.lock") {
         fail Problem { why: "refusing to overwrite dependency lockfile: $dest" }
@@ -68,17 +69,42 @@ priv fn save(source: str, dest: str, bytes: [u8]) needs { std.sys.Fs } fails { P
         if dest.ends_with(".blood") || std.sys.Fs.resolve(source)? == std.sys.Fs.resolve(dest)? {
             fail Problem { why: "refusing to overwrite the input source" }
         }
-        std.sys.Fs.write_atomic(dest, bytes)?
+        if std.sys.Fs.exists(dest)? && !(std.sys.Fs.stat(dest)?.kind is .File) {
+            fail Problem { why: "refusing to replace a non-regular file: $dest" }
+        }
     } catch {
-        std.sys.IoError { .. } => fail Problem { why: "cannot write evidence at $dest" }
+        std.sys.IoError { .. } => fail Problem { why: "cannot resolve evidence path $dest" }
         _ => ?
     }
 }
 
+fn peer(path: str) -> str {
+    if path.ends_with(".ocp") { "${path[0..path.len-4]}.ocs" } else { "$path.ocs" }
+}
+
+priv fn store(source: str, path: str, e: Evidence) needs { std.sys.Fs } fails { Problem } {
+    if path.ends_with(".ocs") { fail Problem { why: "use an .ocp path for the proof, not .ocs" } }
+    // Validate the entire pair before replacing either directory entry.
+    validate_output(source,path)?
+    let spec = peer(path)
+    if e.spec.len() != 0 { validate_output(source,spec)? }
+    try {
+        if e.spec.len() != 0 { std.sys.Fs.write_atomic(spec,e.spec.view_of())? }
+        std.sys.Fs.write_atomic(path,e.body.view_of())?
+    } catch { std.sys.IoError { path: dest, .. } => fail Problem { why: "cannot write evidence at $dest" } }
+}
+
 priv fn check_file(p: Program, opt: Options, path: str, mut report: Report) -> Verdict needs { std.sys.Fs } fails { Problem } {
-    let bytes = load(path)?
-    let verdict = replay(p, bytes.view_of())?
-    if opt.output is .Some(dest) { save(opt.file, dest, bytes.view_of())? }
+    let raw = load(path)?
+    let e = Evidence { body: [b for b in raw.view_of()] }
+    // The fourth byte is the binary version (1), not the ASCII digit.
+    if e.body.len() >= 4 && std.bytes.eq(e.body.view_of()[0..4],[79u8,67u8,80u8,1u8]) {
+        let spec = load(peer(path))?
+        e.spec = [b for b in spec.view_of()]
+    }
+    let verdict = replay(p,e)?
+    if opt.dump && verdict is .Proved { report.goals = dump(e.spec.view_of())? }
+    if opt.output is .Some(dest) { store(opt.file,dest,e)? }
     report.evidence = opt.output.clone() ?? path.clone()
     verdict
 }
@@ -88,27 +114,30 @@ fn run(p: Program, opt: Options, mut report: Report) -> Verdict needs { std.sys.
         return check_file(p, opt, path, mut report)?
     }
     if opt.cache is .Some(dir) {
-        let path = "$dir/${p.key.hex()}.oath"
-        let exists = try { std.sys.Fs.exists(path)? }
-            catch { _ => fail Problem { why: "cannot inspect the evidence cache at $dir" } }
-        if exists {
+        for ext in ["ocp","ocv"] {
+            let path = "$dir/${p.key.hex()}.$ext"
+            let exists = try { std.sys.Fs.exists(path)? }
+                catch { _ => fail Problem { why: "cannot inspect the evidence cache at $dir" } }
+            if !exists { continue }
             let verdict = try { check_file(p, opt, path, mut report)? }
                 catch { Problem { why } => fail Problem { why: "cache entry $path: $why" } }
             report.cached = true
             return verdict
         }
     }
-    let bytes = generate(p, opt.budget)?
-    let verdict = replay(p, bytes.view_of())?
+    let e = generate(p,opt.budget)?
+    let verdict = replay(p,e)?
+    if opt.dump && verdict is .Proved { report.goals = dump(e.spec.view_of())? }
     if opt.cache is .Some(dir) {
         try { std.sys.Fs.make_dir_all(dir)? }
             catch { _ => fail Problem { why: "cannot create the evidence cache at $dir" } }
-        let path = "$dir/${p.key.hex()}.oath"
-        save(opt.file, path, bytes.view_of())?
+        let ext = if verdict is .Proved { "ocp" } else { "ocv" }
+        let path = "$dir/${p.key.hex()}.$ext"
+        store(opt.file,path,e)?
         report.evidence = path
     }
     if opt.output is .Some(path) {
-        save(opt.file, path, bytes.view_of())?
+        store(opt.file,path,e)?
         report.evidence = path.clone()
     }
     verdict

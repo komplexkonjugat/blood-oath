@@ -1,0 +1,81 @@
+/// Compile the example file itself. The wrapper only parses inputs and
+/// prints the returned word; the reference formula lives in the parent.
+namespace integration
+
+priv const DRIVER: str = "namespace example
+fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    let lo = args[1].parse_u64() ?? return 3
+    let hi = args[2].parse_u64() ?? return 3
+    let result = if args[0] == \"8\" {
+        midpoint(lo.to_u8(),hi.to_u8()).to_u64()
+    } else {
+        midpoint_u32(lo.to_u32(),hi.to_u32()).to_u64()
+    }
+    std.sys.Stdio.write_out(\"$$result\\n\") ?? return 4
+    0
+}"
+
+priv fn cases_for(w: u64) -> Vec<(u64,u64)> {
+    let high = 1u64 << (w-1)
+    let last = 2*high-1
+    let out: Vec<(u64,u64)> = []
+    let edge = [0u64,1u64,high-1,high,high+2,last-1,last]
+    for x in edge {
+        for y in edge { out.push((x,y)) }
+    }
+    let state = 0xC0FFEEu64
+    for _i in 0..64 {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1)
+        let x = state >> (64-w)
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1)
+        let y = state >> (64-w)
+        out.push((x,y))
+        out.push((y,x))
+        let n = 1 + x%last
+        out.push((n-1,n))
+    }
+    out
+}
+
+@timeout(secs: 240)
+test "stock and marked native midpoints match widened arithmetic and trap on invalid inputs" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let src = std.sys.Fs.read_text("examples/midpoint.blood")?
+    let plain = src.replace("@oath\n","")
+    let digests: Vec<str> = []
+    for tool in [exe.clone(),"blood"] {
+        let temp = std.r#test.TempDir.with_prefix("oath-native")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let dir = temp.path()
+        std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"example\", toolchain: \"0.0.19\", caps: [.Env,.Stdio] }")?
+        std.sys.Fs.write_atomic("$dir/driver.blood",DRIVER)?
+        if tool == "blood" { std.sys.Fs.write_atomic("$dir/midpoint.blood",plain)? }
+        else { std.sys.Fs.write_atomic("$dir/midpoint.blood",src)? }
+        let version = invoke(tool,dir,["--version"],0)?
+        assert version.stdout.contains("0.0.19")
+        for name in ["example.midpoint","example.midpoint_u32"] {
+            let r = report(exe,dir,["prove",".",name.clone()],0)?
+            let digest = r.get("bir")?.as_str() ?? ""
+            assert digest.len == 64
+            digests.push(digest.clone())
+        }
+        for profile in ["--dev","--release"] {
+            let _ = invoke(tool,dir,["build",profile.clone(),"example.main","-o","run"],0)?
+            for w in [8u64,32u64] {
+                for (lo,hi) in cases_for(w) {
+                    let args: Vec<str> = ["$w","$lo","$hi"]
+                    if lo < hi {
+                        let r = invoke("$dir/run",dir,move args,0)?
+                        assert r.stdout == "${(lo+hi)/2}\n"
+                    } else {
+                        let r = invoke("$dir/run",dir,move args,101)?
+                        assert r.stderr.contains("requires_violation")
+                        assert r.stderr.contains(if w == 8 { "example.midpoint" } else { "example.midpoint_u32" })
+                    }
+                }
+            }
+        }
+    }
+    assert digests[0] == digests[2] && digests[1] == digests[3]
+}

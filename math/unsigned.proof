@@ -1,4 +1,4 @@
-import height
+import capacity
 import halves
 
 // An unsigned word of width w represents a natural <= capacity(w).

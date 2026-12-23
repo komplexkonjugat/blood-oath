@@ -1,0 +1,331 @@
+namespace oath
+
+/// Repack the actual v29 envelope. If the returned register changes,
+/// update its mandatory ownership annotation too. The unedited control
+/// must reproduce the linked bytes exactly.
+fn repack(mut p: Program) fails { std.Malformed } {
+    let m = p.module
+    let decoded = compiler.read_envelope_with_frames(m.bytes.slice_u8(0,m.bytes.len()),compiler.WIRE_VERSION)?
+    for i in 0..m.functions.len() {
+        let at = 0u64
+        let original = compiler.unpack_function_checked(decoded.frames[i].view_of(),mut at,m.refs,m.types,true)?
+        let bytes: Vec<u8> = [compiler.FRAME_PACK_TAG]
+        bind.Pack.pack(m.functions[i].function,mut bytes.items)
+        let .Some(fr) = move original.frames else { fail std.Malformed { at } }
+        for j in 0..fr.blocks.len() {
+            if m.functions[i].function.blocks[j].term is .Return { value, .. } &&
+               fr.blocks[j].result is .Some(u) && compiler.operand_reg(u) != value {
+                fr.blocks[j].result = if fr.regs[value.to_u64()] is .Owned {
+                    .Some(.Consume { reg: value })
+                } else { .Some(.Inspect { reg: value }) }
+            }
+        }
+        bind.Pack.pack(Option<compiler.BirFrames>.Some(move fr),mut bytes.items)
+        decoded.frames[i] = move bytes
+    }
+    let bytes = compiler.write_envelope(move decoded.wire,move decoded.frames,compiler.WIRE_VERSION)?
+    let wire = compiler.decode_version(bytes.view_of(),compiler.WIRE_VERSION)?
+    p.module = move wire.module
+    p.bir = blood.digest("oath.bir.v1",bytes.view_of())
+    p.key = subject_key(p.target,p.image,p.library,p.sources,p.bir)
+}
+
+/// Give the attacker the new full subject and a matching certificate.
+/// A surviving label or an intact checksum must never hide an edit.
+fn relabel(p: Program, e: Evidence) -> Evidence fails { oath.core.BadFrame } {
+    let m = oath.core.decode_module(e.spec.view_of())?
+    let proofs = oath.core.decode_proofs(m,e.body.view_of())?
+    let n = m.entries.len()
+    let key = p.key.hex()
+    m.entries[n-2].name = "entry_${key[0..32]}"
+    m.entries[n-1].name = "live_${key[32..64]}"
+    Evidence { spec: m.encode()?, body: m.certificate(proofs)? }
+}
+
+fn published(wide: bool) -> str {
+    let source = midpoint_source(SAFE,"lo < hi",EXACT).replace("demo","example")
+    if wide { source.replace("midpoint(","midpoint_u32(").replace("u16","u64").replace("u8","u32") }
+    else { source }
+}
+
+priv fn check_graph(f: compiler.BirFunction) {
+    assert f.blocks.len() == 14
+    let rows = 0u64
+    let branches = 0u64
+    let calls = 0u64
+    let casts = 0u64
+    let inferred: Vec<u64> = []
+    let traps: Vec<u64> = []
+    let backwards: Vec<u64> = []
+    for i in 0..f.blocks.len() {
+        let b = f.blocks[i]
+        if b.term is .Branch { .. } { branches += 1 }
+        if b.term is .Jump { target } && target.to_u64() < i { backwards.push(i) }
+        if b.term is .Trap { .. } { traps.push(i) }
+        for inst in b.insts {
+            rows += 1
+            match inst.op {
+                .Call { .. } => calls += 1
+                .Cast { kind: .IntExtendUnsigned, .. } => casts += 1
+                .Binary { op: .IntSubNoWrap | .IntDivNonZero | .IntAddNoWrap, .. } => inferred.push(i)
+                .Binary { op: .IntAddWrap | .IntSubWrap, .. } => assert false
+                _ => ()
+            }
+        }
+    }
+    assert rows == 38 && branches == 5 && calls == 0 && casts == 3
+    assert inferred == [1u64,1,1,9,9] && traps == [11u64,12,13] && backwards == [5u64,7]
+}
+
+@timeout(secs: 180)
+test "both real linked widths produce the same general theorem and cold replay the exact goals" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let src = std.sys.Fs.read_text("examples/midpoint.blood")?
+    let common: Vec<u8> = []
+    for (name,total,admitted) in [("example.midpoint","65536","32640"),("example.midpoint_u32","18446744073709551616","9223372034707292160")] {
+        let p = compile(src,name)?
+        let key = p.key
+        let bir = p.bir
+        repack(mut p)?
+        assert p.key == key && p.bir == bir
+        let t = trace(p)?
+        check_graph(p.module.functions[0].function)
+        let guards = 0u64
+        for event in t.events {
+            if event is .Guard { trap: .None, .. } { guards += 1 }
+        }
+        // The DFS also walks the literal false arms before run construction.
+        assert guards >= 5
+        let e = generate(p,MAX_SEARCH)?
+        let .Proved { admitted: n, total: all, .. } = replay(p,e)? else { assert false; return }
+        assert n == admitted && all == total
+        assert replay(p,relabel(p,e)?)? is .Proved
+        let text = dump(e.spec.view_of())?
+        assert text.contains("all_widths:") && text.contains("Mean(") && text.contains("Admitted(")
+        assert text.contains("capacity(add(") && !text.contains("…")
+        let m = oath.core.decode_module(e.spec.view_of())?
+        let tables = oath.core.decode_proofs(m,e.body.view_of())?
+        let term = blood.codec.pack((m.entries[BASE_SIZE].clone(),tables[tables.len()-3].clone()))
+        if common.len() == 0 { common = move term } else { assert term == common }
+    }
+}
+
+@timeout(secs: 240)
+test "changing either real contract or body rejects relabeled and rechecksummed proofs" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    for wide in [false,true] {
+        let target = if wide { "example.midpoint_u32" } else { "example.midpoint" }
+        let src = published(wide)
+        let p = compile(src,target)?
+        let e = generate(p,MAX_SEARCH)?
+        assert replay(p,e)? is .Proved
+        let changes = [
+            (SAFE,"(lo + hi) / 2","integer_overflow")
+            (SAFE,"lo","ensures_violation")
+            (SAFE,"hi - (hi - lo) / 2","ensures_violation")
+            ("requires lo < hi","","ensures_violation")
+            ("requires lo < hi","requires lo <= hi","ensures_violation")
+            ("requires lo < hi","requires false","")
+            ("requires lo < hi","requires lo < hi && hi - lo == 1","")
+            ("result < hi","result > hi","ensures_violation")
+            ("result < hi","result <= hi","weaker")
+        ]
+        for (old,new,expected) in changes {
+            let q = compile(src.replace(old,new),target)?
+            assert q.key != p.key
+            assert (try replay(q,e)) is .Err(_)
+            let forged = relabel(q,e)?
+            assert (try replay(q,forged)) is .Err(_)
+            let full = rebind(q,e)?
+            let .Err(error) = try replay(q,full) else { assert false; return }
+            assert error.why.contains("core rejected")
+            if new == "" {
+                let underflow = Evidence { body: encode(q.key,move Claim.Violation([1,0])) }
+                assert replay(q,underflow)? is .Refuted(Violation { trap: "integer_overflow", .. })
+            }
+            if expected == "weaker" {
+                assert verified(q)? is .Proved
+            } else if expected == "" {
+                assert (try verified(q)) is .Err(_)
+            } else {
+                let v = refutation(q)?
+                assert v.trap == expected
+            }
+        }
+        let cast = if wide { ".to_u64()" } else { ".to_u16()" }
+        let narrow = compile(src.replace(cast,""),target)?
+        assert refutation(narrow)?.trap == "integer_overflow"
+        assert (try replay(narrow,rebind(narrow,e)?)) is .Err(_)
+        let split = compile(src.replace("&& result < hi","} ensures { result => result < hi"),target)?
+        assert split.sources[0].checks.len() == 4 && verified(split)? is .Proved
+        assert (try replay(split,e)) is .Err(_)
+    }
+}
+
+test "altered return registers and operands retain the source traps but change the core judgment" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    for wide in [false,true] {
+        let target = if wide { "example.midpoint_u32" } else { "example.midpoint" }
+        let p = compile(published(wide),target)?
+        let e = generate(p,MAX_SEARCH)?
+        let tree = blood.parse(p.sources[0].text)?
+        let .Binary { op: .Lt, lhs: lo, .. } = p.module.functions[0].function.blocks[0].insts[2].op else { assert false; return }
+        for change_return in [true,false] {
+            let q = p.clone()
+            for block in mut q.module.functions[0].function.blocks {
+                if change_return && block.term is .Return { origin, .. } {
+                    block.term = .Return { value: lo, origin }
+                }
+                if !change_return {
+                    for inst in mut block.insts {
+                        if inst.op is .Binary { op: .IntSubNoWrap, operand_ty, dst, rhs, .. } {
+                            inst.op = .Binary { op: .IntSubNoWrap, operand_ty, dst, lhs: rhs, rhs }
+                        }
+                    }
+                }
+            }
+            repack(mut q)?
+            assert q.bir != p.bir && q.key != p.key
+            assert contract_traps_match(q.module.functions[0].function,tree,0,q.sources[0].spans)
+            assert (try replay(q,relabel(q,e)?)) is .Err(Problem { why: "evidence does not match reconstructed statements or subject" })
+            let .Err(error) = try replay(q,rebind(q,e)?) else { assert false; return }
+            assert error.why.contains("core rejected")
+            if change_return {
+                assert trace(q)?.observe([0,2])? is .Normal(0)
+                assert (try verified(q)) is .Err(_)
+            } else {
+                assert refutation(q)?.trap == "ensures_violation"
+            }
+        }
+    }
+}
+
+priv fn bypasses(p: Program, e: Evidence) fails { std.Malformed, blood.Rejected, oath.core.BadFrame } {
+    let .Branch { cond: earlier, .. } = p.module.functions[0].function.blocks[0].term else { assert false; return }
+    for i in [0u64,8u64,9u64] {
+        let .Branch { cond, then_bb, else_bb, weights } = p.module.functions[0].function.blocks[i].term else { assert false; return }
+        for change in ["remove","bypass","reuse"] {
+            let q = p.clone()
+            if change == "remove" {
+                q.module.functions[0].function.blocks[else_bb.to_u64()].term = .Trap { kind: .AssertionFailed, origin: .None }
+            } else if change == "reuse" {
+                if i == 0 { continue }
+                q.module.functions[0].function.blocks[i].term = .Branch { cond: earlier, then_bb, else_bb, weights }
+            } else {
+                q.module.functions[0].function.blocks[i].term = .Branch { cond, then_bb, else_bb: then_bb, weights }
+            }
+            repack(mut q)?
+            assert q.bir != p.bir && q.key != p.key
+            let tree = blood.parse(q.sources[0].text)?
+            assert contract_traps_match(q.module.functions[0].function,tree,0,q.sources[0].spans) == (change != "remove")
+            let bad = relabel(q,e)?
+            assert (try replay(q,bad)) is .Err(_)
+            assert (try trace(q)) is .Err(_)
+        }
+    }
+}
+
+test "a branch around a surviving trap, a reused condition and a missing trap fail closed" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    for wide in [false,true] {
+        let p = compile(published(wide),if wide { "example.midpoint_u32" } else { "example.midpoint" })?
+        bypasses(p,generate(p,MAX_SEARCH)?)?
+    }
+}
+
+test "tamper with the base, the embedded goal and both proof streams with fresh checksums" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let p = compile(published(true),"example.midpoint_u32")?
+    let e = generate(p,MAX_SEARCH)?
+    let m = oath.core.decode_module(e.spec.view_of())?
+    let proofs = oath.core.decode_proofs(m,e.body.view_of())?
+    // A type-correct change of meaning outside this goal's dependencies
+    // can still pass a standalone core replay. It must fail the base pin.
+    let alternative = m.clone()
+    for d in mut alternative.entries {
+        if d.name == "wrap_sub" {
+            let term = oath.core.Terms { nodes: [.Const(.Nat),.Var(1)] }
+            let _ = term.lam([0,0,0],1)
+            d.definition = .Some(move term)
+        }
+    }
+    let alternate = Evidence { spec: alternative.encode()?, body: alternative.certificate(proofs)? }
+    let _ = oath.core.replay_module(alternative,alternate.body.view_of())?
+    let .Err(pin) = try replay(p,alternate) else { assert false; return }
+    assert pin.why.contains("pinned")
+    for name in ["lt","le","pow2","capacity","add","sub","both","neg","branch","right_size","guard","all_widths"] {
+        let q = m.clone()
+        let changed = false
+        for d in mut q.entries {
+            if d.name == name {
+                let fake = oath.core.Terms { nodes: [.Const(.True)] }
+                if d.definition is .Some { d.definition = .Some(move fake) } else { d.statement = move fake }
+                changed = true
+            }
+        }
+        assert changed
+        let bad = Evidence { spec: q.encode()?, body: q.certificate(proofs)? }
+        let .Err(error) = try replay(p,bad) else { assert false; return }
+        assert error.why.contains(if name == "all_widths" { "reconstructed" } else { "pinned" })
+    }
+    for i in [0u64,proofs.len()-3,proofs.len()-2,proofs.len()-1] {
+        let broken = proofs.clone()
+        broken[i] = oath.core.Terms { nodes: [.Const(.Zero)] }
+        let bad = Evidence { spec: e.spec.clone(), body: m.certificate(broken)? }
+        let .Err(error) = try replay(p,bad) else { assert false; return }
+        assert error.why.contains("core rejected")
+    }
+    let swapped = proofs.clone()
+    let nproofs = proofs.len()
+    swapped[nproofs-2] = proofs[nproofs-1].clone()
+    swapped[nproofs-1] = proofs[nproofs-2].clone()
+    let excess = proofs.clone()
+    excess.push(proofs[0].clone())
+    let short = proofs.clone()
+    short.truncate(nproofs-1)
+    for bad in [swapped,excess,short] {
+        let fake = Evidence { spec: e.spec.clone(), body: m.certificate(bad)? }
+        let .Err(error) = try replay(p,fake) else { assert false; return }
+        assert error.why.contains("core rejected")
+    }
+    let trailing = e.clone()
+    let n = trailing.body.len()-32
+    trailing.body.truncate(n)
+    trailing.body.push(0)
+    let sum = std.crypto.sha256(trailing.body.view_of())
+    for b in sum { trailing.body.push(b) }
+    assert (try replay(p,trailing)) is .Err(_)
+    let extra = e.clone()
+    extra.spec.push(0)
+    assert (try replay(p,extra)) is .Err(_)
+    // Even a perfectly derivable extension is outside the consumer's OCS.
+    m.entries.push(oath.core.Declaration {
+        name: "extra", statement: oath.core.Terms { nodes: [.Const(.Nat)] }
+        definition: .Some(oath.core.Terms { nodes: [.Const(.Zero)] })
+    })
+    let longer = Evidence { spec: m.encode()?, body: m.certificate(proofs)? }
+    let _ = oath.core.replay_module(m,longer.body.view_of())?
+    assert (try replay(p,longer)) is .Err(Problem { why: "evidence does not match reconstructed statements or subject" })
+}
+
+test "fresh production checks the exact installed base and rechecks every installed proof" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let p = compile(published(false),"example.midpoint")?
+    let spec = load("${p.base}.ocs")?
+    let body = load("${p.base}.ocp")?
+    let m = parse_spec(spec.view_of())?
+    let proofs = proof_tables(m,body.view_of())?
+    let dir = blood.drive_core.scratch_work_dir("oath-library")?
+    defer { std.os.remove_all(dir) ?? () }
+    p.base = "$dir/bridge"
+    std.sys.Fs.write_atomic("${p.base}.ocs",spec.view_of())?
+    std.sys.Fs.write_atomic("${p.base}.ocp",body.view_of())?
+    let genuine = generate(p,MAX_SEARCH)?
+    assert replay(p,genuine)? is .Proved
+    proofs[0] = oath.core.Terms { nodes: [.Const(.Zero)] }
+    std.sys.Fs.write_atomic("${p.base}.ocp",m.certificate(proofs)?.view_of())?
+    let .Err(rejection) = try verified(p) else { assert false; return }
+    assert rejection.why.contains("core rejected")
+    std.sys.Fs.write_atomic("${p.base}.ocp",body.view_of())?
+    m.entries.push(oath.core.Declaration {
+        name: "extra", statement: oath.core.Terms { nodes: [.Const(.Nat)] }
+        definition: .Some(oath.core.Terms { nodes: [.Const(.Zero)] })
+    })
+    std.sys.Fs.write_atomic("${p.base}.ocs",m.encode()?.view_of())?
+    assert (try verified(p)) is .Err(_)
+    assert replay(p,genuine)? is .Proved
+}
