@@ -1,0 +1,132 @@
+namespace oath.core
+
+@derive(Copy)
+enum Edit { Lift(u32), Substitute(u32) }
+
+/// `cut` counts the binders crossed. Substitution removes one binder, so
+/// variables beyond it move down and the replacement moves up under `cut`.
+fn Kernel.rewrite(mut k: Kernel, id: u32, edit: Edit, cut: u32, depth: u64) -> u32 fails { Refusal } {
+    k.tick(depth)?
+    let node = k.at(id)
+    match node {
+        .Const(_) | .Universe(_) => id
+        .Var(i) => {
+            if i < cut { return id }
+            match edit {
+                .Lift(amount) => {
+                    if amount > std.u32.MAX - i { fail Refusal.Limit }
+                    k.emit(.Var(i + amount))?
+                }
+                .Substitute(arg) => {
+                    if i != cut { return k.emit(.Var(i - 1))? }
+                    if cut == 0 { arg } else { k.rewrite(arg, .Lift(cut), 0, depth + 1)? }
+                }
+            }
+        }
+        .App { callee, argument } => {
+            let f = k.rewrite(callee, edit, cut, depth + 1)?
+            let x = k.rewrite(argument, edit, cut, depth + 1)?
+            if f == callee && x == argument { id } else { k.emit(.App { callee: f, argument: x })? }
+        }
+        .Pi { domain, body } | .Lam { domain, body } => {
+            let a = k.rewrite(domain, edit, cut, depth + 1)?
+            let b = k.rewrite(body, edit, cut + 1, depth + 1)?
+            if a == domain && b == body { return id }
+            if node is .Pi { .. } { k.emit(.Pi { domain: a, body: b })? }
+            else { k.emit(.Lam { domain: a, body: b })? }
+        }
+    }
+}
+
+priv struct Spine { symbol: Primitive, args: Vec<u32> }
+
+/// At most six arguments participate in any primitive computation rule.
+priv fn Kernel.spine(k: Kernel, id: u32) -> Option<Spine> {
+    let head = k.at(id)
+    let args: Vec<u32> = []
+    while head is .App { callee, argument } {
+        if args.len() == 6 { return .None }
+        args.push(argument)
+        head = k.at(callee)
+    }
+    let .Const(symbol) = head else { return .None }
+    args.reverse()
+    .Some(Spine { symbol, args })
+}
+
+priv fn Kernel.apps(mut k: Kernel, f: u32, args: Vec<u32>) -> u32 fails { Refusal } {
+    let callee = f
+    for argument in args { callee = k.emit(.App { callee, argument })? }
+    callee
+}
+
+/// Only reduce on an actual constructor. An eliminator whose argument is a
+/// variable stays stuck, even if its type determines a unique constructor.
+priv fn Kernel.reduce(mut k: Kernel, id: u32, depth: u64) -> Option<u32> fails { Refusal } {
+    let op = k.spine(id) ?? return .None
+    let arity = match op.symbol {
+        .NatElim => 4u64
+        .VecElim | .IdElim => 6u64
+        .First | .Second => 3u64
+        _ => return .None
+    }
+    let a = op.args
+    if a.len() != arity { return .None }
+    let arg = k.weak(a[arity - 1], depth + 1)?
+    let ctor = k.spine(arg) ?? return .None
+    let xs = ctor.args
+    match (op.symbol, ctor.symbol) {
+        (.NatElim, .Zero) if xs.len() == 0 => .Some(a[1])
+        (.NatElim, .Succ) if xs.len() == 1 => {
+            let rec = k.emit(.Const(.NatElim))?
+            let ih = k.apps(rec, [a[0], a[1], a[2], xs[0]])?
+            .Some(k.apps(a[2], [xs[0], ih])?)
+        }
+        (.VecElim, .Nil) if xs.len() == 1 => .Some(a[2])
+        (.VecElim, .Cons) if xs.len() == 4 => {
+            let rec = k.emit(.Const(.VecElim))?
+            let ih = k.apps(rec, [a[0], a[1], a[2], a[3], xs[1], xs[3]])?
+            .Some(k.apps(a[3], [xs[1], xs[2], xs[3], ih])?)
+        }
+        (.IdElim, .Refl) if xs.len() == 2 => .Some(a[3])
+        (.First, .Pair) if xs.len() == 4 => .Some(xs[2])
+        (.Second, .Pair) if xs.len() == 4 => .Some(xs[3])
+        _ => .None
+    }
+}
+
+/// Weak-head reduction suffices: conversion descends through unreduced
+/// arguments, binder domains and bodies on demand.
+fn Kernel.weak(mut k: Kernel, id: u32, depth: u64) -> u32 fails { Refusal } {
+    let current = id
+    loop {
+        k.tick(depth)?
+        let .App { callee, argument } = k.at(current) else { return current }
+        let f = k.weak(callee, depth + 1)?
+        if k.at(f) is .Lam { body, .. } {
+            current = k.rewrite(body, .Substitute(argument), 0, depth + 1)?
+        } else {
+            if f != callee { current = k.emit(.App { callee: f, argument })? }
+            current = k.reduce(current, depth + 1)? ?? return current
+        }
+    }
+}
+
+fn Kernel.equal(mut k: Kernel, left: u32, right: u32, depth: u64) fails { Refusal } {
+    k.tick(depth)?
+    if left == right { return }
+    let a = k.weak(left, depth + 1)?
+    let b = k.weak(right, depth + 1)?
+    let x = k.at(a)
+    let y = k.at(b)
+    if x == y { return }
+    match (x, y) {
+        (.Pi { domain: p, body: r }, .Pi { domain: q, body: s })
+        | (.Lam { domain: p, body: r }, .Lam { domain: q, body: s })
+        | (.App { callee: p, argument: r }, .App { callee: q, argument: s }) => {
+            k.equal(p, q, depth + 1)?
+            k.equal(r, s, depth + 1)?
+        }
+        _ => fail Refusal.TypeMismatch
+    }
+}

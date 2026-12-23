@@ -1,0 +1,91 @@
+/// The complete logical signature. The four families eliminate into U0.
+/// There is no operation for importing user declarations or Blood calls.
+namespace oath.core
+
+struct Signature { terms: Terms, types: Map<Primitive, u32> }
+
+fn signature() -> Signature {
+    let g = Terms {}
+    let types = Map.new<Primitive, u32>()
+    let u = g.add(.Universe(0))
+    let a = g.add(.Var(0))
+    let b = g.add(.Var(1))
+    let c = g.add(.Var(2))
+    let d = g.add(.Var(3))
+    let e = g.add(.Var(4))
+    let f = g.add(.Var(5))
+    let h = g.add(.Var(6))
+
+    let nat = g.add(.Const(.Nat))
+    let zero = g.add(.Const(.Zero))
+    let succ = g.add(.Const(.Succ))
+    types.insert(.Nat, u)
+    types.insert(.Zero, nat)
+    types.insert(.Succ, g.pi([nat], nat))
+
+    // P : Nat -> U0, z : P 0, s : (k : Nat) -> P k -> P (S k).
+    let family = g.pi([nat], u)
+    let base = g.apply(a, [zero])
+    let ih = g.apply(c, [a])
+    let sb = g.apply(succ, [b])
+    let step_result = g.apply(d, [sb])
+    let step = g.pi([nat, ih], step_result)
+    let answer = g.apply(d, [a])
+    types.insert(.NatElim, g.pi([family, base, step, nat], answer))
+
+    let vector = g.add(.Const(.Vector))
+    let nil = g.add(.Const(.Nil))
+    let cons = g.add(.Const(.Cons))
+    types.insert(.Vector, g.pi([u, nat], u))
+    let empty = g.apply(vector, [a, zero])
+    types.insert(.Nil, g.pi([u], empty))
+    let tail = g.apply(vector, [c, b])
+    let sc = g.apply(succ, [c])
+    let nonempty = g.apply(vector, [d, sc])
+    types.insert(.Cons, g.pi([u, nat, b, tail], nonempty))
+
+    // A, P : (k : Nat) -> Vector A k -> U0, z : P 0 (nil A),
+    // s : (k x xs) -> P k xs -> P (S k) (cons A k x xs), n, ys.
+    let family_xs = g.apply(vector, [b, a])
+    let motive = g.pi([nat, family_xs], u)
+    let nil_a = g.apply(nil, [b])
+    let vz = g.apply(a, [zero, nil_a])
+    let xs = g.apply(vector, [e, b])
+    let vih = g.apply(e, [c, a])
+    let sd = g.apply(succ, [d])
+    let extended = g.apply(cons, [h, d, c, b])
+    let vstep_result = g.apply(f, [sd, extended])
+    let vs = g.pi([nat, d, xs, vih], vstep_result)
+    let ys = g.apply(vector, [e, a])
+    let vanswer = g.apply(e, [b, a])
+    types.insert(.VecElim, g.pi([u, motive, vz, vs, nat, ys], vanswer))
+
+    // Based path induction: fix A,x; eliminate a path x = y into P y path.
+    let eq = g.add(.Const(.Id))
+    let refl = g.add(.Const(.Refl))
+    types.insert(.Id, g.pi([u, a, b], u))
+    let same = g.apply(eq, [b, a, a])
+    types.insert(.Refl, g.pi([u, a], same))
+    let path = g.apply(eq, [c, b, a])
+    let predicate = g.pi([b, path], u)
+    let rx = g.apply(refl, [c, b])
+    let at_refl = g.apply(a, [b, rx])
+    let xy = g.apply(eq, [e, d, a])
+    let at_path = g.apply(d, [b, a])
+    types.insert(.IdElim, g.pi([u, a, predicate, at_refl, d, xy], at_path))
+
+    // Dependent pairs over A : U0 and B : A -> U0.
+    let sigma = g.add(.Const(.Sigma))
+    let first = g.add(.Const(.First))
+    let fiber = g.pi([a], u)
+    types.insert(.Sigma, g.pi([u, fiber], u))
+    let second_ty = g.apply(b, [a])
+    let pair_ty = g.apply(sigma, [d, c])
+    types.insert(.Pair, g.pi([u, fiber, b, second_ty], pair_ty))
+    let pair = g.apply(sigma, [b, a])
+    types.insert(.First, g.pi([u, fiber, pair], c))
+    let fst = g.apply(first, [c, b, a])
+    let snd = g.apply(b, [fst])
+    types.insert(.Second, g.pi([u, fiber, pair], snd))
+    Signature { terms: g, types }
+}
