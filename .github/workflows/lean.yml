@@ -47,7 +47,8 @@ jobs:
           tar -xzf blood-oath-*.tar.gz blood-oath/proofs
           cd blood-oath
           diff -u ../../integration/proofs.sha256 proofs/SHA256SUMS
-          sha256sum -c ../../integration/proofs.sha256 proofs/LINKED.sha256
+          diff -r ../bin/proofs proofs
+          sha256sum -c proofs/SHA256SUMS proofs/LINKED.sha256
       - name: Clean Lean build, audit, standalone replay, differential tests, Lean and nanoda checks
         working-directory: lean
         run: lean --run Verify.lean --external ../build/blood-oath/proofs ../build/bin/blood-oath

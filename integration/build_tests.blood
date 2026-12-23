@@ -28,6 +28,7 @@ test "distribution proof and replay require the bundled standard library" provid
     let bin = "$stage/blood-oath/bin"
     std.sys.Fs.make_dir_all(bin)?
     for entry in std.fs_ops.walk_dir(OUTPUT)? {
+        if entry.path == "$OUTPUT/proofs" || entry.path.starts_with("$OUTPUT/proofs/") { continue }
         let dest = "$bin${entry.path[OUTPUT.len()..]}"
         if entry.is_dir { std.sys.Fs.make_dir_all(dest)? }
         else { let _ = std.sys.Fs.copy_file(entry.path, dest)? }
@@ -67,7 +68,7 @@ test "distribution proof and replay require the bundled standard library" provid
     let replay = provide { std.sys.Env.Fixed(move valid) } {
         bundled_command(root, ["replay", "examples", "example.midpoint", "proofs/midpoint.ocp", "--json"])?
     }
-    assert replay.env is .Some(_)
+    assert replay.env == .Some(["PATH=/nonexistent"])
     let missing = std.sys.Process.run_status(replay)?
     assert missing.status is .Code { code: 2 }
     assert missing.stdout.contains("missing std-store")
