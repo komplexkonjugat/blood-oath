@@ -1,0 +1,40 @@
+namespace oath.proof
+
+fn primitive(s: str) -> Option<oath.core.Primitive> {
+    match s {
+        "Nat" => .Some(.Nat)
+        "Zero" => .Some(.Zero)
+        "Succ" => .Some(.Succ)
+        "NatElim" => .Some(.NatElim)
+        "Vector" => .Some(.Vector)
+        "Nil" => .Some(.Nil)
+        "Cons" => .Some(.Cons)
+        "VecElim" => .Some(.VecElim)
+        "Id" => .Some(.Id)
+        "Refl" => .Some(.Refl)
+        "IdElim" => .Some(.IdElim)
+        "Sigma" => .Some(.Sigma)
+        "Pair" => .Some(.Pair)
+        "First" => .Some(.First)
+        "Second" => .Some(.Second)
+        _ => .None
+    }
+}
+
+fn spelling(op: oath.core.Primitive) -> str {
+    match op {
+        .Nat => "Nat", .Zero => "0", .Succ => "Succ", .NatElim => "NatElim"
+        .Vector => "Vector", .Nil => "Nil", .Cons => "Cons", .VecElim => "VecElim"
+        .Id => "Id", .Refl => "Refl", .IdElim => "IdElim"
+        .Sigma => "Sigma", .Pair => "Pair", .First => "First", .Second => "Second"
+    }
+}
+
+fn reserved(name: str) -> bool {
+    if primitive(name) is .Some { return true }
+    match name {
+        "_" | "def" | "theorem" | "infix" | "Type" | "forall" | "fn" | "induction" |
+        "refl" | "cong" | "symm" | "trans" | "rewrite" | "pair" | "fst" | "snd" => true
+        _ => false
+    }
+}

@@ -187,6 +187,7 @@ fn verify(opt: Options) -> Vec<Report> needs { std.os.Libc, std.sys.Env, std.sys
 
 pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process } {
     let args = std.os.args()
+    if args.len() > 0 && args[0] == "proof" { return oath.math.command(args) }
     if version_request(args) {
         std.sys.Stdio.write_out(version(args.len() == 2)) ?? return 2
         return 0
@@ -194,7 +195,7 @@ pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs,
     // Keep Blood's normal command parsing, workers, diagnostics and runtime.
     if args.len() == 0 || (args[0] != "prove" && args[0] != "replay") {
         if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
-            std.sys.Stdio.write_out("$USAGE\n") ?? return 2
+            std.sys.Stdio.write_out("$USAGE\n${oath.math.HELP}\n") ?? return 2
         }
         return blood.drive.cli_entry(args)
     }

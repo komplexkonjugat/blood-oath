@@ -1,0 +1,73 @@
+namespace oath.proof
+
+priv const PLUS: str = "def plus(x: Nat, y: Nat) -> Nat { induction x { Zero => y Succ(k, ih) => Succ(ih) } }\ninfix + = plus\n"
+
+priv fn verified(text: str) fails { Diagnostic } {
+    let c = elaborate(text)?
+    c.check()?
+    let bytes = c.certify()?
+    let spec = statements(text)?
+    spec.replay(bytes.view_of())?
+}
+
+test "named arithmetic and path operations replay without theorem bodies" {
+    let ty = "theorem right(n: Nat) -> n + 0 == n"
+    let lemma = "$ty { induction n { Zero => refl Succ(k, ih) => cong(Succ, ih) } }"
+    let other = "theorem both(n: Nat) -> n + 0 == n + 0 { trans(right(n), symm(right(n))) }"
+    let source = "$PLUS$lemma\n$other"
+    let c = elaborate(source)?
+    c.check()?
+    let bytes = c.certify()?
+    let spec = statements("$PLUS$ty; theorem both(n: Nat) -> n + 0 == n + 0;")?
+    assert spec.proofs.len() == 0
+    spec.replay(bytes.view_of())?
+    let bad = statements("$PLUS$ty; theorem both(n: Nat) -> n + 0 == n;")?
+    assert (try bad.replay(bytes.view_of())) is .Err(Diagnostic { code: "evidence" })
+}
+
+test "function universes, polymorphic applications and dependent pairs" {
+    verified("def U -> Type(1) { Type }
+        def id -> forall(A: Type, x: A) -> A { fn(A, x) => x }
+        def pack -> Sigma(Nat, fn(k) => Vector<Nat, k>) { pair(0, Nil(Nat)) }
+        theorem index -> fst(pack) == id(Nat, 0) { refl }
+        theorem projection -> snd(pack) == Nil(Nat) { refl }
+        theorem transport(A: Type, x: A, y: A, p: x == y, P: A -> Type, d: P(x)) -> P(y) {
+            rewrite(p, P, d)
+        }")?
+}
+
+test "the vector induction hypothesis follows the tail index" {
+    let start = "$PLUS def cat(T: Type, n: Nat, m: Nat, xs: Vector<T,n>, ys: Vector<T,m>) ->"
+    let body = "{ induction xs { Nil => ys Cons(k, x, tail, ih) => Cons(T, k + m, x, ih) } }"
+    verified("$start Vector<T,n + m> $body")?
+    assert (try elaborate("$start Vector<T,n + m + 1> $body")) is .Err(Diagnostic { code: "type" })
+}
+
+test "a goal diagnostic reports the branch and its named assumptions" {
+    let source = "${PLUS}theorem right(n: Nat) -> n + 0 == n {
+        induction n { Zero => refl Succ(k, ih) => ? }
+    }"
+    let .Err(d) = try elaborate(source) else { assert false; return }
+    assert d.code == "hole" && d.declaration == "right" && d.at.line == 4
+    assert d.assumptions.len() == 3 && d.assumptions[1].name == "k"
+    assert d.assumptions[2].name == "ih" && d.assumptions[2].ty == "(k + 0) == k"
+    assert d.expected == "(Succ(k) + 0) == Succ(k)"
+    let .Err(err) = try elaborate("theorem nope(n: Nat) -> n == Succ(n) { refl }") else { assert false; return }
+    assert err.expected == "n == Succ(n)" && err.inferred == "n == n"
+}
+
+test "no holes, axioms, predicativity violations, recursion, capture or false paths" {
+    for source in [
+        "theorem a -> Nat;", "theorem a -> Nat { _ }", "theorem a -> Nat { ? }",
+        "def u -> Type { Type }", "def u -> Type(1) { Nat }", "def u -> Nat { Type }",
+        "def loop(n: Nat) -> Nat { loop(n) }", "theorem a -> Nat { b } theorem b -> Nat { a }",
+        "def x -> Nat { 0 } def x -> Nat { x }", "def f(x: Nat) -> Nat -> Nat { fn(x) => x }",
+        "def bad(A: Type, x: A) -> Nat -> A { fn(y) => y }", "theorem lie -> 0 == 1 { refl }",
+        "def x -> Nat { 0(0) }", "def v -> Vector<Nat,0> { Cons(Nat,0,0,Nil(Nat)) }",
+        "theorem bad(n: Nat) -> n == 0 { induction n { Zero => refl Succ(k, ih) => ih } }",
+        "theorem fake -> 0 == 1 { trans(Refl(Nat,0), Refl(Nat,1)) }",
+        "theorem a -> Nat { axiom }", "theorem a -> Nat { assume }", "theorem a -> Nat { sorry }"
+    ] {
+        assert (try elaborate(source)) is .Err(_)
+    }
+}

@@ -9,7 +9,7 @@ fn Kernel.rewrite(mut k: Kernel, id: u32, edit: Edit, cut: u32, depth: u64) -> u
     k.tick(depth)?
     let node = k.at(id)
     match node {
-        .Const(_) | .Universe(_) => id
+        .Const(_) | .Universe(_) | .Global(_) => id
         .Var(i) => {
             if i < cut { return id }
             match edit {
@@ -101,6 +101,10 @@ fn Kernel.weak(mut k: Kernel, id: u32, depth: u64) -> u32 fails { Refusal } {
     let current = id
     loop {
         k.tick(depth)?
+        if k.at(current) is .Global(slot) {
+            current = k.globals[slot.to_u64()].value ?? return current
+            continue
+        }
         let .App { callee, argument } = k.at(current) else { return current }
         let f = k.weak(callee, depth + 1)?
         if k.at(f) is .Lam { body, .. } {

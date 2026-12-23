@@ -1,0 +1,83 @@
+namespace oath.proof
+
+/// Diagnostics are bounded separately: a compact DAG may have an enormous
+/// tree rendering. The context of each domain excludes its own binder.
+priv struct Printer { names: Vec<str>, fuel: u64 = 192 }
+
+priv fn Printer.show(mut p: Printer, e: Elab, id: u32, depth: u64) -> str {
+    if p.fuel == 0 || depth >= 32 { return "…" }
+    p.fuel -= 1
+    let node = e.k.at(id)
+    match node {
+        .Var(i) => {
+            if i.to_u64() >= p.names.len() { return "<unbound>" }
+            p.names[p.names.len() - i.to_u64() - 1].clone()
+        }
+        .Global(i) => e.globals[i.to_u64()].clone()
+        .Universe(i) => if i == 0 { "Type" } else { "Type($i)" }
+        .Const(op) => spelling(op)
+        .Pi { domain, body } | .Lam { domain, body } => {
+            let a = p.show(e, domain, depth + 1)
+            let n = p.names.len()
+            let name = "v$n"
+            while p.names.contains(name) { name = "${name}_" }
+            p.names.push(name.clone())
+            let b = p.show(e, body, depth + 1)
+            p.names.truncate(n)
+            if node is .Pi { .. } { "forall ($name: $a) -> $b" } else { "fn ($name: $a) => $b" }
+        }
+        .App { .. } => {
+            let head = id
+            let args: Vec<u32> = []
+            while e.k.at(head) is .App { callee, argument } {
+                if args.len() >= MAX_LOCALS { return "…" }
+                args.push(argument)
+                head = callee
+            }
+            args.reverse()
+            let op = e.k.at(head)
+            if op is .Const(.Id) && args.len() == 3 {
+                let x = p.show(e, args[1], depth + 1)
+                let y = p.show(e, args[2], depth + 1)
+                return "$x == $y"
+            }
+            let values: Vec<str> = []
+            for arg in args { values.push(p.show(e, arg, depth + 1)) }
+            if op is .Global(slot) && args.len() == 2 {
+                if e.operators.get_view(slot) is .Some(symbol) { return "(${values[0]} $symbol ${values[1]})" }
+            }
+            let f = p.show(e, head, depth + 1)
+            let xs = std.text.join(values, ", ")
+            if op is .Const(.Vector) { "$f<$xs>" } else { "$f($xs)" }
+        }
+    }
+}
+
+fn Elab.render(e: Elab, term: u32, scope: u64) -> str {
+    let p = Printer { names: [e.locals[i].clone() for i in 0..scope] }
+    p.show(e, term, 0)
+}
+
+fn Elab.issue(e: Elab, at: Position, code: str, message: str, expected: Option<u32>, actual: Option<u32>) -> Diagnostic {
+    let d = problem(at, code, message)
+    d.declaration = e.current.clone()
+    if expected is .Some(ty) { d.expected = e.render(ty, e.locals.len()) }
+    if actual is .Some(ty) { d.inferred = e.render(ty, e.locals.len()) }
+    for i in 0..e.locals.len() {
+        if e.locals[i] != "_" {
+            d.assumptions.push(Assumption { name: e.locals[i].clone(), ty: e.render(e.k.context[i], i) })
+        }
+    }
+    d
+}
+
+pub fn refusal(reason: oath.core.Refusal) -> str {
+    match reason {
+        .Malformed => "malformed term table or incorrect proof count"
+        .Unbound => "unbound variable or forward declaration"
+        .ExpectedType => "expected a type"
+        .ExpectedFunction => "expected a dependent function"
+        .TypeMismatch => "term does not inhabit the declared type"
+        .Limit => "checking resource limit exceeded"
+    }
+}

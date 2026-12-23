@@ -3,6 +3,6 @@ Workspace {
     toolchain: "0.0.19"
     members: [
         "std", "compiler", "pkg/core", "pkg/binfmt", "pkg/diff", "pkg/verify"
-        "kernel", "prover", "oath", "integration"
+        "kernel", "proof", "proofcli", "prover", "oath", "integration"
     ]
 }

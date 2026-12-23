@@ -1,0 +1,105 @@
+namespace oath.proof
+
+/// Abstract local variables into a motive, under any intervening binders.
+/// `indices` is ordered innermost first: for a vector, [xs, n].
+priv fn Elab.abstract_locals(mut e: Elab, id: u32, indices: Vec<u32>, cut: u32, depth: u64) -> u32
+    fails { oath.core.Refusal }
+{
+    e.k.tick(depth)?
+    let node = e.k.at(id)
+    match node {
+        .Var(i) => {
+            if i < cut { return id }
+            for j in 0..indices.len() {
+                if i - cut == indices[j] { return e.k.emit(.Var(cut + j.to_u32()))? }
+            }
+            e.k.emit(.Var(i + indices.len().to_u32()))?
+        }
+        .App { callee, argument } => {
+            let f = e.abstract_locals(callee, indices, cut, depth + 1)?
+            let a = e.abstract_locals(argument, indices, cut, depth + 1)?
+            e.call(f, a)?
+        }
+        .Lam { domain, body } | .Pi { domain, body } => {
+            let a = e.abstract_locals(domain, indices, cut, depth + 1)?
+            let b = e.abstract_locals(body, indices, cut + 1, depth + 1)?
+            if node is .Lam { .. } { e.k.emit(.Lam { domain: a, body: b })? }
+            else { e.k.emit(.Pi { domain: a, body: b })? }
+        }
+        _ => id
+    }
+}
+
+priv fn Elab.instantiate(mut e: Elab, at: Position, f: Typed, argument: u32) -> Typed
+    fails { Diagnostic, oath.core.Refusal }
+{
+    let pi = e.function(at, f.ty)?
+    let term = e.call(f.term, argument)?
+    Typed { term, ty: e.subst(pi.body, argument)? }
+}
+
+/// The eliminator's actual type supplies the base case, step parameters,
+/// induction hypothesis and step goal. The front end has no separate
+/// induction principle to keep synchronized with the signature.
+priv fn Elab.branches(mut e: Elab, tree: Syntax, at: Position, b: Branches, rec: Typed, motive: u32) -> Typed
+    fails { Diagnostic, oath.core.Refusal }
+{
+    let family = e.function(at, rec.ty)?
+    let actual = try { e.k.infer(motive, 0)? } catch {
+        oath.core.Refusal.Limit => fail oath.core.Refusal.Limit
+        _ => fail e.issue(at, "motive", "ill-typed induction motive; generalize dependent assumptions in the result type", .None, .None)
+    }
+    e.convert(at, actual, family.domain)?
+    let with_family = e.instantiate(at, rec, motive)?
+    let base_pi = e.function(at, with_family.ty)?
+    let base_ty = e.beta(base_pi.domain, 0)?
+    let base = e.lower(tree, b.base, .Some(base_ty))?
+    let with_base = e.instantiate(at, with_family, base.term)?
+    let step_pi = e.function(at, with_base.ty)?
+    let ty = step_pi.domain
+    let n = e.locals.len()
+    defer e.pop_to(n)
+    for name in b.names {
+        let pi = e.function(name.at, ty)?
+        let domain = e.beta(pi.domain, 0)?
+        e.push(name, domain)?
+        ty = pi.body
+    }
+    let goal = e.beta(ty, 0)?
+    let result = e.lower(tree, b.step, .Some(goal))?
+    let step = e.close(n, result.term, true)?
+    e.instantiate(at, with_base, step)?
+}
+
+fn Elab.induct(mut e: Elab, tree: Syntax, at: Position, b: Branches, goal: u32) -> Typed
+    fails { Diagnostic, oath.core.Refusal }
+{
+    let subject = e.lookup(b.subject.at, b.subject.text, .None)?
+    let .Var(variable) = e.k.at(subject.term) else {
+        fail e.issue(b.subject.at, "induction", "induct on a local variable", .Some(goal), .Some(subject.ty))
+    }
+    let nat = e.k.emit(.Const(.Nat))?
+    if !b.vector {
+        e.convert(b.subject.at, subject.ty, nat)?
+        let body = e.abstract_locals(goal, [variable], 0, 0)?
+        let motive = e.k.emit(.Lam { domain: nat, body })?
+        let rec = e.constant(.NatElim)?
+        let f = e.branches(tree, at, b, rec, motive)?
+        return e.instantiate(at, f, subject.term)?
+    }
+    let params = e.family(at, subject.ty, .Vector, 2)?
+    let .Var(index) = e.k.at(params[1]) else {
+        fail e.issue(at, "induction", "vector induction needs a variable length; use `VecElim` with an explicit motive", .Some(goal), .Some(subject.ty))
+    }
+    let a = e.lift(params[0], 1)?
+    let n = e.k.emit(.Var(0))?
+    let domain = e.builtin(.Vector, [a, n])?
+    let body = e.abstract_locals(goal, [variable, index], 0, 0)?
+    let family = e.k.emit(.Lam { domain, body })?
+    let motive = e.k.emit(.Lam { domain: nat, body: family })?
+    let rec = e.constant(.VecElim)?
+    let selected = e.instantiate(at, rec, params[0])?
+    let f = e.branches(tree, at, b, selected, motive)?
+    let applied = e.instantiate(at, f, params[1])?
+    e.instantiate(at, applied, subject.term)?
+}

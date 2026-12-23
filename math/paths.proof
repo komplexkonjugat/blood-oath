@@ -1,0 +1,22 @@
+// Path induction with a genuinely dependent motive. In a fiber indexed
+// by y and p, both the endpoint and the witness are allowed to vary.
+def Based(A: Type, x: A) -> Type { Sigma(A, fn(y) => x == y) }
+def point(A: Type, x: A, y: A, p: x == y) -> Based(A, x) { pair(y, p) }
+
+theorem contraction(A: Type, x: A, y: A, p: x == y)
+    -> point(A, x, x, refl) == point(A, x, y, p) {
+    IdElim(A, x, fn(z, q) => point(A, x, x, refl) == point(A, x, z, q), refl, y, p)
+}
+
+// Dependent congruence requires transport between the two fibers.
+theorem apd(A: Type, B: A -> Type, f: forall(z: A) -> B(z), x: A, y: A, p: x == y)
+    -> rewrite(p, B, f(x)) == f(y) {
+    IdElim(A, x, fn(z, q) => rewrite(q, B, f(x)) == f(z), refl, y, p)
+}
+
+theorem pair_path(A: Type, B: A -> Type, u: Sigma(A, B), v: Sigma(A, B), p: u == v)
+    -> Sigma(fst(u) == fst(v), fn(q) => rewrite(q, B, snd(u)) == snd(v)) {
+    IdElim(Sigma(A, B), u,
+        fn(w, _) => Sigma(fst(u) == fst(w), fn(q) => rewrite(q, B, snd(u)) == snd(w)),
+        pair(refl, refl), v, p)
+}

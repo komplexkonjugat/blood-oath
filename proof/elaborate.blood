@@ -1,0 +1,128 @@
+/// Bidirectional source rules. Introductions can consume an expected type;
+/// applications synthesize the callee and check each argument in order.
+namespace oath.proof
+
+@derive(Copy)
+struct Sort { term: u32, level: u32 }
+
+fn Elab.sort(mut e: Elab, tree: Syntax, id: u64) -> Sort fails { Diagnostic, oath.core.Refusal } {
+    let value = e.lower(tree, id, .None)?
+    let wh = e.k.weak(value.ty, 0)?
+    let .Universe(level) = e.k.at(wh) else {
+        fail e.issue(tree.nodes[id].at, "sort", "expected a type", .None, .Some(value.ty))
+    }
+    Sort { term: value.term, level }
+}
+
+priv fn Elab.bind(mut e: Elab, tree: Syntax, lambda: bool, parameters: Vec<Parameter>, body: u64, goal: Option<u32>) -> Typed
+    fails { Diagnostic, oath.core.Refusal }
+{
+    let start = e.locals.len()
+    defer e.pop_to(start)
+    let expected: Option<u32> = if lambda { goal } else { .None }
+    let level = 0u32
+    for param in parameters {
+        let at = param.name.at
+        let domain: u32 = if expected is .Some(ty) {
+            let f = e.function(at, ty)?
+            if param.annotation is .Some(ann) {
+                let declared = e.sort(tree, ann)?
+                e.convert(at, declared.term, f.domain)?
+            }
+            expected = .Some(f.body)
+            f.domain
+        } else {
+            let ann = param.annotation ?? fail e.issue(at, "annotation", "a synthesized lambda needs parameter types", .None, .None)
+            let declared = e.sort(tree, ann)?
+            if declared.level > level { level = declared.level }
+            declared.term
+        }
+        e.push(param.name, domain)?
+    }
+    if lambda {
+        let b = e.lower(tree, body, expected)?
+        let term = e.close(start, b.term, true)?
+        let ty = e.close(start, b.ty, false)?
+        Typed { term, ty }
+    } else {
+        let b = e.sort(tree, body)?
+        let term = e.close(start, b.term, false)?
+        if b.level > level { level = b.level }
+        Typed { term, ty: e.k.emit(.Universe(level))? }
+    }
+}
+
+priv fn Elab.equality(mut e: Elab, tree: Syntax, left: u64, right: u64) -> Typed fails { Diagnostic, oath.core.Refusal } {
+    let x = e.lower(tree, left, .None)?
+    let level = e.k.sort(x.ty, 0)?
+    if level != 0 {
+        fail e.issue(tree.nodes[left].at, "universe", "identity requires a carrier in Type", .None, .Some(x.ty))
+    }
+    let y = e.lower(tree, right, .Some(x.ty))?
+    let term = e.builtin(.Id, [x.ty, x.term, y.term])?
+    Typed { term, ty: e.k.emit(.Universe(0))? }
+}
+
+priv fn Elab.apply(mut e: Elab, tree: Syntax, callee: u64, args: Vec<u64>, goal: Option<u32>) -> Typed
+    fails { Diagnostic, oath.core.Refusal }
+{
+    let at = tree.nodes[callee].at
+    if tree.nodes[callee].form is .Name(name) {
+        match name {
+            "cong" | "rewrite" | "symm" | "trans" => return e.path_form(tree, at, name, args)?
+            "pair" | "fst" | "snd" => return e.pair_form(tree, at, name, args, goal)?
+            _ => ()
+        }
+    }
+    let f = e.lower(tree, callee, .None)?
+    for id in args {
+        let pi = e.function(tree.nodes[id].at, f.ty)?
+        let x = e.lower(tree, id, .Some(pi.domain))?
+        let term = e.call(f.term, x.term)?
+        f = Typed { term, ty: e.subst(pi.body, x.term)? }
+    }
+    f
+}
+
+fn Elab.lower(mut e: Elab, tree: Syntax, id: u64, goal: Option<u32>) -> Typed fails { Diagnostic, oath.core.Refusal } {
+    let node = tree.nodes[id]
+    let at = node.at
+    e.at = at
+    if e.depth >= MAX_NESTING { fail problem(at, "limit", "elaboration nesting limit exceeded") }
+    e.depth += 1
+    defer { e.depth -= 1 }
+    let value = match node.form {
+        .Name("refl") => {
+            let ty = goal ?? fail e.issue(at, "goal", "`refl` needs an expected equality", .None, .None)
+            let path = e.family(at, ty, .Id, 3)?
+            let term = e.builtin(.Refl, [path[0], path[1]])?
+            Typed { term, ty: e.builtin(.Id, [path[0], path[1], path[1]])? }
+        }
+        .Name(name) => e.lookup(at, name, goal)?
+        .Operator(slot) => e.global(slot)?
+        .Natural(n) => {
+            let z = e.constant(.Zero)?
+            let term = z.term
+            if n > 0 {
+                let succ = e.k.emit(.Const(.Succ))?
+                for _i in 0..n { term = e.call(succ, term)? }
+            }
+            Typed { term, ty: z.ty }
+        }
+        .Universe(i) => {
+            let term = e.k.emit(.Universe(i))?
+            Typed { term, ty: e.k.emit(.Universe(i + 1))? }
+        }
+        .Equality { left, right } => e.equality(tree, left, right)?
+        .Apply { callee, args } => e.apply(tree, callee, args, goal)?
+        .Bind { lambda, parameters, body } => e.bind(tree, lambda, parameters, body, goal)?
+        .Induction(branches) => {
+            let ty = goal ?? fail e.issue(at, "goal", "induction requires an expected type", .None, .None)
+            e.induct(tree, at, branches, ty)?
+        }
+        .Hole => fail e.issue(at, "hole", "a complete term is required here", goal, .None)
+    }
+    e.at = at
+    if goal is .Some(expected) { e.convert(at, value.ty, expected)? }
+    value
+}

@@ -1,0 +1,123 @@
+namespace oath.core
+
+priv fn numeral_claim(value: Node) -> Terms {
+    let g = Terms {}
+    let eq = g.add(.Const(.Id))
+    let nat = g.add(.Const(.Nat))
+    let x = g.add(value)
+    let zero = g.add(.Const(.Zero))
+    let _ = g.apply(eq, [nat, x, zero])
+    g
+}
+
+priv fn reflexive_zero() -> Terms {
+    let g = Terms {}
+    let r = g.add(.Const(.Refl))
+    let nat = g.add(.Const(.Nat))
+    let z = g.add(.Const(.Zero))
+    let _ = g.apply(r, [nat, z])
+    g
+}
+
+priv fn sample_module() -> Module {
+    let nat = Terms { nodes: [.Const(.Nat)] }
+    let z = Terms { nodes: [.Const(.Zero)] }
+    Module { entries: [
+        Declaration { name: "value", statement: nat, definition: .Some(z) }
+        Declaration { name: "law", statement: numeral_claim(.Global(0)) }
+        Declaration { name: "reuse", statement: numeral_claim(.Const(.Zero)) }
+    ] }
+}
+
+priv fn refuses_module(m: Module, bytes: [u8]) -> bool {
+    try { replay_module(m, bytes)?; false } catch {
+        BadFrame { .. } => true
+        Rejection { .. } => true
+    }
+}
+
+test "modules unfold checked definitions and permit reuse only after a proof" {
+    let m = sample_module()
+    let proofs: Vec<Terms> = [reflexive_zero(), Terms { nodes: [.Global(1)] }]
+    check_module(m, proofs)?
+    let bytes = m.certificate(proofs)?
+    let statements = m.encode()?
+    let other = decode_module(statements.view_of())?
+    replay_module(other, bytes.view_of())?
+    assert other.encode()? == statements
+    assert other.certificate(proofs)? == bytes
+    // Opaque terms do not acquire a delta rule, even when proved by zero.
+    m.entries[0].definition = .None
+    let more: Vec<Terms> = [Terms { nodes: [.Const(.Zero)] }, reflexive_zero(), Terms { nodes: [.Global(1)] }]
+    assert (try check_module(m, more)) is .Err(Rejection { slot: 1, reason: .TypeMismatch })
+}
+
+test "no circular imports, free globals, unproved assumptions or extra proofs" {
+    let m = sample_module()
+    let nat = Terms { nodes: [.Const(.Nat)] }
+    let self_ref = Terms { nodes: [.Global(0)] }
+    assert (try check(nat, self_ref)) is .Err(.Unbound)
+    assert (try replay(nat, self_ref.encode().view_of())) is .Err(.Unbound)
+    assert (try check_module(m, [])) is .Err(Rejection { slot: 1, reason: .Malformed })
+    let r = reflexive_zero()
+    assert (try check_module(m, [r.clone()])) is .Err(Rejection { slot: 2, reason: .Malformed })
+    assert (try check_module(m, [r.clone(), r.clone(), r.clone()])) is .Err(Rejection { reason: .Malformed })
+    for i in [1u32, 2u32, std.u32.MAX] {
+        let invalid: Vec<Terms> = [Terms { nodes: [.Global(i)] }, r.clone()]
+        let f = m.certificate(invalid)?
+        assert refuses_module(m, f.view_of())
+        assert (try check_module(m, invalid)) is .Err(Rejection { slot: 1, reason: .Unbound })
+    }
+    m.entries[0].definition = .Some(self_ref)
+    assert (try check_module(m, [])) is .Err(Rejection { slot: 0, reason: .Unbound })
+    m.entries[0].statement = Terms { nodes: [.Global(1)] }
+    assert (try check_module(m, [])) is .Err(Rejection { slot: 0, reason: .Unbound })
+    assert (try check_module(Module {}, [])) is .Err(_)
+}
+
+test "a valid checksum cannot turn an ill-typed term or missing proof into a theorem" {
+    let m = sample_module()
+    let zero = Terms { nodes: [.Const(.Zero)] }
+    let forged = m.certificate([zero, reflexive_zero()])?
+    assert refuses_module(m, forged.view_of())
+    let short = m.certificate([reflexive_zero()])?
+    assert refuses_module(m, short.view_of())
+    let omega = Terms { nodes: [.App { callee: 0, argument: 0 }] }
+    let circular = m.certificate([omega, reflexive_zero()])?
+    assert refuses_module(m, circular.view_of())
+    let valid = m.certificate([reflexive_zero(), reflexive_zero()])?
+    // A definitionally equivalent but independently specified different goal.
+    m.entries[1].statement = numeral_claim(.Const(.Zero))
+    assert refuses_module(m, valid.view_of())
+    m.entries[1].statement = numeral_claim(.Global(0))
+    m.entries[0].name = "renamed"
+    assert refuses_module(m, valid.view_of())
+    m.entries[0].name = "law"
+    assert (try check_module(m, [reflexive_zero(), reflexive_zero()])) is .Err(_)
+}
+
+test "OCS and OCP have strict framing and bounded table lengths" {
+    let m = sample_module()
+    let spec = m.encode()?
+    let proof = m.certificate([reflexive_zero(), reflexive_zero()])?
+    for n in 0..spec.len() {
+        assert (try decode_module(spec.view_of()[0..n])) is .Err(_)
+    }
+    for n in 0..proof.len() {
+        assert refuses_module(m, proof.view_of()[0..n])
+    }
+    proof[39] ^= 1
+    assert refuses_module(m, proof.view_of())
+    spec.push(0)
+    assert (try decode_module(spec.view_of())) is .Err(_)
+    let bad: Vec<u8> = [79, 67, 83, 1, 1, 1, 65]
+    bind.Pack.pack(MAX_SOURCE + 1, mut bad.items)
+    assert (try decode_module(bad.view_of())) is .Err(_)
+    let huge: Vec<u8> = [79, 67, 80, 1]
+    for byte in m.digest()? { huge.push(byte) }
+    huge.push(1)
+    bind.Pack.pack(std.u64.MAX, mut huge.items)
+    let sum = std.crypto.sha256(huge.view_of())
+    for byte in sum { huge.push(byte) }
+    assert refuses_module(m, huge.view_of())
+}

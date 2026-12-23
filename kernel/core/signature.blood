@@ -1,5 +1,5 @@
-/// The complete logical signature. The four families eliminate into U0.
-/// There is no operation for importing user declarations or Blood calls.
+/// The complete primitive signature. The four families eliminate into U0.
+/// No module can extend this table or call Blood.
 namespace oath.core
 
 struct Signature { terms: Terms, types: Map<Primitive, u32> }

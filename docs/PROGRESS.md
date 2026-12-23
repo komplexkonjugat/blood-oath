@@ -1,0 +1,48 @@
+# 0.1.0-alpha.2 — Mathematical Foundations
+
+Base: `dc6155b` on `origin/main`. Work is on `mathematical-foundations`.
+
+## Plan and decisions
+
+- [x] Inspect the existing dependent kernel, finite verifier and pinned build.
+- [x] Check ordered modules with independently supplied statements and definitions.
+- [x] Parse and elaborate named mathematical source. Report source goals with local types.
+- [x] Add proof commands and independent, bounded certificate replay.
+- [x] Prove the arithmetic and vector laws and demonstrate extension by another library.
+- [ ] Prove stable sorting by insertion and merging, uniqueness and equivalence.
+- [ ] Verify both binary search boundaries, linear reference agreement and comparison bounds.
+- [ ] Compose exact-key lookup from sorting and searching; test defective implementations.
+- [ ] Exercise hostile inputs, VM/native regressions, lint and CI.
+- [ ] Measure resource use and validate the documented procedure in a clean checkout.
+
+The proof language has a separate source entry point. This preserves Blood's grammar
+and lets ordinary packages keep using identifiers such as `theorem`. The finite
+contract verifier and its evidence format remain separate.
+
+The existing core already has Π, small Σ, Nat, Vector and based path induction.
+Use these eliminators for structural recursion, including proofs. Add ordered
+references to checked declarations to avoid copying earlier proofs into later
+ones. A definition's value belongs to the specification; a theorem's value lives
+only in the evidence and stays opaque during conversion. Never admit a reference
+to the current or a later declaration. Each checker invocation starts from the
+fixed signature and rechecks every declaration in order.
+
+## Reproduction
+
+The build requires Blood 0.0.19 and native build tools on `PATH`. From the project root:
+
+```sh
+blood run integration/build.blood
+blood test kernel prover --engine vm --timeout 120
+blood test kernel prover --engine native --timeout 120
+blood test oath integration --engine native --timeout 240
+blood lint kernel prover oath integration --all-errors
+```
+
+Run successive test selections serially or give each a separate `--db` directory.
+Concurrent selections on one Blood database can supersede each other.
+
+## Limits
+
+This milestone concerns pure logic. It does not connect dependent proofs to the
+semantics of arbitrary Blood functions, effects, ownership or compiled executables.

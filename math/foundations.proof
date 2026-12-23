@@ -1,0 +1,93 @@
+// The operator is notation for an ordinary declaration.
+def add(n: Nat, m: Nat) -> Nat {
+    induction n {
+        Zero => m
+        Succ(k, ih) => Succ(ih)
+    }
+}
+infix + = add
+
+theorem zero_add(n: Nat) -> 0 + n == n { refl }
+
+theorem add_zero(n: Nat) -> n + 0 == n {
+    induction n {
+        Zero => refl
+        Succ(k, ih) => cong(Succ, ih)
+    }
+}
+
+theorem add_assoc(a: Nat, b: Nat, c: Nat) -> (a + b) + c == a + (b + c) {
+    induction a {
+        Zero => refl
+        Succ(k, ih) => cong(Succ, ih)
+    }
+}
+
+theorem add_succ(a: Nat, b: Nat) -> a + Succ(b) == Succ(a + b) {
+    induction a {
+        Zero => refl
+        Succ(k, ih) => cong(Succ, ih)
+    }
+}
+
+theorem add_comm(a: Nat, b: Nat) -> a + b == b + a {
+    induction a {
+        Zero => symm(add_zero(b))
+        Succ(k, ih) => trans(cong(Succ, ih), symm(add_succ(b, k)))
+    }
+}
+
+def append(T: Type, n: Nat, m: Nat, xs: Vector<T, n>, ys: Vector<T, m>)
+    -> Vector<T, n + m> {
+    induction xs {
+        Nil => ys
+        Cons(k, x, tail, ih) => Cons(T, k + m, x, ih)
+    }
+}
+
+theorem nil_append(T: Type, n: Nat, xs: Vector<T, n>)
+    -> append(T, 0, n, Nil(T), xs) == xs { refl }
+
+// Keep both the length and the vector. Equality in this dependent sum
+// compares vectors even when the indices are only propositionally equal.
+def Packed(T: Type) -> Type { Sigma(Nat, fn(k) => Vector<T, k>) }
+def pack(T: Type, n: Nat, xs: Vector<T, n>) -> Packed(T) { pair(n, xs) }
+def prepend(T: Type, x: T, p: Packed(T)) -> Packed(T) {
+    pack(T, Succ(fst(p)), Cons(T, fst(p), x, snd(p)))
+}
+
+theorem append_nil(T: Type, n: Nat, xs: Vector<T, n>)
+    -> pack(T, n + 0, append(T, n, 0, xs, Nil(T))) == pack(T, n, xs) {
+    induction xs {
+        Nil => refl
+        Cons(k, x, tail, ih) => cong(prepend(T, x), ih)
+    }
+}
+
+def fold(T: Type, R: Type, step: T -> R -> R, seed: R, n: Nat, xs: Vector<T, n>) -> R {
+    induction xs {
+        Nil => seed
+        Cons(k, x, tail, ih) => step(x, ih)
+    }
+}
+
+// Universal ordered traversal: every choice of accumulator, step and
+// seed observes xs followed by ys. No commutativity law on step is assumed.
+theorem append_order(T: Type, R: Type, step: T -> R -> R, z: R, n: Nat, m: Nat,
+                     xs: Vector<T, n>, ys: Vector<T, m>)
+    -> fold(T, R, step, z, n + m, append(T, n, m, xs, ys))
+        == fold(T, R, step, fold(T, R, step, z, m, ys), n, xs) {
+    induction xs {
+        Nil => refl
+        Cons(k, x, tail, ih) => cong(step(x), ih)
+    }
+}
+
+// The ordered observation can reconstruct every element, including duplicates.
+theorem fold_rebuild(T: Type, n: Nat, xs: Vector<T, n>)
+    -> fold(T, Packed(T), prepend(T), pack(T, 0, Nil(T)), n, xs) == pack(T, n, xs) {
+    induction xs {
+        Nil => refl
+        Cons(k, x, tail, ih) => cong(prepend(T, x), ih)
+    }
+}

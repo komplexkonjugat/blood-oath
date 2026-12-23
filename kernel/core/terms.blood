@@ -1,5 +1,6 @@
-/// Closed proof terms. Every edge points to an earlier node in the same
-/// table. Bound variables use de Bruijn indices: 0 is the nearest binder.
+/// Every term edge points to an earlier node in the same table. Bound
+/// variables use de Bruijn indices: 0 is the nearest binder. Global slots
+/// are absolute and refer only to a module's already checked prefix.
 namespace oath.core
 
 @derive(Copy, Eq, Hash, bind.Pack)
@@ -18,6 +19,7 @@ pub enum Node {
     Lam { domain: u32, body: u32 }
     App { callee: u32, argument: u32 }
     Const(Primitive)
+    Global(u32)
 }
 
 /// The last node is the root. These constructors are conveniences; a

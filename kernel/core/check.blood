@@ -11,6 +11,7 @@ const MAX_DEPTH: u64 = 128
 
 struct Kernel {
     sig: Signature
+    globals: Vec<Binding> = []
     context: Vec<u32> = []
     fuel: u64 = 250000
 }
@@ -27,7 +28,7 @@ fn Kernel.emit(mut k: Kernel, node: Node) -> u32 fails { Refusal } {
 
 fn Kernel.at(k: Kernel, id: u32) -> Node { k.sig.terms.nodes[id.to_u64()] }
 
-priv fn Kernel.load(mut k: Kernel, terms: Terms) -> u32 fails { Refusal } {
+fn Kernel.load(mut k: Kernel, terms: Terms) -> u32 fails { Refusal } {
     if terms.nodes.len() == 0 { fail Refusal.Malformed }
     if terms.nodes.len() > MAX_SOURCE { fail Refusal.Limit }
     let offset = k.sig.terms.nodes.len().to_u32()
@@ -42,6 +43,10 @@ priv fn Kernel.load(mut k: Kernel, terms: Terms) -> u32 fails { Refusal } {
                 .Universe(level)
             }
             .Const(symbol) => .Const(symbol)
+            .Global(slot) => {
+                if slot.to_u64() >= k.globals.len() { fail Refusal.Unbound }
+                .Global(slot)
+            }
             .App { callee, argument } => {
                 if callee.to_u64() >= i || argument.to_u64() >= i { fail Refusal.Malformed }
                 .App { callee: offset + callee, argument: offset + argument }
@@ -64,11 +69,12 @@ fn Kernel.sort(mut k: Kernel, expr: u32, depth: u64) -> u32 fails { Refusal } {
     level
 }
 
-priv fn Kernel.infer(mut k: Kernel, expr: u32, depth: u64) -> u32 fails { Refusal } {
+fn Kernel.infer(mut k: Kernel, expr: u32, depth: u64) -> u32 fails { Refusal } {
     k.tick(depth)?
     let term = k.at(expr)
     match term {
         .Const(symbol) => k.sig.types.get_cloned(symbol) ?? fail Refusal.Malformed
+        .Global(slot) => k.globals[slot.to_u64()].ty
         .Var(index) => {
             let skip = index.to_u64() + 1
             if skip > k.context.len() { fail Refusal.Unbound }
