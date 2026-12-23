@@ -81,14 +81,51 @@ returns a function, so `ih` accepts any right operand. Vector induction
 abstracts the length and vector together. Move assumptions depending on
 them into the result with `forall` when the motive requires it.
 
+`Nat` and `Vector` induction require the goal to inhabit `Type`. For
+example, a goal of `Type` itself inhabits `Type(1)` and is too large.
+Boolean cases and list induction can also produce small types. They use
+the fixed `BoolElim1` and `ListElim1` signatures for this purpose. Adding
+general level parameters would require specifying their instantiation,
+conversion and encoding; see the [kernel scope](../kernel/RULES.md#intended-scope).
+
+### Choosing a rewrite
+
+For `p : x == y`, `rw(p, d)` changes **all** syntactic occurrences of `x`
+in the current goal to `y`, including occurrences in binder domains and
+bodies. Matching accounts for bound variables and does no unfolding. Given
+`def zero -> Nat { 0 }`, a path starting at `zero` will miss a goal written
+using only `0`. Conversion can still see that `zero` and `0` compute alike.
+If `v : Vector<T,n>` stays fixed, changing its expected length alone can
+make the abstracted goal ill-typed. Use `rewrite(p,B,d)` with an explicit
+family or generalize `v` to make the transport precise.
+
+`rw(p,q,d)` first applies `p`, then `q`, then checks `d` at the new goal.
+The elaborator transports the proof back in reverse order. A chain adds
+one motive and a constant number of `IdElim` applications per path. For
+fixed-size goals, this grows linearly with the number of paths. Total
+work also depends on the successive goal sizes: a replacement can itself
+introduce multiple matches. Export shares identical subterms. Splitting
+large chains into named lemmas can reduce conversion work.
+
+### Files and names
+
 An initial `import name` reads `name.proof` in the same directory. Imports
 are visited depth first, once per resolved path. The scope is a single
 ordered prefix with no forward references, cycles or duplicate global names.
 Each file must contain complete declarations. `//` starts a line comment.
-Identifiers are ASCII. `infix + = add` binds an operator to a previous
+Identifiers use ASCII letters, underscores and digits, start with a letter
+or underscore, and occupy at most 64 bytes. Local names can hide globals;
+diagnostics qualify hidden names with `global.`. Reusing an active local
+name is an error. `infix + = add` binds an operator to a previous
 declaration, with precedence `*`, then `+`/`-`, then `==`, then `->`.
 Numbers up to 64 abbreviate iterated `Succ`; the mathematical type has no
 such upper bound.
+
+Each import closure has limits of 32 files, 256 KiB of UTF-8 input and
+32,768 tokens. Expression nesting and local contexts are limited to 48.
+Line and column numbers start at one; columns and zero-based offsets count
+bytes. The [module limits](../kernel/RULES.md#ordered-modules) apply to
+all imported declarations together.
 
 ## Checking separate evidence
 
@@ -190,6 +227,27 @@ It returns a rank together with the visited intervals and outcomes.
   compose this result with stability. Both return the exact filtered list
   of **original records**, including repeated keys in input order. See the
   [worked example](../math/examples.proof) with two different payloads.
+
+## Checking defective implementations
+
+The three `counter_*.proof` files are valid modules. Each contains defective
+code, checks what the code computes, and proves a specific requested law
+would imply `Void`. A [separate test](../proofcli/counter_tests.blood)
+then attempts to pass the observation off as a proof of that law. It
+requires a source type error and a kernel type error even after rebuilding
+the specification, evidence and both digests. A timeout, malformed file
+or fuel refusal fails this test.
+
+| Module | Examples and failed obligations |
+|---|---|
+| [Sorting](../math/counter_sorts.proof) | Coalescing `[1,1]` loses a copy. Strict insertion and right-first merging reverse distinct tied payloads. Fabricated zeroes preserve sortedness and length but change counts. Discarding a merge tail loses a record. |
+| [Search](../math/counter_search.proof) | For `[1,1]` and query `1`, the correct ranks are `0` and `2`; swapped tie rules or an early hit get them wrong. Keeping a pivot can leave a singleton unchanged. Rank `1` is invalid on `[]`. Two probes exceed `ceil(log₂ 2)`; suppressing both events also invalidates the trace. |
+| [Index](../math/counter_index.proof) | Subtracting one from the exclusive upper rank drops the last of two matching payloads. |
+
+```sh
+blood test proofcli --engine native --timeout 120
+blood-oath proof check math/counter_index.proof
+```
 
 ## Boundaries of this alpha
 

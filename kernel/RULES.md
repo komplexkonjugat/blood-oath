@@ -78,6 +78,21 @@ on the witness. A negative claim needs an unsafe input and a matching trap kind,
 function and expression in Blood's evaluator. Any disagreement, unsupported
 operation, exhausted budget or rejected proof leaves the verdict unknown.
 
+The model admits at most 1,024 registers and slots together per function,
+32 active calls and 2,048 block visits across all symbolic paths. A frame
+with 128 other paths pending in its invocation exceeds the path budget.
+Loops and calls back into the active stack are unsupported. Rejoining a
+branch still leaves distinct states: a linear chain of diamonds can exhaust
+the visit budget exponentially quickly. Evaluator replay has its own
+100,000-step limit, including nested calls. An exhausted evaluator cannot
+confirm a counterexample or a normal-return witness.
+
+The reporting ABI accepts Boolean and unsigned scalar entry parameters.
+Unit can appear inside the linked computation. It has zero bits: equality
+is true and inequality is false. Both operand widths must agree and match
+the declared operand type. The counterexample binding format displays
+values as unsigned integers.
+
 ## Closed dependent terms
 
 [Terms](core/terms.blood) use de Bruijn indices: `0` refers to the innermost
@@ -162,6 +177,10 @@ ListElim A P z s (Link A x xs)     ↦ s x xs (ListElim A P z s xs)
 
 An eliminator stuck on a variable stays stuck. There is no η-rule, equality
 reflection, user-defined axiom, general recursion or call into Blood.
+These are reduction rules for typed terms. Application checking already
+relates constructor parameters and indices to the eliminator's domain;
+the reducer only extracts the indicated fields. An extra application to
+an eliminator returning a function is handled by reducing its callee.
 [Append](../prover/append.blood) uses `NatElim` to define addition by
 recursion on its first argument and `VecElim` to prepend each left element.
 The [tests](../prover/append_tests.blood) check its polymorphic length type
@@ -186,8 +205,9 @@ conversion of typed terms; they never replace scope or type checks. When
 arguments differ the common callee may ignore them, so conversion still
 tries head reduction. A fuel or depth refusal propagates. Scratch allocated
 by conversion and sort checking can be dropped on return: only success or
-a universe level escapes those judgments. No inferred type is cached
-across binder contexts.
+a universe level escapes those judgments. After checking an argument, its
+original term enters substitution; the temporary type can also be dropped.
+No fuel is refunded. No inferred type is cached across binder contexts.
 
 ### Term replay
 
@@ -236,8 +256,10 @@ a checked prefix, a conversion cache or extra reduction rules.
 
 Each table is a vector of `Node` in [declaration order](core/terms.blood).
 Tags for the original OCT primitives are unchanged. OCT has no global prefix.
-OCS and OCP have independent decoders; trailing bytes, unknown tags and
-excessive lengths fail. Digests serve identification and error detection.
+OCS and OCP have independent decoders; trailing bytes, nonminimal integer
+encodings, unknown tags and excessive lengths fail. Labels are unique
+ASCII identifiers matching `[A-Za-z_][A-Za-z_0-9]{0,63}`; global references
+always use slot numbers. Digests serve identification and error detection.
 Replay type-checks every declaration regardless of who produced either file.
 Consumers must establish that their chosen OCS expresses the intended claims.
 
@@ -246,3 +268,12 @@ nodes across statements, definitions and evidence, 8,192 per table, 512 KiB
 per file, 65,536 arena nodes, depth 128 and two million traversal/reduction
 fuel units. Source parsing, elaboration and pretty-printing have additional
 limits. None of these restricts the length quantified by a theorem.
+
+The encoder, decoder and checker charge proof tables against the space
+remaining **after** statements and definitions. At most 11 bytes per node
+(one tag and two five-byte `u32`s) gives conservative maxima of 396,294
+bytes for OCS and 361,542 for OCP, including framing. These bounds even
+allow out-of-range references, which the checker will reject. The signature
+plus a fully transparent prefix leaves over 24,576 arena nodes for scratch.
+One substitution into a shared term can nevertheless expand past that
+space. The arena limit then refuses conversion regardless of fuel.

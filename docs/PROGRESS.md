@@ -14,8 +14,9 @@ See the [proof guide](PROOFS.md) and [formal rules](../kernel/RULES.md).
 - [x] Prove stable sorting by insertion and merging, uniqueness and equivalence.
 - [x] Verify both binary search boundaries, linear reference agreement and comparison bounds.
 - [x] Compose exact-key lookup from sorting and searching.
-- [ ] Test defective implementations.
-- [ ] Exercise hostile inputs, VM/native regressions, lint and CI.
+- [x] Refute [13 defective claims](PROOFS.md#checking-defective-implementations) and reject them independently in source and binary form.
+- [x] Exercise malformed inputs, universe boundaries, capture avoidance and aggregate budgets.
+- [ ] Automate VM/native regressions, lint and packaging in CI.
 - [ ] Measure resource use and validate the documented procedure in a clean checkout.
 
 The proof language has a separate source entry point. This preserves Blood's grammar
@@ -46,6 +47,14 @@ partition theorems with ordered buckets to recover the exact filtered rows.
 Its closure has 282 declarations. This motivated allowing 512 declarations;
 the aggregate core node budget stayed at 32,768.
 
+The index currently uses 28,595 source nodes and 1,801,226 of two million
+kernel fuel units. Discarding temporary argument types after conversion
+reduced the measured kernel peak from 60,672 to 27,062 live nodes with
+unchanged fuel and evidence. `proof bench --json` exposes counters for
+elaboration, fresh checking and replay. Tests cover a fully transparent
+prefix and a single substitution that exceeds the arena. Resource
+exhaustion always refuses the judgment.
+
 ## Reproduction
 
 The build requires Blood 0.0.19 and native build tools on `PATH`. From the project root:
@@ -54,7 +63,7 @@ The build requires Blood 0.0.19 and native build tools on `PATH`. From the proje
 blood run integration/build.blood
 blood test kernel proof prover --engine vm --timeout 120
 blood test kernel proof prover --engine native --timeout 120
-blood test oath integration --engine native --timeout 240
+blood test oath proofcli integration --engine native --timeout 240
 blood lint kernel proof proofcli prover oath integration --all-errors
 build/bin/blood-oath proof bench math/sorting.proof
 build/bin/blood-oath proof bench math/access.proof

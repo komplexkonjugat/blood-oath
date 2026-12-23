@@ -106,7 +106,7 @@ fn midpoint(lo: u8, hi: u8) -> u8
 }
 ```
 
-`@oath` marks the function for verification. Prove the two calculations agree, then replay the proof:
+`@oath` marks the function for verification. Write the five characters together, once, without arguments: `@ oath` and `@oath()` are errors. Prove the two calculations agree, then replay the proof:
 
 ```sh
 blood-oath prove examples example.midpoint --out build/midpoint.oath
@@ -205,7 +205,7 @@ A batch reports every selected function and exits with the highest code. Invalid
 
 ### Scope and trust
 
-This alpha supports pure, loop-free, nonrecursive functions over `()`, `bool`, `u8` and `u16`, with up to 32 input bits. The [model](oath/model.blood) handles branches, direct calls, comparisons, addition, subtraction, division, remainder and unsigned widening. Unsupported operations such as multiplication, exhausted budgets and rejected evidence yield `UNKNOWN`. Ordinary Blood code outside the selected functions and their callees can use the rest of the language.
+This alpha supports pure, loop-free, nonrecursive functions over `()`, `bool`, `u8` and `u16`, with up to 32 input bits. Blood's reporting ABI admits `bool`, `u8` and `u16` entry arguments; `()` can be a result or a helper argument. The [model](oath/model.blood) handles branches, direct calls, comparisons, addition, subtraction, division, remainder and unsigned widening. Unsupported operations such as multiplication, [exhausted budgets](kernel/RULES.md#blood-evidence-files) and rejected evidence yield `UNKNOWN`. Ordinary Blood code outside the selected functions and their callees can use the rest of the language.
 
 The verifier links the selected function and its callees, then symbolically executes the BIR to build a Boolean circuit. The [prover](prover/search.blood) uses decision diagrams to find a proof or a counterexample. [Replay](oath/replay.blood) rebuilds the circuit, checks the [evidence](kernel/RULES.md#blood-evidence-files) and runs concrete witnesses in Blood's evaluator.
 
@@ -246,7 +246,7 @@ After building from source, run these commands from the repository root:
 ```sh
 blood test kernel proof prover --engine vm --timeout 120
 blood test kernel proof prover --engine native --timeout 120
-blood test oath --engine native --timeout 240
+blood test oath proofcli --engine native --timeout 240
 blood test integration --engine native --timeout 120
 blood lint kernel proof proofcli prover oath integration --all-errors
 ```
