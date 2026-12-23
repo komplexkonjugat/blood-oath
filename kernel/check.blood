@@ -1,0 +1,102 @@
+/// A proof of a Boolean circuit by Shannon expansion. No search, callbacks,
+/// ambient axioms or execution of the program under review.
+namespace oath.kernel
+
+pub const MAX_ROWS: u64 = 200000
+
+/// Diagrams have their own numbering: terminals 0 and 1, then these forks.
+/// The first `inputs` forks must be the projections of the input bits.
+@derive(Copy, Eq, Hash, bind.Pack)
+pub struct Fork { bit: u32, zero: u32, one: u32 }
+
+/// For every assignment, the indicated conditional on three diagrams
+/// has the same value as `result`. Premises must precede their conclusion.
+@derive(Copy, bind.Pack)
+pub struct Step { lhs: Ite, result: u32 }
+@derive(bind.Pack)
+pub struct Proof { forks: Vec<Fork>, steps: Vec<Step>, witness: u64 }
+
+priv fn level(forks: Vec<Fork>, id: u32, inputs: u32) -> u32 {
+    if id < 2 { inputs } else { forks[id.to_u64() - 2].bit }
+}
+
+priv fn ordered(forks: Vec<Fork>, inputs: u32) -> bool {
+    if forks.len() < inputs.to_u64() || forks.len() > MAX_ROWS { return false }
+    for i in 0..forks.len() {
+        let f = forks[i]
+        if i < inputs.to_u64() && (f.bit != i.to_u32() || f.zero != 0 || f.one != 1) { return false }
+        if f.bit >= inputs || f.zero.to_u64() >= i + 2 || f.one.to_u64() >= i + 2 { return false }
+        if level(forks, f.zero, inputs) <= f.bit || level(forks, f.one, inputs) <= f.bit { return false }
+    }
+    true
+}
+
+priv fn restrict(forks: Vec<Fork>, id: u32, bit: u32, one: bool) -> u32 {
+    if id < 2 { return id }
+    let f = forks[id.to_u64() - 2]
+    if f.bit != bit { id } else if one { f.one } else { f.zero }
+}
+
+priv fn premise(forks: Vec<Fork>, g: Ite, bit: u32, one: bool) -> Ite {
+    Ite {
+        cond: restrict(forks, g.cond, bit, one)
+        yes: restrict(forks, g.yes, bit, one)
+        no: restrict(forks, g.no, bit, one)
+    }
+}
+
+priv fn justified(forks: Vec<Fork>, earlier: Map<Ite, u32>, s: Step, inputs: u32) -> bool {
+    let g = s.lhs
+    let r = s.result
+    let limit = forks.len() + 2
+    if !g.below(limit) || r.to_u64() >= limit { return false }
+    if g.cond == 0 { return r == g.no }
+    if g.cond == 1 || g.yes == g.no { return r == g.yes }
+    if g.yes == 1 && g.no == 0 { return r == g.cond }
+
+    // Both cofactors must be proved, including the branch that would trap.
+    let bit = level(forks, g.cond, inputs)
+    let y = level(forks, g.yes, inputs)
+    let n = level(forks, g.no, inputs)
+    if y < bit { bit = y }
+    if n < bit { bit = n }
+    let zero = earlier.get_cloned(premise(forks, g, bit, false)) ?? return false
+    let one = earlier.get_cloned(premise(forks, g, bit, true)) ?? return false
+    if zero == one { return r == zero }
+    r >= 2 && forks[r.to_u64() - 2] == Fork { bit, zero, one }
+}
+
+/// Count assignments to a suffix of the input. Skipped bits are free.
+/// Strict ordering and MAX_INPUTS bound every intermediate by 2^32.
+priv fn count(forks: Vec<Fork>, inputs: u32, root: u32) -> u64 {
+    let sizes: Vec<u64> = [0, 1]
+    for f in forks {
+        let z = (level(forks, f.zero, inputs) - f.bit - 1).to_u64()
+        let o = (level(forks, f.one, inputs) - f.bit - 1).to_u64()
+        let size = (sizes[f.zero.to_u64()] << z) + (sizes[f.one.to_u64()] << o)
+        sizes.push(size)
+    }
+    sizes[root.to_u64()] << level(forks, root, inputs).to_u64()
+}
+
+/// On acceptance, return the number of assignments reaching a normal return.
+/// The goal is supplied by the checker, never read from the proof.
+pub fn check(goal: Goal, proof: Proof) -> Option<u64> {
+    let n = goal.circuit.inputs
+    if !goal.valid() || !ordered(proof.forks, n) || proof.steps.len() > MAX_ROWS { return .None }
+    let facts = Map.new<Ite, u32>()
+    for step in proof.steps {
+        if !justified(proof.forks, facts, step, n) || facts.contains(step.lhs) { return .None }
+        facts.insert(step.lhs, step.result)
+    }
+    let wires: Vec<u32> = [i.to_u32() for i in 0..(2 + n.to_u64())]
+    for g in goal.circuit.gates {
+        let lhs = Ite { cond: wires[g.cond.to_u64()], yes: wires[g.yes.to_u64()], no: wires[g.no.to_u64()] }
+        let r = facts.get_cloned(lhs) ?? return .None
+        wires.push(r)
+    }
+    if wires[goal.safe.to_u64()] != 1 { return .None }
+    let values = goal.evaluate(proof.witness) ?? return .None
+    if !values[goal.normal.to_u64()] { return .None }
+    .Some(count(proof.forks, n, wires[goal.normal.to_u64()]))
+}

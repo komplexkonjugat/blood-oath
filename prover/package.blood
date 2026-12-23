@@ -1,0 +1,5 @@
+Package {
+    name: "oath_prover"
+    caps: []
+    deps: [Dep { name: "oath_kernel" }]
+}
