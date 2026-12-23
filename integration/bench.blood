@@ -1,0 +1,153 @@
+/// Run from the repository root after building the verifier. Each sample
+/// uses a fresh process. Timings and RSS are observations; the gates cover
+/// repeatable work counts, peak live terms and encoded sizes.
+namespace benchmark
+
+struct Problem { why: str }
+struct Budget {
+    name: str
+    laws: Vec<str>
+    nodes: u64
+    elaborate_peak: u64
+    check_peak: u64
+    elaborate: u64
+    check: u64
+    statements: u64
+    evidence: u64
+}
+
+fn workloads() -> Vec<Budget> {
+    [
+        Budget { name: "foundations", nodes: 1600, elaborate_peak: 4000, check_peak: 4000, elaborate: 35000, check: 55000,
+            statements: 1800, evidence: 3000,
+            laws: ["zero_add", "add_zero", "add_assoc", "add_comm", "nil_append", "append_nil", "append_order", "fold_rebuild"] },
+        Budget { name: "paths", nodes: 600, elaborate_peak: 2100, check_peak: 1800, elaborate: 5500, check: 15000,
+            statements: 750, evidence: 1000, laws: ["contraction", "apd", "pair_path"] },
+        Budget { name: "sorting", nodes: 16000, elaborate_peak: 16000, check_peak: 15000, elaborate: 550000, check: 800000,
+            statements: 16000, evidence: 36000,
+            laws: ["insertion_sorted", "insertion_stable", "insertion_permutation", "insertion_length", "insertion_count",
+                "merge_sort_sorted", "merge_sort_stable", "merge_sort_permutation", "merge_sort_length", "merge_sort_count",
+                "stable_unique", "sort_equivalent"] },
+        Budget { name: "search", nodes: 21000, elaborate_peak: 34000, check_peak: 28000, elaborate: 950000, check: 1150000,
+            statements: 21000, evidence: 44000,
+            laws: ["lower_reference", "upper_reference", "lower_partition", "upper_partition", "lower_safe", "upper_safe",
+                "height_log", "lower_log", "upper_log", "lower_sharp", "upper_sharp"] },
+        Budget { name: "access", nodes: 24000, elaborate_peak: 34000, check_peak: 28000, elaborate: 1200000, check: 1450000,
+            statements: 23000, evidence: 54000,
+            laws: ["pivot_access", "lower_at", "upper_at", "lower_valid", "upper_valid"] },
+        // About 5% headroom over the release workload. Keep kernel and
+        // elaborator peaks distinct so a larger front end cannot mask a leak.
+        Budget { name: "index", nodes: 30000, elaborate_peak: 32600, check_peak: 28400, elaborate: 1540000, check: 1890000,
+            statements: 28500, evidence: 67700,
+            laws: ["range_bucket", "lookup_stable", "lookup_build_index", "lookup_insertion", "index_substitution"] },
+        Budget { name: "counter_index", nodes: 30500, elaborate_peak: 32600, check_peak: 28400, elaborate: 1680000, check: 1980000,
+            statements: 29000, evidence: 68000, laws: ["actual_all_matches", "refute_all_matches"] }
+    ]
+}
+
+priv fn number(value: std.json.Value, field: str) -> u64 fails { Problem, std.NotFound } {
+    value.get(field)?.as_u64() ?? fail Problem { why: "missing unsigned metric: $field" }
+}
+
+fn within(name: str, stats: std.json.Value, field: str, limit: u64) fails { Problem, std.NotFound } {
+    let value = number(stats, field)?
+    if value == 0 || value > limit {
+        fail Problem { why: "$name: $field = $value outside 1..$limit" }
+    }
+}
+
+fn validate(b: Budget, report: std.json.Value) fails { Problem, std.NotFound } {
+    let axioms = report.get("axioms")?
+    if report.get("verdict")?.as_str() != .Some("CHECKED") || !axioms.is_array() || axioms.len() != 0 {
+        fail Problem { why: "${b.name}: expected a checked module with no axioms" }
+    }
+    let theorems = report.get("theorems")?
+    let seen = Set.new<str>()
+    for i in 0..theorems.len() {
+        let name = theorems.at(i)?.as_str() ?? fail Problem { why: "missing theorem name" }
+        let _ = seen.insert(name)
+    }
+    for law in b.laws {
+        if !seen.contains(law) { fail Problem { why: "${b.name}: missing theorem $law" } }
+    }
+    within(b.name, report, "statements_bytes", b.statements)?
+    within(b.name, report, "certificate_bytes", b.evidence)?
+    let m = report.get("benchmark")?
+    within(b.name, m, "module_nodes", b.nodes)?
+    within(b.name, m, "elaborate_fuel", b.elaborate)?
+    within(b.name, m, "check_fuel", b.check)?
+    within(b.name, m, "elaborate_peak_nodes", b.elaborate_peak)?
+    within(b.name, m, "check_peak_nodes", b.check_peak)?
+    for field in ["fuel", "peak_nodes"] {
+        if number(m, "check_$field")? != number(m, "replay_$field")? {
+            fail Problem { why: "${b.name}: check and replay disagree on $field" }
+        }
+    }
+}
+
+priv fn sample(b: Budget) -> str needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let cmd = std.sys.command("build/bin/blood-oath")
+    cmd.args = ["proof", "bench", "math/${b.name}.proof", "--json"]
+    let out = std.sys.Process.run_status(cmd)?
+    if !(out.status is .Code { code: 0 }) {
+        fail Problem { why: "${b.name}: ${out.stderr}${out.stdout}" }
+    }
+    move out.stdout
+}
+
+priv fn run() needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError, std.json.Bad, std.NotFound } {
+    let raw = ""
+    let table = "| Module | Elaborate ns | Check ns | Encode ns | Replay ns | Heap B | Peak RSS B | Nodes | Elab fuel | Check fuel | Elab peak | Check peak | OCS B | OCP B |\n"
+    table = "$table|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n"
+    for b in workloads() {
+        let warm = std.json.Value.parse(sample(b)?)?
+        validate(b, warm)?
+        let baseline = warm.get("benchmark")?
+        let rows: Vec<std.json.Value> = []
+        for _i in 0..7 {
+            let json = sample(b)?
+            let report = std.json.Value.parse(json)?
+            validate(b, report)?
+            for field in ["subject", "theorems", "statements_bytes", "certificate_bytes"] {
+                if report.get(field)? != warm.get(field)? { fail Problem { why: "${b.name}: $field changed between runs" } }
+            }
+            let metrics = report.get("benchmark")?
+            for field in ["module_nodes", "elaborate_fuel", "check_fuel", "elaborate_peak_nodes", "check_peak_nodes"] {
+                if number(metrics, field)? != number(baseline, field)? {
+                    fail Problem { why: "${b.name}: $field changed between runs" }
+                }
+            }
+            raw = "$raw$json"
+            rows.push(move metrics)
+        }
+        let line = "| ${b.name} |"
+        for field in ["elaborate_ns", "check_ns", "encode_ns", "replay_ns", "heap_bytes", "peak_rss_bytes",
+                      "module_nodes", "elaborate_fuel", "check_fuel", "elaborate_peak_nodes", "check_peak_nodes"] {
+            let values: Vec<u64> = []
+            for row in rows {
+                if field == "peak_rss_bytes" && row.get(field)? is .Null { continue }
+                values.push(number(row, field)?)
+            }
+            if values.len() == 0 { line = "$line n/a |"; continue }
+            values.sort()
+            let median = values[values.len() / 2]
+            line = "$line $median |"
+        }
+        let spec = number(warm,"statements_bytes")?
+        let proof = number(warm,"certificate_bytes")?
+        table = "$table$line $spec | $proof |\n"
+    }
+    std.sys.Fs.write_atomic("build/bench.jsonl", raw)?
+    std.sys.Fs.write_atomic("build/bench.md", table)?
+    std.sys.Stdio.write_out(table)?
+}
+
+pub fn main() -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Stdio } {
+    let reason = try { run()?; return 0 } catch {
+        Problem { why } => why
+        std.sys.IoError { path, kind } => "$path: ${kind.message()}"
+        std.json.Bad { .. } | std.NotFound {} => "invalid proof bench report"
+    }
+    std.sys.Stdio.write_err_bytes("benchmark: $reason\n") ?? ()
+    1
+}
