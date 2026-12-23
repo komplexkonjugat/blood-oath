@@ -12,7 +12,7 @@ Blood Oath is an experimental, agent-first extension of [Blood](https://github.c
 
 > [!NOTE]
 > **The first alpha** supports a [small subset of Blood](#scope-and-trust).
-> [Build it from source](#get-started) to find an overflow, prove the fix, and replay both results in the [worked example](#a-worked-example).
+> [Build it from source](#get-started) to find an overflow, prove the fix, and replay the proof in the [worked example](#a-worked-example).
 
 Blood already gives us executable contracts, ownership, and typed effects. Blood Oath builds on those foundations, with the goal of making correctness proofs as natural to write, check, and reuse as Blood programs themselves.
 
@@ -48,15 +48,11 @@ If the fast path and the loop disagree on even one input, a [sound checker](DESI
 
 ## A worked example
 
-How can we check the verifier's answers? We can't try every possible input to the UTF-8 validator. For a binary search midpoint with `u8` endpoints, we can [run all 65,536 pairs through Blood's evaluator](#testing-the-verifier) and compare each result with the verifier's model.
-
-To follow along, [build Blood Oath](#get-started) and start in the repository root. The [example package](examples/midpoint.blood) includes both the failing and corrected functions.
+If both ends of a range fit in a byte, so does the midpoint. Why does this overflow?
 
 ### A midpoint for binary search
 
-Our reference calculation is the average of `lo` and `hi`, rounded down. Let's start with a weaker guarantee: the pivot must fall inside `[lo, hi)` so that discarding it shrinks the search range.
-
-In this [Blood contract](https://github.com/anomalyco/blood/blob/v0.0.19/docs/guide/language.md#functions-failures-closures), `requires` says the caller must pass a nonempty range. `ensures` says the function must return an index inside it. Blood checks the contract at runtime, one call at a time. Blood Oath asks whether it holds for **every permitted input**.
+Given a nonempty range `[lo, hi)`, [our function](examples/midpoint.blood#L12-L17) promises to return an index inside it. Let's pick the middle.
 
 ```blood
 fn naive(lo: u8, hi: u8) -> u8
@@ -67,16 +63,11 @@ fn naive(lo: u8, hi: u8) -> u8
 }
 ```
 
-### Fix the arithmetic
-
-The midpoint of `[200, 250)` is `225`. The [addition overflows](https://github.com/anomalyco/blood/blob/v0.0.19/docs/guide/perf.md#budgets-and-overflow) before the division runs because `450` doesn't fit in a `u8`. Ask Blood Oath to find a failing input on its own:
+This works on the first step of every search because `lo` starts at zero. Ask [Blood Oath](#get-started) to check **every range**:
 
 ```sh
-blood-oath prove examples example.naive --out build/naive.oath
-blood-oath replay examples example.naive build/naive.oath
+blood-oath prove examples example.naive
 ```
-
-Both commands exit with status `1` and report the same counterexample. Here's the relevant part:
 
 ```text
 REFUTED  example.naive
@@ -86,21 +77,23 @@ REFUTED  example.naive
   at          examples/midpoint.blood:16:5 in example.naive: (lo + hi)
 ```
 
-Blood Oath found a different pair: `128 < 192` satisfies the precondition, but `128 + 192 = 320` still overflows. We can avoid the overflow by adding half the distance between the endpoints to `lo`:
+### Fix the arithmetic
 
-```blood
-lo + (hi - lo) / 2
+The midpoint is `160`, but the sum reaches `320` before we divide. The trick is to **make every range start at zero**.
+
+```text
+index         128             160             192
+               |---------------|---------------|
+offset         0               32              64
 ```
 
-Since `lo < hi`, the subtraction is safe. Adding half the distance keeps the result below `hi`, so the addition is safe too. For `[200, 250)`, you get `225`.
+Halve the distance, then add `lo` back: `128 + (192 - 128) / 2 = 160`.
 
 ### Strengthen the contract
 
-Blood Oath can prove the range contract for the corrected implementation. But what if the function just returned `lo`? You'd still get `PROVED`. The contract lets the function return `200` for `[200, 250)`, which could leave 49 of the 50 candidates to search.
+Simply returning `lo` would [pass verification too](oath/replay_tests.blood#L73-L78). We promised *an index*. We never promised *the middle*.
 
-Now [add a second postcondition](https://github.com/anomalyco/blood/blob/v0.0.19/compiler/syntax/parse/signature.blood#L3-L15) that compares the result with our reference calculation. The sum fits in a `u16`, so the contract can compute the average directly while the implementation uses only `u8`. For `[200, 250)`, only `225` passes.
-
-Here's the complete [`example.midpoint`](examples/midpoint.blood#L3-L10). `@oath` selects it for `blood-oath prove examples` and preserves Blood's runtime checks.
+The [second `ensures` clause](examples/midpoint.blood#L3-L10) asks for the average rounded down. It uses `u16` so the sum fits.
 
 ```blood
 @oath
@@ -113,14 +106,12 @@ fn midpoint(lo: u8, hi: u8) -> u8
 }
 ```
 
-Ask Blood Oath to prove both postconditions, then replay the saved proof in a separate process:
+`@oath` marks the function for verification. Prove the two calculations agree, then replay the proof:
 
 ```sh
 blood-oath prove examples example.midpoint --out build/midpoint.oath
 blood-oath replay examples example.midpoint build/midpoint.oath
 ```
-
-Both commands exit with status `0` and report:
 
 ```text
 PROVED  example.midpoint
@@ -128,53 +119,11 @@ PROVED  example.midpoint
   proof       5508 steps checked; 32640 of 65536 inputs admitted
 ```
 
-The proof covers all **32,640** pairs where `lo < hi`. For each one, the function returns the exact midpoint, rounded down. `prove` checks the proof before saving it. `replay` recompiles the example and checks all 5,508 steps again without an agent or proof search.
-
-### Try it with Blood
-
-To see the runtime checks with stock Blood, create a project in an empty directory:
-
-```sh
-blood new oath_demo
-cd oath_demo
-```
-
-Paste the [`naive` function](#a-midpoint-for-binary-search) at the end of `main.blood` and add this test:
-
-```blood
-test "midpoint contract" {
-    let _ = naive(200u8, 250u8)
-}
-```
-
-Run `blood test --engine vm` after each edit. The test ignores the return value. [Blood's runtime checks](https://github.com/anomalyco/blood/blob/v0.0.19/docs/guide/traps.md#runtime-traps) decide whether it passes.
-
-1. The original body triggers `integer_overflow`.
-2. Replace the body with `lo + (hi - lo) / 2`. The test passes.
-3. Replace the body with `lo`. The test still passes.
-4. Keep `lo` and add the [second `ensures` clause](#strengthen-the-contract) below the first. The test triggers `ensures_violation`.
-5. Restore `lo + (hi - lo) / 2` and keep both postconditions. The test passes.
-
-This test exercises one pair of inputs. To check the same edits for **every** pair satisfying `lo < hi`, run `blood-oath prove . oath_demo.naive` from `oath_demo` after each edit. In step 3 you get `PROVED`. In step 4, changing only the contract gives you `REFUTED`.
-
 ### Which inputs does the proof cover?
 
-Keep both postconditions and return `lo`. For `(0, 2)` the exact midpoint is `1`, so the function fails its contract. Now change only the precondition:
+**All 32,640 pairs where `lo < hi`.** We [ran them all](#testing-the-verifier) to double-check. The original function overflowed on 16,256 of them.
 
-```blood
-requires lo < hi && hi - lo == 1
-```
-
-Only 255 of the original 32,640 pairs pass the new check. For each of them, `lo` is the exact midpoint. That leaves out exactly the 32,385 pairs where returning `lo` was wrong.
-
-Back in the repository, compare the [narrower function and its caller](examples/midpoint.blood#L19-L28):
-
-```sh
-blood-oath prove examples example.singleton
-blood-oath prove examples example.caller
-```
-
-`singleton` is proved for 255 inputs. `caller` is refuted. Its call to `singleton(200u8, 250u8)` violates `lo < hi && hi - lo == 1`. The report points to both the call and the failed clause. The proof for `singleton` cannot establish the original contract.
+[Require a single-element range](examples/midpoint.blood#L19-L28) and `lo` really is the midpoint. That proof covers just 255 pairs.
 
 ## Get started
 
