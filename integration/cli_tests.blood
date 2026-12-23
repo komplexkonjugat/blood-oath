@@ -83,6 +83,28 @@ test "prove and replay the example in independent processes" provide { std.sys.S
 }
 
 @timeout(secs: 120)
+test "fresh and cached evidence cannot replace package.lock" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-lock")?
+    let dir = temp.path()
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let lock = "Lock { deps: [] }\n"
+    std.sys.Fs.write_atomic("$dir/package.blood", "Package { name: \"app\" }\n")?
+    std.sys.Fs.write_atomic("$dir/main.blood", "namespace app\nfn main() -> u8 { 0 }\n")?
+    std.sys.Fs.write_atomic("$dir/package.lock", lock)?
+
+    let fresh = invoke(exe, dir, ["prove", ".", "app.main", "--out", "package.lock"], 2)?
+    assert fresh.stdout.contains("refusing to overwrite") && fresh.stdout.contains("package.lock")
+    assert std.sys.Fs.read_text("$dir/package.lock")? == lock
+
+    // Similar filenames are valid outputs. Reuse this proof with no search budget.
+    let _ = invoke(exe, dir, ["prove", ".", "app.main", "--cache", "cache", "--out", "my-package.lock"], 0)?
+    let cached = invoke(exe, dir, ["prove", ".", "app.main", "--cache", "cache", "--budget", "0", "--out", "$dir/package.lock"], 2)?
+    assert cached.stdout.contains("refusing to overwrite") && cached.stdout.contains("package.lock")
+    assert std.sys.Fs.read_text("$dir/package.lock")? == lock
+}
+
+@timeout(secs: 120)
 test "an ordinary project runs unchanged with either compiler" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
     let temp = std.r#test.TempDir.with_prefix("oath-ordinary")?

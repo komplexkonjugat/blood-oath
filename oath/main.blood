@@ -59,6 +59,11 @@ priv fn load(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { Problem 
 }
 
 priv fn save(source: str, dest: str, bytes: [u8]) needs { std.sys.Fs } fails { Problem } {
+    // Atomic writes replace the named directory entry, even when it is a symlink.
+    let name = std.path.file_name_in(std.path.host_flavor(), dest) ?? ""
+    if std.text.eq_ignore_ascii_case(name, "package.lock") {
+        fail Problem { why: "refusing to overwrite dependency lockfile: $dest" }
+    }
     try {
         if dest.ends_with(".blood") || std.sys.Fs.resolve(source)? == std.sys.Fs.resolve(dest)? {
             fail Problem { why: "refusing to overwrite the input source" }
