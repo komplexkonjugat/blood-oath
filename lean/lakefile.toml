@@ -1,0 +1,6 @@
+name = "oath"
+version = "0.1.0"
+defaultTargets = ["Oath"]
+
+[[lean_lib]]
+name = "Oath"
