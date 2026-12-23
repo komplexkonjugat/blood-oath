@@ -20,6 +20,29 @@ test "a reused Blood package must still match its pinned sources" provide { std.
     assert (try require_same_package(original, local)) is .Err(_)
 }
 
+test "distribution round trips and GNU tar reproduces bytes after timestamps change" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-tar")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let stage = temp.path()
+    let root = "$stage/blood-oath"
+    std.sys.Fs.make_dir_all(root)?
+    std.sys.Fs.write_atomic("$root/example", "same contents")?
+    create_archive(stage, "$stage/a.tar.gz")?
+    for path in [root.clone(), "$root/example"] {
+        std.sys.Fs.set_times(path, .Omit, .At { value: std.time.Timestamp { ns: 1_000_000_000_000_000_000i64 } })?
+    }
+    create_archive(stage, "$stage/b.tar.gz")?
+    if (run("tar", ["--version"]) ?? "").contains("GNU tar") {
+        let archive = std.sys.Fs.read("$stage/a.tar.gz")?
+        assert archive == std.sys.Fs.read("$stage/b.tar.gz")?
+        // Gzip magic, deflate, no optional fields, zero MTIME.
+        assert archive.len() >= 10 && std.bytes.eq(archive.view_of()[0..8], [31u8,139u8,8u8,0u8,0u8,0u8,0u8,0u8])
+    }
+    std.sys.Fs.remove_tree(root)?
+    let _ = run("tar", ["-xzf", "$stage/b.tar.gz", "-C", stage.clone()])?
+    assert std.sys.Fs.read_text("$root/example")? == "same contents"
+}
+
 @timeout(secs: 120)
 test "distribution proof and replay require the bundled standard library" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let temp = std.r#test.TempDir.with_prefix("oath-dist")?

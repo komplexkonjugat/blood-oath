@@ -175,6 +175,17 @@ priv fn replay_math(root: str, expected: str) needs { std.sys.Fs, std.sys.Proces
     }
 }
 
+/// GNU tar can omit builder identity, filesystem order and build times.
+/// Preserve executable and read-only files, including the sealed store.
+fn create_archive(stage: str, path: str) needs { std.sys.Process } fails { Error } {
+    let args: Vec<str> = if (run("tar", ["--version"]) ?? "").contains("GNU tar") {
+        ["--sort=name", "--format=gnu", "--mtime=@0", "--numeric-owner",
+         "--owner=0", "--group=0", "--mode=go+rX,go-w", "-I", "gzip -n", "-cf"]
+    } else { ["-czf"] }
+    args.append_move([path.clone(), "-C", stage.clone(), "blood-oath"])
+    let _ = run("tar", move args)?
+}
+
 /// Ship the source and a proof that a recipient can check offline. Replay
 /// from the extracted archive to catch missing files and location dependence.
 fn bundle(stage: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
@@ -198,7 +209,7 @@ fn bundle(stage: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error
     let linked = proof_sums(root,LINKED)?
     std.sys.Fs.write_atomic("$root/proofs/LINKED.sha256",linked)?
     let path = "$stage/$name"
-    let _ = run("tar", ["-czf", path.clone(), "-C", stage.clone(), "blood-oath"])?
+    create_archive(stage, path)?
     let copy = "$stage/unpacked"
     std.sys.Fs.make_dir_all(copy)?
     let _ = run("tar", ["-xzf", path.clone(), "-C", copy.clone()])?
