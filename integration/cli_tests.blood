@@ -37,9 +37,17 @@ test "prove and replay the example in independent processes" provide { std.sys.S
     let _ = invoke(exe, dir, ["check"], 0)?
     let _ = invoke(exe, dir, ["test", "--engine", "vm"], 0)?
     let _ = invoke(exe, dir, ["test", "--engine", "native"], 0)?
+    let info = report(exe, dir, ["--version"], 0)?
+    let .Some(release) = info.get("version")?.as_str() else { assert false; return }
+    assert info.get("blood_version")?.as_str() == .Some("0.0.19")
+    assert invoke(exe, dir, ["-V"], 0)?.stdout.starts_with("blood-oath $release ")
     let batch = report(exe, dir, ["prove", "--cache", "cache"], 0)?
     assert batch.len() == 2
     let mid = batch.at(0)?
+    assert mid.get("oath_version")?.as_str() == .Some(release)
+    for field in ["blood_version", "blood_revision", "compiler_image", "model", "checker", "evidence_format", "bir_version"] {
+        assert mid.get(field)? == info.get(field)?
+    }
     assert mid.get("target")?.as_str() == .Some("example.midpoint")
     assert mid.get("proof")?.get("admitted")?.as_u64() == .Some(32640u64)
     assert mid.get("proof")?.get("total")?.as_u64() == .Some(65536u64)

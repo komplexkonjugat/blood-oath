@@ -2,7 +2,9 @@ namespace oath
 
 @derive(bind.Pack)
 priv struct Subject {
-    compiler_version: str = COMPILER
+    oath_version: str = VERSION
+    blood_version: str = blood.BLOOD_VERSION
+    blood_revision: str = BLOOD_REVISION
     image: blood.Hash
     model: str = MODEL
     checker: str = CHECKER

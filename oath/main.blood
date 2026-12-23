@@ -170,6 +170,10 @@ fn verify(opt: Options) -> Vec<Report> needs { std.os.Libc, std.sys.Env, std.sys
 
 pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process } {
     let args = std.os.args()
+    if version_request(args) {
+        std.sys.Stdio.write_out(version(args.len() == 2)) ?? return 2
+        return 0
+    }
     // Keep Blood's normal command parsing, workers, diagnostics and runtime.
     if args.len() == 0 || (args[0] != "prove" && args[0] != "replay") {
         if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {

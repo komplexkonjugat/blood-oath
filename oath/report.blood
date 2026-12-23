@@ -11,7 +11,9 @@ struct Report {
     verdict: str = "UNKNOWN"
     file: str
     target: str
-    compiler_version: str = COMPILER
+    oath_version: str = VERSION
+    blood_version: str = blood.BLOOD_VERSION
+    blood_revision: str = BLOOD_REVISION
     compiler_image: str = ""
     model: str = MODEL
     checker: str = CHECKER
@@ -70,7 +72,7 @@ fn Report.render(r: Report) -> str {
     let label = if r.target == "" { r.file } else { r.target }
     let out = "${r.verdict}  $label\n"
     let model = if r.platform == "" { r.model } else { "${r.model} ${r.platform}" }
-    out = "$out  compiler    ${r.compiler_version}\n  model       $model\n"
+    out = "$out  verifier    Blood Oath ${r.oath_version}\n  compiler    Blood ${r.blood_version} (${r.blood_revision})\n  model       $model\n"
     out = "$out  checker     ${r.checker} (${r.evidence_format})\n  axioms      none\n"
     if r.bir != "" { out = "$out  BIR v${r.bir_version}     ${r.bir}\n" }
     if r.std_store != "" { out = "$out  std-store   ${r.std_store}\n" }

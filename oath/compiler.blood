@@ -2,10 +2,6 @@
 /// own tools. All temporary state belongs to this invocation.
 namespace oath
 
-pub const COMPILER: str = "Blood ${blood.BLOOD_VERSION} (2d107f137191b2c89b36998034017627a48fbf34 + oath-1)"
-pub const MODEL: str = "oath-bir-v1"
-pub const CHECKER: str = "oath-kernel-v1"
-
 struct Problem { why: str, site: Option<Site> = .None }
 pub struct Source {
     name: str

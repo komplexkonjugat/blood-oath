@@ -1,4 +1,5 @@
 Package {
     name: "oath_integration"
+    version: "0.1.0-alpha.1"
     caps: [.Env, .Fs, .Stdio, .Process]
 }
