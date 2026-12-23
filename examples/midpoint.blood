@@ -1,0 +1,28 @@
+namespace example
+
+@oath
+fn midpoint(lo: u8, hi: u8) -> u8
+    requires lo < hi
+    ensures { result => lo <= result && result < hi }
+    ensures { result => result.to_u16() == (lo.to_u16() + hi.to_u16()) / 2 }
+{
+    lo + (hi - lo) / 2
+}
+
+fn naive(lo: u8, hi: u8) -> u8
+    requires lo < hi
+    ensures { result => lo <= result && result < hi }
+{
+    (lo + hi) / 2
+}
+
+@oath
+fn singleton(lo: u8, hi: u8) -> u8
+    requires lo < hi && hi - lo == 1
+    ensures { result => lo <= result && result < hi }
+    ensures { result => result.to_u16() == (lo.to_u16() + hi.to_u16()) / 2 }
+{
+    lo
+}
+
+fn caller() -> u8 { singleton(200u8, 250u8) }

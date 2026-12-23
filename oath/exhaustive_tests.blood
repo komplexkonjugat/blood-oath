@@ -1,0 +1,121 @@
+/// An independent oracle for this small domain. Execute the actual linked
+/// entry in Blood's interpreter for every pair, including excluded inputs.
+/// The proof search and replay paths never call this enumerator.
+namespace oath
+
+priv struct Case {
+    body: str
+    extra: str = ""
+    pre: str = "lo < hi"
+    excluded: u64 = 32896
+    overflow: u64 = 0
+    wrong: u64 = 0
+}
+
+@derive(Copy)
+priv struct Counts { normal: u64 = 0, excluded: u64 = 0, overflow: u64 = 0, wrong: u64 = 0 }
+
+/// Evaluate 64 adjacent pairs at once. One bit of each u64 is one
+/// assignment, so the oracle compares the entire circuit point by point.
+priv fn batch(m: Model, lo: u64, base: u64) -> Vec<u64> {
+    let c = m.goal.circuit
+    let wires = Vec.filled(2 + c.inputs.to_u64(), 0u64)
+    wires[1] = std.u64.MAX
+    for bit in 0..8 {
+        let x = m.inputs[0].bits[bit].to_u64()
+        let y = m.inputs[1].bits[bit].to_u64()
+        if ((lo >> bit) & 1) != 0 { wires[x] = std.u64.MAX }
+        let mask = 0u64
+        for lane in 0..64 { mask = mask | ((((base + lane) >> bit) & 1) << lane) }
+        wires[y] = mask
+    }
+    for gate in c.gates {
+        let cond = wires[gate.cond.to_u64()]
+        let result = (cond & wires[gate.yes.to_u64()]) | ((cond ^ std.u64.MAX) & wires[gate.no.to_u64()])
+        wires.push(result)
+    }
+    wires
+}
+
+priv fn exhaustive(p: Program, case: Case) -> Counts fails { Problem, blood.eval.Gap } {
+    let m = model(p.module)?
+    let heap = blood.eval.heap_new()
+    let counts = Counts {}
+    for lo in 0..256 {
+        for group in 0..4 {
+            let wires = batch(m, lo, group * 64)
+            for lane in 0..64 {
+                let hi = group * 64 + lane
+                let mask = 1u64 << lane
+                let excluded = (wires[m.excluded.to_u64()] & mask) != 0
+                let normal = (wires[m.goal.normal.to_u64()] & mask) != 0
+                let safe = (wires[m.goal.safe.to_u64()] & mask) != 0
+                let admitted = lo < hi && (case.pre == "lo < hi" || hi - lo == 1)
+                assert excluded == !admitted
+                assert safe == (normal || excluded)
+                let args: Vec<blood.eval.Val> = [.Bits { bits: lo }, .Bits { bits: hi }]
+                let how = blood.eval.EvalRun { budget: blood.eval.Budget { max_steps: 300 } }
+                try {
+                    let result = blood.eval.eval_run(p.module, 0, args, mut heap, move how)?
+                    let value = blood.eval.eval_bits(result.value)?
+                    let expected = if case.body == "lo" { lo } else { (lo + hi) / 2 }
+                    assert normal && admitted && value == expected
+                    for bit in 0..8 {
+                        assert ((wires[m.output.bits[bit].to_u64()] & mask) != 0) == (((value >> bit) & 1) != 0)
+                    }
+                    counts.normal += 1
+                } catch {
+                    blood.eval.Trap { kind: .RequiresViolation } => {
+                        assert excluded && !normal
+                        counts.excluded += 1
+                    }
+                    blood.eval.Trap { kind } => {
+                        assert admitted && !safe
+                        let matches = for fault in m.failures {
+                            if wires[fault.path.to_u64()] & mask != 0 { break fault.kind == .Some(kind) }
+                        } else { false }
+                        assert matches
+                        if kind is .IntegerOverflow { counts.overflow += 1 }
+                        else { assert kind is .EnsuresViolation; counts.wrong += 1 }
+                    }
+                    _ => ?
+                }
+            }
+        }
+    }
+    counts
+}
+
+@tag("exhaustive")
+@timeout(secs: 240)
+test "all byte pairs agree with Blood for every midpoint variant" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let cases = [
+        Case { body: "(lo + hi) / 2", overflow: 16256 }
+        Case { body: "(lo + hi) / 2", extra: EXACT, overflow: 16256 }
+        Case { body: SAFE }
+        Case { body: SAFE, extra: EXACT }
+        Case { body: "lo" }
+        Case { body: "lo", extra: EXACT, wrong: 32385 }
+        Case { body: "lo", pre: "lo < hi && hi - lo == 1", extra: EXACT, excluded: 65281 }
+        Case { body: SAFE, extra: "ensures { result => result == (lo + hi) / 2 }", overflow: 16256 }
+        Case { body: "if lo == 254 { return lo + 2 }; $SAFE", extra: EXACT, overflow: 1 }
+    ]
+    for case in cases {
+        let p = compile(midpoint_source(case.body, case.pre, case.extra), "demo.midpoint")?
+        let counts = exhaustive(p, case)?
+        assert counts.excluded == case.excluded
+        assert counts.overflow == case.overflow && counts.wrong == case.wrong
+        assert counts.normal + counts.excluded + counts.overflow + counts.wrong == 65536
+        match verified(p)? {
+            .Proved { admitted, total, .. } => {
+                assert counts.overflow + counts.wrong == 0
+                assert total == 65536 && admitted == counts.normal
+            }
+            .Refuted(v) => {
+                if counts.overflow != 0 { assert v.trap == "integer_overflow" }
+                else { assert counts.wrong != 0 && v.trap == "ensures_violation" }
+                if counts.overflow == 1 { assert v.input[0].value == 254 && v.input[1].value == 255 }
+            }
+        }
+    }
+}
