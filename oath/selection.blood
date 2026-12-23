@@ -50,6 +50,23 @@ priv fn read_source(path: str) -> str needs { std.sys.Fs } fails { Problem } {
     catch { _ => fail Problem { why: "cannot read UTF-8 source at $path" } }
 }
 
+/// Ordinary commands can dispatch to another installed Blood. A proof
+/// command must have the verifier built for the target project's compiler.
+fn Capture.check_toolchain(input: Capture) needs { std.os.Libc, std.sys.Fs } fails { Problem } {
+    if input.single_file { return }
+    let workspace = "${input.root}/workspace.blood"
+    let has_workspace = std.sys.Fs.exists(workspace) ?? fail Problem { why: "cannot inspect $workspace" }
+    let path = if has_workspace { workspace } else { "${input.root}/package.blood" }
+    let disk = blood.drive_core.system_disk()
+    let pin = try {
+        let text = blood.drive_core.pkg_file_text(mut disk, path)?
+        blood.drive_core.pkg_toolchain_extract_pin(text)?
+    } catch { _ => fail Problem { why: "cannot read toolchain pin in $path" } }
+    if pin is .Some(v) && v != blood.BLOOD_VERSION {
+        fail Problem { why: "$path pins Blood $v; Blood Oath $VERSION verifies Blood ${blood.BLOOD_VERSION}" }
+    }
+}
+
 fn capture_path(path: str, dir: str) -> Capture needs { std.os.Libc, std.sys.Fs } fails { Problem } {
     let root = std.sys.Fs.resolve(path) ?? fail Problem { why: "cannot resolve $path" }
     let info = std.sys.Fs.stat(root) ?? fail Problem { why: "cannot read $path" }

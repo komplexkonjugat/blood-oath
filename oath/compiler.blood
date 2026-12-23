@@ -53,6 +53,7 @@ fn Compiler.prepare(mut tool: Compiler, input: Capture, db: str, targets: Vec<Ta
     needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
     if targets.len() == 0 { fail Problem { why: "no @oath functions found" } }
+    input.check_toolchain()?
     let target = targets[0].name
     let inv = blood.drive.parse_args(["build", target.clone()], db, .Compact)
         ?? fail Problem { why: "invalid target: $target" }

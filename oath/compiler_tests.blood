@@ -125,3 +125,28 @@ test "a workspace resolves imported predicates and invalidates their clients" pr
     let v = refutation(now)?
     assert v.input[0].value == 255 && v.trap == "integer_overflow"
 }
+
+test "read the target project's toolchain pin before compiling or reusing a proof" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let dir = blood.drive_core.scratch_work_dir("oath-pinned")?
+    defer { std.os.remove_all(dir) ?? () }
+    let tool = test_compiler(dir)?
+    let body = "namespace p\n@oath fn id(x: u8) -> u8 { x }\n"
+    for workspace in [false, true] {
+        let root = if workspace { "$dir/ws" } else { "$dir/pkg" }
+        let pkg = if workspace { "$root/lib" } else { root.clone() }
+        std.sys.Fs.make_dir_all(pkg)?
+        std.sys.Fs.write_atomic("$pkg/main.blood", body)?
+        std.sys.Fs.write_atomic("$pkg/package.blood", "Package { name: \"p\" }")?
+        let path = if workspace { "$root/workspace.blood" } else { "$pkg/package.blood" }
+        let prefix = if workspace { "Workspace { members: [\"lib\"]" } else { "Package { name: \"p\"" }
+        std.sys.Fs.write_atomic(path, "$prefix, toolchain: \"${blood.BLOOD_VERSION}\" }")?
+        let input = capture_path(root, dir)?
+        let opt = Options { file: root.clone(), marked: true, cache: .Some("$root/cache") }
+        let before = verify_batch(mut tool, input, "$root/db1", opt, input.marked)
+        assert before.len() == 1 && before[0].code() == 0
+        std.sys.Fs.write_atomic(path, "$prefix, toolchain: \"0.0.18\" }")?
+        let after = verify_batch(mut tool, input, "$root/db2", opt, input.marked)
+        assert after.len() == 1 && after[0].code() == 2 && !after[0].cached
+        assert after[0].reason.contains("pins Blood 0.0.18")
+    }
+}
