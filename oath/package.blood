@@ -1,5 +1,6 @@
 Package {
     name: "oath"
+    entry: "oath.main"
     caps: [.Env, .Fs, .Stdio, .Net, .Process]
     // The compiler driver needs std.os.Libc. Oath declares no foreign symbols.
     ffi: .Some { value: Ffi { symbols: [] } }

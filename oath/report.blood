@@ -1,0 +1,97 @@
+namespace oath
+
+@derive(std.Json)
+struct Contract { function: str, clauses: Vec<str> }
+
+@derive(Copy, std.Json)
+struct Statistics { admitted: u64, total: u64, steps: u64 }
+
+@derive(std.Json)
+struct Report {
+    verdict: str = "UNKNOWN"
+    file: str
+    target: str
+    compiler_version: str = COMPILER
+    compiler_image: str = ""
+    model: str = MODEL
+    checker: str = CHECKER
+    evidence_format: str = FORMAT
+    platform: str = ""
+    std_store: str = ""
+    bir_version: u8 = compiler.WIRE_VERSION
+    bir: str = ""
+    axioms: Vec<str> = []
+    contracts: Vec<Contract> = []
+    subject: str = ""
+    evidence: str = ""
+    cached: bool = false
+    reason: str = ""
+    unknown_at: Option<Location> = .None
+    proof: Option<Statistics> = .None
+    counterexample: Option<Violation> = .None
+}
+
+fn Report.identify(mut r: Report, p: Program) {
+    r.compiler_image = p.image.hex()
+    r.platform = p.platform.clone()
+    r.std_store = p.library.hex()
+    r.bir = p.bir.hex()
+    r.subject = p.key.hex()
+    for src in p.sources {
+        r.contracts.push(Contract { function: src.name.clone(), clauses: src.clauses.clone() })
+    }
+}
+
+fn Report.accept(mut r: Report, move result: Verdict) {
+    match move result {
+        .Proved { admitted, total, steps } => {
+            r.verdict = "PROVED"
+            r.proof = .Some(Statistics { admitted, total, steps })
+        }
+        .Refuted(v) => {
+            r.verdict = "REFUTED"
+            r.counterexample = .Some(move v)
+        }
+    }
+}
+
+fn Report.code(r: Report) -> u8 {
+    if r.proof is .Some { 0 } else if r.counterexample is .Some { 1 } else { 2 }
+}
+
+priv fn Location.render(at: Location, file: str) -> str {
+    let path = if at.file == "" { file.clone() } else { "$file/${at.file}" }
+    let where_at = if at.line == 0 { path } else { "$path:${at.line}:${at.column}" }
+    if at.expression == "" { "$where_at in ${at.function}" }
+    else { "$where_at in ${at.function}: ${at.expression}" }
+}
+
+fn Report.render(r: Report) -> str {
+    let label = if r.target == "" { r.file } else { r.target }
+    let out = "${r.verdict}  $label\n"
+    let model = if r.platform == "" { r.model } else { "${r.model} ${r.platform}" }
+    out = "$out  compiler    ${r.compiler_version}\n  model       $model\n"
+    out = "$out  checker     ${r.checker} (${r.evidence_format})\n  axioms      none\n"
+    if r.bir != "" { out = "$out  BIR v${r.bir_version}     ${r.bir}\n" }
+    if r.std_store != "" { out = "$out  std-store   ${r.std_store}\n" }
+    if r.subject != "" { out = "$out  subject     ${r.subject}\n" }
+    for contract in r.contracts {
+        out = "$out  contract    ${contract.function}\n"
+        if contract.clauses.len() == 0 { out = "$out              (no explicit clauses)\n" }
+        for clause in contract.clauses { out = "$out              $clause\n" }
+    }
+    if r.proof is .Some(p) {
+        out = "$out  proof       ${p.steps} steps checked; ${p.admitted} of ${p.total} inputs admitted\n"
+    }
+    if r.counterexample is .Some(v) {
+        let args: Vec<str> = ["${a.name} = ${a.value}" for a in v.input]
+        let input = if args.len() == 0 { "()" } else { std.text.join(args, ", ") }
+        out = "$out  input       $input\n  trap        ${v.trap}\n  at          ${v.at.render(r.file)}\n"
+        if v.requires_at is .Some(loc) { out = "$out  requires    ${loc.render(r.file)}\n" }
+    }
+    if r.reason != "" { out = "$out  reason      ${r.reason}\n" }
+    if r.unknown_at is .Some(loc) { out = "$out  at          ${loc.render(r.file)}\n" }
+    if r.cached { out = "$out  cache       replayed\n" }
+    if r.evidence != "" { out = "$out  evidence    ${r.evidence}\n" }
+    out
+}
