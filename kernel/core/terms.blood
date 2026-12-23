@@ -9,9 +9,11 @@ pub enum Primitive {
     Vector, Nil, Cons, VecElim
     Id, Refl, IdElim
     Sigma, Pair, First, Second
+    Bool, True, False, BoolElim, BoolElim1
+    List, Empty, Link, ListElim, ListElim1
 }
 
-@derive(Copy, Eq, bind.Pack)
+@derive(Copy, Eq, Hash, bind.Pack)
 pub enum Node {
     Var(u32)
     Universe(u32)

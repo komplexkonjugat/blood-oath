@@ -60,15 +60,15 @@ priv fn Parser.parameters(mut p: Parser, implicit: bool) -> Vec<Parameter> fails
 priv fn Parser.induction(mut p: Parser, at: Position) -> u64 fails { Diagnostic } {
     let subject = p.name(false)?
     p.expect("{")?
-    let vector = p.eat("Nil")
-    if !vector { p.expect("Zero")? }
+    let family: Family = if p.eat("Nil") { .Vector } else if p.eat("Empty") { .List }
+        else { p.expect("Zero")?; .Natural }
     p.expect("=>")?
     let base = p.expr(1)?
     let _ = p.eat(",")
-    p.expect(if vector { "Cons" } else { "Succ" })?
+    p.expect(match family { .Natural => "Succ", .Vector => "Cons", .List => "Link" })?
     p.expect("(")?
     let names: Vec<Token> = []
-    let arity = if vector { 4u64 } else { 2u64 }
+    let arity = match family { .Natural => 2u64, .List => 3u64, .Vector => 4u64 }
     for i in 0..arity {
         if i != 0 { p.expect(",")? }
         names.push(p.name(true)?)
@@ -78,7 +78,18 @@ priv fn Parser.induction(mut p: Parser, at: Position) -> u64 fails { Diagnostic 
     let step = p.expr(1)?
     let _ = p.eat(",")
     p.expect("}")?
-    p.add(at, .Induction(Branches { subject, vector, base, names, step }))
+    p.add(at, .Induction(Branches { subject, family, base, names, step }))
+}
+
+priv fn Parser.case_arm(mut p: Parser, tag: str) -> Case fails { Diagnostic } {
+    p.expect(tag)?
+    p.expect("(")?
+    let witness = p.name(true)?
+    p.expect(")")?
+    p.expect("=>")?
+    let body = p.expr(1)?
+    let _ = p.eat(",")
+    Case { witness, body }
 }
 
 priv fn Parser.atom(mut p: Parser) -> u64 fails { Diagnostic } {
@@ -91,6 +102,23 @@ priv fn Parser.atom(mut p: Parser) -> u64 fails { Diagnostic } {
     if p.eat("fn") { return p.binder(at, true)? }
     if p.eat("forall") { return p.binder(at, false)? }
     if p.eat("induction") { return p.induction(at)? }
+    if p.eat("cases") {
+        let test_id = p.expr(1)?
+        p.expect("{")?
+        let yes = p.case_arm("True")?
+        let no = p.case_arm("False")?
+        p.expect("}")?
+        return p.add(at, .Cases { test_id, yes, no })
+    }
+    if p.eat("let") {
+        let name = p.name(false)?
+        let annotation: Option<u64> = if p.eat(":") { .Some(p.expr(1)?) } else { .None }
+        p.expect("=")?
+        let value = p.expr(1)?
+        p.expect(";")?
+        let body = p.expr(1)?
+        return p.add(at, .Let { name, annotation, value, body })
+    }
     if p.eat("_") || p.eat("?") { return p.add(at, .Hole) }
     if p.eat("Type") {
         let level = 0u64
@@ -228,12 +256,39 @@ priv fn Parser.item(mut p: Parser, statements_only: bool) fails { Diagnostic } {
     p.tree.items.push(Item { name, theorem, parameters, result, body })
 }
 
-fn parse(source: str, statements_only: bool) -> Syntax fails { Diagnostic } {
-    let p = Parser { tokens: lex(source)? }
+priv fn Parser.file(mut p: Parser, statements_only: bool) fails { Diagnostic } {
+    p.i = 0
     while !p.sees("") {
         p.item(statements_only)?
         let _ = p.eat(";")
     }
-    if p.tree.items.len() == 0 { fail problem(p.at(), "syntax", "expected a nonempty module") }
+}
+
+/// Share the ordered declaration prefix and operator map, never a lexical
+/// stream. A theorem body, including a skipped one in replay, must close
+/// before its own file's EOF. Coordinates reserve one newline per boundary.
+fn parse_sources(sources: Vec<str>, statements_only: bool) -> Syntax fails { Diagnostic } {
+    let origin = Position {}
+    if sources.len() > MAX_FILES { fail problem(origin, "limit", "too many source files") }
+    let p = Parser { tokens: [] }
+    let bytes = MAX_BYTES
+    let remaining = MAX_TOKENS
+    for source in sources {
+        if source.len > bytes { fail problem(origin, "limit", "source exceeds $MAX_BYTES bytes") }
+        bytes -= source.len
+        p.tokens = lex(source, origin, remaining)?
+        p.file(statements_only)?
+        remaining -= p.i
+        origin = p.at()
+        origin.offset += 1
+        origin.line += 1
+        origin.column = 1
+    }
+    if p.tree.items.len() == 0 { fail problem(Position {}, "syntax", "expected a nonempty module") }
     move p.tree
+}
+
+fn parse(source: str, statements_only: bool) -> Syntax fails { Diagnostic } {
+    if source.len > MAX_BYTES { fail problem(Position {}, "limit", "source exceeds $MAX_BYTES bytes") }
+    parse_sources([source.clone()], statements_only)?
 }

@@ -37,6 +37,7 @@ struct Measurement {
     check_ns: u64
     encode_ns: u64
     replay_ns: u64
+    module_nodes: u64
     heap_bytes: u64
     peak_rss_bytes: Option<u64>
 }
@@ -72,7 +73,7 @@ priv fn Summary.show(r: Summary) -> str {
     if r.certificate_bytes > 0 { out = "${out}  evidence  ${r.certificate_bytes} bytes\n" }
     if r.benchmark is .Some(b) {
         out = "${out}  elaboration ${b.elaborate_ns} ns; check ${b.check_ns} ns; encode ${b.encode_ns} ns; replay ${b.replay_ns} ns\n"
-        out = "${out}  statements ${r.statements_bytes} bytes; cumulative heap ${b.heap_bytes} bytes\n"
+        out = "${out}  ${b.module_nodes} nodes; statements ${r.statements_bytes} bytes; cumulative heap ${b.heap_bytes} bytes\n"
         if b.peak_rss_bytes is .Some(rss) { out = "${out}  peak RSS $rss bytes\n" }
     }
     out
@@ -83,14 +84,13 @@ priv fn execute(r: Request, mut sources: Sources, mut result: Summary) needs { s
 {
     let raw = r.action == "replay" && r.file.ends_with(".ocs")
     if !raw { sources.load(r.file)? }
-    let source = std.text.join(sources.texts, "\n")
     let heap = std.perf.heap_bytes()
     let start = std.perf.now_ns()
     let c = if raw {
         let bytes = read(r.file, oath.core.MAX_FRAME)?
         oath.proof.Candidate { statements: oath.core.decode_module(bytes.view_of())? }
-    } else if r.action == "replay" { oath.proof.statements(source)? }
-    else { oath.proof.elaborate(source)? }
+    } else if r.action == "replay" { oath.proof.statement_sources(sources.texts)? }
+    else { oath.proof.elaborate_sources(sources.texts)? }
     let elaborated = std.perf.now_ns()
     if r.action == "replay" {
         let bytes = read(r.path, oath.core.MAX_FRAME)?
@@ -111,7 +111,7 @@ priv fn execute(r: Request, mut sources: Sources, mut result: Summary) needs { s
             result.certificate_bytes = bytes.len()
             result.benchmark = .Some(Measurement {
                 elaborate_ns: elaborated - start, check_ns: checked - elaborated
-                encode_ns: encoded - checked, replay_ns: replayed - encoded
+                encode_ns: encoded - checked, replay_ns: replayed - encoded, module_nodes: c.nodes
                 heap_bytes: std.perf.heap_bytes() - heap, peak_rss_bytes: std.perf.peak_rss_bytes()
             })
         }
@@ -149,7 +149,8 @@ pub fn command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     } catch {
         oath.proof.Diagnostic { at, file, code, message, declaration, expected, inferred, assumptions } => {
             let d = oath.proof.Diagnostic { at, file, code, message, declaration, expected, inferred, assumptions }
-            if d.code != "evidence" { sources.locate(mut d) }
+            if d.code == "evidence" && r.action == "replay" { d.file = r.path.clone() }
+            else if d.code != "evidence" { sources.locate(mut d) }
             if d.file == "" { d.file = r.file.clone() }
             let status = if d.code == "input" { 2u8 } else { 1u8 }
             report.diagnostic = .Some(move d)

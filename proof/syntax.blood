@@ -4,6 +4,7 @@
 namespace oath.proof
 
 pub const MAX_BYTES: u64 = 262144
+pub const MAX_FILES: u64 = 32
 const MAX_TOKENS: u64 = 32768
 const MAX_NESTING: u64 = 48
 const MAX_LOCALS: u64 = 48
@@ -32,7 +33,10 @@ fn problem(at: Position, code: str, message: str) -> Diagnostic {
 
 struct Token { at: Position, text: str }
 struct Parameter { name: Token, annotation: Option<u64> }
-struct Branches { subject: Token, vector: bool, base: u64, names: Vec<Token>, step: u64 }
+@derive(Copy)
+enum Family { Natural, Vector, List }
+struct Branches { subject: Token, family: Family, base: u64, names: Vec<Token>, step: u64 }
+struct Case { witness: Token, body: u64 }
 
 enum Form {
     Name(str)
@@ -43,6 +47,8 @@ enum Form {
     Equality { left: u64, right: u64 }
     Bind { lambda: bool, parameters: Vec<Parameter>, body: u64 }
     Induction(Branches)
+    Cases { test_id: u64, yes: Case, no: Case }
+    Let { name: Token, annotation: Option<u64>, value: u64, body: u64 }
     Hole
 }
 
@@ -66,12 +72,11 @@ fn starts_name(c: u8) -> bool { c == '_' || std.text.is_ascii_alpha(c) }
 
 /// Every loop iteration consumes input. All token boundaries are ASCII;
 /// UTF-8 is permitted inside line comments. Offsets and columns count bytes.
-fn lex(source: str) -> Vec<Token> fails { Diagnostic } {
-    if source.len > MAX_BYTES { fail problem(Position {}, "limit", "source exceeds $MAX_BYTES bytes") }
+fn lex(source: str, origin: Position, limit: u64) -> Vec<Token> fails { Diagnostic } {
     let tokens: Vec<Token> = []
     let bytes: [u8] = source
     let i = 0u64
-    let line = 1u64
+    let line = origin.line
     let start = 0u64
     while i < source.len {
         let c = bytes[i]
@@ -84,8 +89,9 @@ fn lex(source: str) -> Vec<Token> fails { Diagnostic } {
             while i < source.len && bytes[i] != 10 { i += 1 }
             continue
         }
-        let at = Position { offset: i, line, column: i - start + 1 }
-        if tokens.len() >= MAX_TOKENS { fail problem(at, "limit", "token limit exceeded") }
+        let token_start = i
+        let at = Position { offset: origin.offset + i, line, column: i - start + 1 }
+        if tokens.len() >= limit { fail problem(at, "limit", "token limit exceeded") }
         i += 1
         if starts_name(c) {
             while i < source.len && (starts_name(bytes[i]) || std.text.is_ascii_digit(bytes[i])) { i += 1 }
@@ -98,9 +104,9 @@ fn lex(source: str) -> Vec<Token> fails { Diagnostic } {
             c != ':' && c != ',' && c != ';' && c != '?' && c != '+' && c != '-' && c != '*' && c != '=' {
             fail problem(at, "syntax", "unexpected character")
         }
-        if i - at.offset > 64 { fail problem(at, "limit", "token exceeds 64 bytes") }
-        tokens.push(Token { at, text: source[at.offset..i].clone() })
+        if i - token_start > 64 { fail problem(at, "limit", "token exceeds 64 bytes") }
+        tokens.push(Token { at, text: source[token_start..i].clone() })
     }
-    tokens.push(Token { at: Position { offset: i, line, column: i - start + 1 }, text: "" })
+    tokens.push(Token { at: Position { offset: origin.offset + i, line, column: i - start + 1 }, text: "" })
     tokens
 }

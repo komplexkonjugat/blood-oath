@@ -46,8 +46,7 @@ priv fn Elab.item(mut e: Elab, tree: Syntax, item: Item, mut output: Candidate)
     output.statements.entries.push(move d)
 }
 
-priv fn compile(source: str, statements_only: bool) -> Candidate fails { Diagnostic } {
-    let tree = parse(source, statements_only)?
+priv fn compile(tree: Syntax) -> Candidate fails { Diagnostic } {
     let e = Elab { k: oath.core.Kernel { sig: oath.core.signature(), fuel: oath.core.MODULE_FUEL } }
     for op in ["+", "-", "*"] {
         if tree.operators.get_cloned(op) is .Some(slot) { e.operators.insert(slot, op.clone()) }
@@ -57,7 +56,11 @@ priv fn compile(source: str, statements_only: bool) -> Candidate fails { Diagnos
         e.current = item.name.text.clone()
         e.at = item.name.at
         try { e.item(tree, item, mut result)? } catch {
-            oath.core.Refusal.Limit => fail e.issue(e.at, "limit", "elaboration resource limit exceeded", .None, .None)
+            oath.core.Refusal.Limit => {
+                let used = e.k.sig.terms.nodes.len()
+                let why = "elaboration resource limit exceeded (${e.k.fuel} fuel left, $used arena nodes, ${result.nodes} exported nodes)"
+                fail e.issue(e.at, "limit", why, .None, .None)
+            }
             oath.core.Refusal.Malformed | oath.core.Refusal.Unbound | oath.core.Refusal.ExpectedType |
             oath.core.Refusal.ExpectedFunction | oath.core.Refusal.TypeMismatch =>
                 fail e.issue(e.at, "type", "ill-typed dependent expression", .None, .None)
@@ -67,11 +70,19 @@ priv fn compile(source: str, statements_only: bool) -> Candidate fails { Diagnos
     result
 }
 
-pub fn elaborate(source: str) -> Candidate fails { Diagnostic } { compile(source, false)? }
+pub fn elaborate(source: str) -> Candidate fails { Diagnostic } { compile(parse(source, false)?)? }
+
+pub fn elaborate_sources(sources: Vec<str>) -> Candidate fails { Diagnostic } {
+    compile(parse_sources(sources, false)?)?
+}
 
 /// The consumer reconstructs only the mathematical claims. No proof body
 /// is required, and no theorem has been established by this operation.
-pub fn statements(source: str) -> Candidate fails { Diagnostic } { compile(source, true)? }
+pub fn statements(source: str) -> Candidate fails { Diagnostic } { compile(parse(source, true)?)? }
+
+pub fn statement_sources(sources: Vec<str>) -> Candidate fails { Diagnostic } {
+    compile(parse_sources(sources, true)?)?
+}
 
 pub fn Candidate.rejection(c: Candidate, slot: u64, reason: oath.core.Refusal) -> Diagnostic {
     let at = if slot < c.locations.len() { c.locations[slot] } else { Position {} }

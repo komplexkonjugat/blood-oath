@@ -3,7 +3,7 @@ namespace oath.core
 test "each primitive has a closed, well-formed type" {
     let k = Kernel { sig: signature() }
     let types = k.sig.types.values_view().clone()
-    assert types.len() == 15
+    assert types.len() == 25
     for ty in types { let _ = k.sort(ty, 0)? }
     assert k.context.len() == 0
 }
@@ -33,7 +33,7 @@ test "a proof file cannot introduce constants, holes or trailing declarations" {
     bytes.push(0)
     assert (try replay(nat, bytes.view_of())) is .Err(.Malformed)
     let invalid = zero.encode()
-    invalid[invalid.len() - 1] = 15 // one past the last built-in primitive
+    invalid[invalid.len() - 1] = 25 // one past the last built-in primitive
     assert (try replay(nat, invalid.view_of())) is .Err(.Malformed)
     let blank = Terms {}.encode()
     assert (try replay(nat, blank.view_of())) is .Err(.Malformed)

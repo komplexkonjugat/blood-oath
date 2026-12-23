@@ -25,10 +25,20 @@ fn Elab.transport(mut e: Elab, p: Path, fiber: u32, base: u32) -> Typed fails { 
     Typed { term, ty: e.subst(fiber, p.right)? }
 }
 
+fn Elab.symmetry(mut e: Elab, p: Path) -> Typed fails { oath.core.Refusal } {
+    let a = e.lift(p.carrier, 1)?
+    let x = e.lift(p.left, 1)?
+    let y = e.k.emit(.Var(0))?
+    let fiber = e.builtin(.Id, [a, y, x])?
+    let base = e.builtin(.Refl, [p.carrier, p.left])?
+    e.transport(p, fiber, base)?
+}
+
 priv fn Elab.congruence(mut e: Elab, at: Position, f: Typed, p: Path) -> Typed fails { Diagnostic, oath.core.Refusal } {
     let pi = e.function(at, f.ty)?
     e.convert(at, pi.domain, p.carrier)?
     let output = e.subst(pi.body, p.left)?
+    e.small(at, output)?
     let b = e.lift(output, 1)?
     // For a dependent result, the two images need explicit transport.
     try { e.k.equal(b, pi.body, 0)? } catch {
@@ -49,13 +59,16 @@ fn Elab.path_form(mut e: Elab, tree: Syntax, at: Position, name: str, args: Vec<
     fails { Diagnostic, oath.core.Refusal }
 {
     let arity = if name == "symm" { 1u64 } else if name == "rewrite" { 3u64 } else { 2u64 }
-    if args.len() != arity { fail e.issue(at, "arity", "`$name` expects $arity arguments", .None, .None) }
+    if args.len() != arity && !(name == "trans" && args.len() > 2) {
+        fail e.issue(at, "arity", "`$name` expects $arity arguments", .None, .None)
+    }
     if name == "cong" {
         let f = e.lower(tree, args[0], .None)?
         let p = e.path(tree, args[1])?
         return e.congruence(at, f, p)?
     }
     let p = e.path(tree, args[0])?
+    if name == "symm" { return e.symmetry(p)? }
     let y = e.k.emit(.Var(0))?
     if name == "rewrite" {
         let universe = e.k.emit(.Universe(0))?
@@ -71,16 +84,17 @@ fn Elab.path_form(mut e: Elab, tree: Syntax, at: Position, name: str, args: Vec<
     }
     let a = e.lift(p.carrier, 1)?
     let x = e.lift(p.left, 1)?
-    if name == "symm" {
-        let fiber = e.builtin(.Id, [a, y, x])?
-        let base = e.builtin(.Refl, [p.carrier, p.left])?
-        return e.transport(p, fiber, base)?
-    }
-    let q = e.path(tree, args[1])?
-    e.convert(at, q.carrier, p.carrier)?
-    e.convert(at, q.left, p.right)?
     let fiber = e.builtin(.Id, [a, x, y])?
-    e.transport(q, fiber, p.proof)?
+    let result = Typed { term: p.proof, ty: e.builtin(.Id, [p.carrier, p.left, p.right])? }
+    let endpoint = p.right
+    for i in 1..args.len() {
+        let q = e.path(tree, args[i])?
+        e.convert(at, q.carrier, p.carrier)?
+        e.convert(tree.nodes[args[i]].at, q.left, endpoint)?
+        result = e.transport(q, fiber, result.term)?
+        endpoint = q.right
+    }
+    result
 }
 
 fn Elab.pair_form(mut e: Elab, tree: Syntax, at: Position, name: str, args: Vec<u64>, goal: Option<u32>) -> Typed

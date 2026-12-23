@@ -78,8 +78,19 @@ fn Elab.induct(mut e: Elab, tree: Syntax, at: Position, b: Branches, goal: u32) 
     let .Var(variable) = e.k.at(subject.term) else {
         fail e.issue(b.subject.at, "induction", "induct on a local variable", .Some(goal), .Some(subject.ty))
     }
+    if b.family is .List {
+        let params = e.family(at, subject.ty, .List, 1)?
+        let body = e.abstract_locals(goal, [variable], 0, 0)?
+        let motive = e.k.emit(.Lam { domain: subject.ty, body })?
+        let level = e.k.sort(goal, 0)?
+        if level > 1 { fail e.issue(at, "universe", "list induction requires a goal in Type or Type(1)", .Some(goal), .None) }
+        let rec = e.constant(if level == 0 { oath.core.Primitive.ListElim } else { oath.core.Primitive.ListElim1 })?
+        let selected = e.instantiate(at, rec, params[0])?
+        let f = e.branches(tree, at, b, selected, motive)?
+        return e.instantiate(at, f, subject.term)?
+    }
     let nat = e.k.emit(.Const(.Nat))?
-    if !b.vector {
+    if b.family is .Natural {
         e.convert(b.subject.at, subject.ty, nat)?
         let body = e.abstract_locals(goal, [variable], 0, 0)?
         let motive = e.k.emit(.Lam { domain: nat, body })?
@@ -102,4 +113,43 @@ fn Elab.induct(mut e: Elab, tree: Syntax, at: Position, b: Branches, goal: u32) 
     let f = e.branches(tree, at, b, selected, motive)?
     let applied = e.instantiate(at, f, params[1])?
     e.instantiate(at, applied, subject.term)?
+}
+
+priv fn Elab.case_proof(mut e: Elab, tree: Syntax, arm: Case, b: u32, op: oath.core.Primitive, goal: u32) -> u32
+    fails { Diagnostic, oath.core.Refusal }
+{
+    let boolean = e.k.emit(.Const(.Bool))?
+    let ctor = e.k.emit(.Const(op))?
+    let domain = e.builtin(.Id, [boolean, b, ctor])?
+    let ty = e.lift(goal, 1)?
+    let n = e.locals.len()
+    defer e.pop_to(n)
+    e.push(arm.witness, domain)?
+    let proof = e.lower(tree, arm.body, .Some(ty))?
+    e.k.emit(.Lam { domain, body: proof.term })?
+}
+
+/// Cases on an arbitrary Boolean expression retain a named equation in
+/// each arm. Eliminate into (b == t) -> goal, then supply reflexivity.
+fn Elab.cases(mut e: Elab, tree: Syntax, test_id: u64, yes: Case, no: Case, goal: u32) -> Typed
+    fails { Diagnostic, oath.core.Refusal }
+{
+    let level = e.k.sort(goal, 0)?
+    if level > 1 {
+        fail e.issue(tree.nodes[test_id].at, "universe", "cases requires a goal in Type or Type(1)", .Some(goal), .None)
+    }
+    let domain = e.k.emit(.Const(.Bool))?
+    let b = e.lower(tree, test_id, .Some(domain))?
+    let ctor = e.k.emit(.Var(0))?
+    let lhs = e.lift(b.term, 1)?
+    let eq = e.builtin(.Id, [domain, lhs, ctor])?
+    let body = e.lift(goal, 2)?
+    let pi = e.k.emit(.Pi { domain: eq, body })?
+    let motive = e.k.emit(.Lam { domain, body: pi })?
+    let t = e.case_proof(tree, yes, b.term, .True, goal)?
+    let f = e.case_proof(tree, no, b.term, .False, goal)?
+    let op = if level == 0 { oath.core.Primitive.BoolElim } else { oath.core.Primitive.BoolElim1 }
+    let choice = e.builtin(op, [motive, t, f, b.term])?
+    let same = e.builtin(.Refl, [domain, b.term])?
+    Typed { term: e.call(choice, same)?, ty: goal }
 }

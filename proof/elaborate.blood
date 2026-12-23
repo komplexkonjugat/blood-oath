@@ -14,6 +14,15 @@ fn Elab.sort(mut e: Elab, tree: Syntax, id: u64) -> Sort fails { Diagnostic, oat
     Sort { term: value.term, level }
 }
 
+/// An annotation checked against an existing domain or attached to a let
+/// may disappear entirely. Even an ignored argument of a transparent type
+/// family must be well typed before conversion can discard it.
+priv fn Elab.annotation(mut e: Elab, tree: Syntax, id: u64) -> u32 fails { Diagnostic, oath.core.Refusal } {
+    let a = e.sort(tree, id)?
+    let _ = e.k.sort(a.term, 0)?
+    a.term
+}
+
 priv fn Elab.bind(mut e: Elab, tree: Syntax, lambda: bool, parameters: Vec<Parameter>, body: u64, goal: Option<u32>) -> Typed
     fails { Diagnostic, oath.core.Refusal }
 {
@@ -26,8 +35,8 @@ priv fn Elab.bind(mut e: Elab, tree: Syntax, lambda: bool, parameters: Vec<Param
         let domain: u32 = if expected is .Some(ty) {
             let f = e.function(at, ty)?
             if param.annotation is .Some(ann) {
-                let declared = e.sort(tree, ann)?
-                e.convert(at, declared.term, f.domain)?
+                let declared = e.annotation(tree, ann)?
+                e.convert(at, declared, f.domain)?
             }
             expected = .Some(f.body)
             f.domain
@@ -52,12 +61,15 @@ priv fn Elab.bind(mut e: Elab, tree: Syntax, lambda: bool, parameters: Vec<Param
     }
 }
 
+fn Elab.small(mut e: Elab, at: Position, carrier: u32) fails { Diagnostic, oath.core.Refusal } {
+    if e.k.sort(carrier, 0)? != 0 {
+        fail e.issue(at, "universe", "identity requires a carrier in Type", .None, .Some(carrier))
+    }
+}
+
 priv fn Elab.equality(mut e: Elab, tree: Syntax, left: u64, right: u64) -> Typed fails { Diagnostic, oath.core.Refusal } {
     let x = e.lower(tree, left, .None)?
-    let level = e.k.sort(x.ty, 0)?
-    if level != 0 {
-        fail e.issue(tree.nodes[left].at, "universe", "identity requires a carrier in Type", .None, .Some(x.ty))
-    }
+    e.small(tree.nodes[left].at, x.ty)?
     let y = e.lower(tree, right, .Some(x.ty))?
     let term = e.builtin(.Id, [x.ty, x.term, y.term])?
     Typed { term, ty: e.k.emit(.Universe(0))? }
@@ -69,6 +81,14 @@ priv fn Elab.apply(mut e: Elab, tree: Syntax, callee: u64, args: Vec<u64>, goal:
     let at = tree.nodes[callee].at
     if tree.nodes[callee].form is .Name(name) {
         match name {
+            "rw" => return e.rewrite_goal(tree, at, args, goal)?
+            "refl" => {
+                if args.len() != 1 { fail e.issue(at, "arity", "expected `refl` or `refl(value)`", goal, .None) }
+                let x = e.lower(tree, args[0], .None)?
+                e.small(at, x.ty)?
+                let term = e.builtin(.Refl, [x.ty, x.term])?
+                return Typed { term, ty: e.builtin(.Id, [x.ty, x.term, x.term])? }
+            }
             "cong" | "rewrite" | "symm" | "trans" => return e.path_form(tree, at, name, args)?
             "pair" | "fst" | "snd" => return e.pair_form(tree, at, name, args, goal)?
             _ => ()
@@ -119,6 +139,24 @@ fn Elab.lower(mut e: Elab, tree: Syntax, id: u64, goal: Option<u32>) -> Typed fa
         .Induction(branches) => {
             let ty = goal ?? fail e.issue(at, "goal", "induction requires an expected type", .None, .None)
             e.induct(tree, at, branches, ty)?
+        }
+        .Cases { test_id, yes, no } => {
+            let ty = goal ?? fail e.issue(at, "goal", "cases requires an expected type", .None, .None)
+            e.cases(tree, test_id, yes, no, ty)?
+        }
+        .Let { name, annotation, value, body } => {
+            e.fresh(name)?
+            let ty: Option<u32> = if annotation is .Some(ann) { .Some(e.annotation(tree, ann)?) } else { .None }
+            let v = e.lower(tree, value, ty)?
+            // A local abbreviation may have no uses and vanish from the
+            // exported graph. Check its complete expansion before erasing it.
+            let actual = e.k.infer(v.term, 0)?
+            e.convert(name.at, actual, v.ty)?
+            let n = e.aliases.len()
+            defer e.aliases.truncate(n)
+            let alias = Typed { term: v.term, ty: ty ?? v.ty }
+            e.aliases.push(Alias { name: name.text.clone(), scope: e.locals.len(), value: alias })
+            e.lower(tree, body, goal)?
         }
         .Hole => fail e.issue(at, "hole", "a complete term is required here", goal, .None)
     }

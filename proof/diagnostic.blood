@@ -4,6 +4,12 @@ namespace oath.proof
 /// tree rendering. The context of each domain excludes its own binder.
 priv struct Printer { names: Vec<str>, fuel: u64 = 192 }
 
+priv fn local(e: Elab, name: str) -> bool {
+    if e.locals.contains(name) { return true }
+    for alias in e.aliases { if alias.name == name { return true } }
+    false
+}
+
 priv fn Printer.show(mut p: Printer, e: Elab, id: u32, depth: u64) -> str {
     if p.fuel == 0 || depth >= 32 { return "…" }
     p.fuel -= 1
@@ -13,14 +19,17 @@ priv fn Printer.show(mut p: Printer, e: Elab, id: u32, depth: u64) -> str {
             if i.to_u64() >= p.names.len() { return "<unbound>" }
             p.names[p.names.len() - i.to_u64() - 1].clone()
         }
-        .Global(i) => e.globals[i.to_u64()].clone()
+        .Global(i) => {
+            let name = e.globals[i.to_u64()]
+            if local(e, name) { "global.$name" } else { name.clone() }
+        }
         .Universe(i) => if i == 0 { "Type" } else { "Type($i)" }
         .Const(op) => spelling(op)
         .Pi { domain, body } | .Lam { domain, body } => {
             let a = p.show(e, domain, depth + 1)
             let n = p.names.len()
             let name = "v$n"
-            while p.names.contains(name) { name = "${name}_" }
+            while p.names.contains(name) || e.slots.contains(name) || local(e, name) { name = "${name}_" }
             p.names.push(name.clone())
             let b = p.show(e, body, depth + 1)
             p.names.truncate(n)
@@ -67,6 +76,9 @@ fn Elab.issue(e: Elab, at: Position, code: str, message: str, expected: Option<u
         if e.locals[i] != "_" {
             d.assumptions.push(Assumption { name: e.locals[i].clone(), ty: e.render(e.k.context[i], i) })
         }
+    }
+    for alias in e.aliases {
+        d.assumptions.push(Assumption { name: alias.name.clone(), ty: e.render(alias.value.ty, alias.scope) })
     }
     d
 }

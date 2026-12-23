@@ -17,6 +17,16 @@ fn primitive(s: str) -> Option<oath.core.Primitive> {
         "Pair" => .Some(.Pair)
         "First" => .Some(.First)
         "Second" => .Some(.Second)
+        "Bool" => .Some(.Bool)
+        "True" => .Some(.True)
+        "False" => .Some(.False)
+        "BoolElim" => .Some(.BoolElim)
+        "BoolElim1" => .Some(.BoolElim1)
+        "List" => .Some(.List)
+        "Empty" => .Some(.Empty)
+        "Link" => .Some(.Link)
+        "ListElim" => .Some(.ListElim)
+        "ListElim1" => .Some(.ListElim1)
         _ => .None
     }
 }
@@ -27,6 +37,10 @@ fn spelling(op: oath.core.Primitive) -> str {
         .Vector => "Vector", .Nil => "Nil", .Cons => "Cons", .VecElim => "VecElim"
         .Id => "Id", .Refl => "Refl", .IdElim => "IdElim"
         .Sigma => "Sigma", .Pair => "Pair", .First => "First", .Second => "Second"
+        .Bool => "Bool", .True => "True", .False => "False"
+        .BoolElim => "BoolElim", .BoolElim1 => "BoolElim1"
+        .List => "List", .Empty => "Empty", .Link => "Link"
+        .ListElim => "ListElim", .ListElim1 => "ListElim1"
     }
 }
 
@@ -34,7 +48,8 @@ fn reserved(name: str) -> bool {
     if primitive(name) is .Some { return true }
     match name {
         "_" | "def" | "theorem" | "infix" | "Type" | "forall" | "fn" | "induction" |
-        "refl" | "cong" | "symm" | "trans" | "rewrite" | "pair" | "fst" | "snd" => true
+        "import" | "cases" | "let" | "rw" | "refl" | "cong" | "symm" | "trans" |
+        "rewrite" | "pair" | "fst" | "snd" => true
         _ => false
     }
 }

@@ -1,0 +1,65 @@
+import merge
+
+// Insertion sort is a fold of a single-record insertion. The definition
+// uses no merge operation, run stack or auxiliary ordering oracle.
+def insert(T: Type, key: T -> Nat, x: T, xs: List<T>) -> List<T> {
+    induction xs {
+        Empty => single(T,x)
+        Link(y, ys, ih) =>
+            Choose(List<T>,le(key(x),key(y)),Link(T,x,Link(T,y,ys)),Link(T,y,ih))
+    }
+}
+def insertion_sort(T: Type, key: T -> Nat, xs: List<T>) -> List<T> {
+    induction xs { Empty => Empty(T) Link(x, _, ih) => insert(T,key,x,ih) }
+}
+
+theorem insert_front(T: Type, key: T -> Nat, x: T, y: T, ys: List<T>, h: Le(key(x),key(y)))
+    -> insert(T,key,x,Link(T,y,ys)) == Link(T,x,Link(T,y,ys)) {
+    choose_yes(List<T>,le(key(x),key(y)),Link(T,x,Link(T,y,ys)),Link(T,y,insert(T,key,x,ys)),h)
+}
+theorem insert_later(T: Type, key: T -> Nat, x: T, y: T, ys: List<T>, h: Fails(le(key(x),key(y))))
+    -> insert(T,key,x,Link(T,y,ys)) == Link(T,y,insert(T,key,x,ys)) {
+    choose_no(List<T>,le(key(x),key(y)),Link(T,x,Link(T,y,ys)),Link(T,y,insert(T,key,x,ys)),h)
+}
+
+// A local refinement: inserting one record has the same behavior as
+// merging a singleton. This lets both proofs share the run-level laws.
+theorem insert_single(T: Type, key: T -> Nat, x: T, xs: List<T>)
+    -> insert(T,key,x,xs) == merge(T,key,single(T,x),xs) {
+    induction xs {
+        Empty => refl
+        Link(y, ys, ih) => cases le(key(x),key(y)) {
+            True(h) => trans(insert_front(T,key,x,y,ys,h), symm(merge_left(T,key,x,Empty(T),y,ys,h)))
+            False(h) => trans(insert_later(T,key,x,y,ys,h), cong(Link(T,y),ih),
+                              symm(merge_right(T,key,x,Empty(T),y,ys,h)))
+        }
+    }
+}
+theorem single_sorted(T: Type, key: T -> Nat, x: T) -> Sorted(T,key,single(T,x)) {
+    pair(refl,refl)
+}
+theorem insert_sorted(T: Type, key: T -> Nat, x: T, xs: List<T>, h: Sorted(T,key,xs))
+    -> Sorted(T,key,insert(T,key,x,xs)) {
+    rw(insert_single(T,key,x,xs),merge_sorted(T,key,single(T,x),xs,single_sorted(T,key,x),h))
+}
+theorem insertion_sorted(T: Type, key: T -> Nat, xs: List<T>)
+    -> Sorted(T,key,insertion_sort(T,key,xs)) {
+    induction xs {
+        Empty => refl
+        Link(x, ys, ih) => insert_sorted(T,key,x,insertion_sort(T,key,ys),ih)
+    }
+}
+theorem insert_stable(T: Type, key: T -> Nat, x: T, xs: List<T>, ys: List<T>,
+                      h: Sorted(T,key,ys), stable: Stable(T,key,xs,ys))
+    -> Stable(T,key,Link(T,x,xs),insert(T,key,x,ys)) {
+    fn(q) => rw(insert_single(T,key,x,ys),
+        merge_bucket(T,key,single(T,x),ys,q,single_sorted(T,key,x),h),
+        stable(q),symm(filter_join(T,at_key(T,key,q),single(T,x),xs)))
+}
+theorem insertion_stable(T: Type, key: T -> Nat, xs: List<T>)
+    -> Stable(T,key,xs,insertion_sort(T,key,xs)) {
+    induction xs {
+        Empty => fn(_) => refl
+        Link(x, ys, ih) => insert_stable(T,key,x,ys,insertion_sort(T,key,ys),insertion_sorted(T,key,ys),ih)
+    }
+}

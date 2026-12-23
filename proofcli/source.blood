@@ -41,7 +41,7 @@ fn Sources.load(mut s: Sources, path: str) needs { std.sys.Fs } fails { oath.pro
         if !done { fail failure(path, "circular proof import") }
         return
     }
-    if s.files.len() >= 32 || s.remaining == 0 { fail failure(path, "proof import limit exceeded") }
+    if s.files.len() >= oath.proof.MAX_FILES || s.remaining == 0 { fail failure(path, "proof import limit exceeded") }
     s.files.insert(full.clone(), false)
     let bytes = read(path, s.remaining)?
     let text = std.bytes.to_str(bytes.view_of()) ?? fail failure(path, "expected UTF-8 proof source")

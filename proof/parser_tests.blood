@@ -24,6 +24,25 @@ test "statement selection skips only balanced theorem bodies" {
     assert (try parse("theorem n -> Nat {", true)) is .Err(_)
 }
 
+test "a proof or declaration cannot consume any part of the next file" {
+    let broken: Vec<str> = ["theorem first -> 0 == 0 {", "theorem required -> 0 == 1;", "}",
+        "theorem last -> 1 == 1;"]
+    assert (try statement_sources(broken)) is .Err(Diagnostic { code: "syntax" })
+    for mode in [true, false] {
+        assert (try parse_sources(["def split -> Nat {", "0 }"],mode)) is .Err(Diagnostic { code: "syntax" })
+        assert (try parse_sources(["def split ->", "Nat { 0 }"],mode)) is .Err(Diagnostic { code: "syntax" })
+        assert (try parse_sources([],mode)) is .Err(Diagnostic { code: "syntax" })
+    }
+    let good = elaborate_sources(["def first(a: Nat, b: Nat) -> Nat { a } infix + = first // {",
+        "theorem ok -> 0 + 1 == 0 { refl } // }"])?
+    let bytes = good.certify()?
+    statement_sources(["def first(a: Nat, b: Nat) -> Nat { a } infix + = first",
+        "theorem ok -> 0 + 1 == 0;"])?.replay(bytes.view_of())?
+    let extras = statement_sources(["def first(a: Nat, b: Nat) -> Nat { a } infix + = first",
+        "theorem required -> 0 == 1;", "theorem ok -> 0 + 1 == 0;"])?
+    assert (try extras.replay(bytes.view_of())) is .Err(Diagnostic { code: "evidence" })
+}
+
 test "bad syntax, giant numerals, duplicate names, and excessive nesting are diagnostics" {
     for s in ["", "axiom contradiction -> Nat", "def z -> Nat { 1 == 2 == 3 }",
         "def n -> Nat { 99999999999999999999999999 }", "def n -> Type(32) { Nat }",

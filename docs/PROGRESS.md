@@ -9,7 +9,7 @@ Base: `dc6155b` on `origin/main`. Work is on `mathematical-foundations`.
 - [x] Parse and elaborate named mathematical source. Report source goals with local types.
 - [x] Add proof commands and independent, bounded certificate replay.
 - [x] Prove the arithmetic and vector laws and demonstrate extension by another library.
-- [ ] Prove stable sorting by insertion and merging, uniqueness and equivalence.
+- [x] Prove stable sorting by insertion and merging, uniqueness and equivalence.
 - [ ] Verify both binary search boundaries, linear reference agreement and comparison bounds.
 - [ ] Compose exact-key lookup from sorting and searching; test defective implementations.
 - [ ] Exercise hostile inputs, VM/native regressions, lint and CI.
@@ -26,6 +26,14 @@ ones. A definition's value belongs to the specification; a theorem's value lives
 only in the evidence and stays opaque during conversion. Never admit a reference
 to the current or a later declaration. Each checker invocation starts from the
 fixed signature and rechecks every declaration in order.
+
+The sequence library uses small lists and Booleans with structural eliminators.
+The level-one eliminators allow type-valued predicates such as `Chain` and `All`.
+The shared sorting specification in `math/sequences.proof` requires equality of
+the entire ordered list of records for each key. `math/unique.proof` proves that
+two sorted results satisfying this specification coincide. `math/sorting.proof`
+uses that theorem to relate a fold of insertions to a binary carry schedule of
+adjacent merges. A separate permutation argument works without element equality.
 
 ## Reproduction
 

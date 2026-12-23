@@ -56,6 +56,18 @@ test "a goal diagnostic reports the branch and its named assumptions" {
     assert err.expected == "n == Succ(n)" && err.inferred == "n == n"
 }
 
+test "goal printing avoids capture by generated binders, locals and abbreviations" {
+    let g = "def v0 -> Nat { 0 } theorem t -> forall(a: Nat) -> a == v0 { ? }"
+    let .Err(d) = try elaborate(g) else { assert false; return }
+    assert d.expected == "forall (v0_: Nat) -> v0_ == v0"
+    let s = "def x -> Nat { 0 } theorem z -> x == 0 { refl } theorem t(x: Nat) -> x == 0 { z }"
+    let .Err(err) = try elaborate(s) else { assert false; return }
+    assert err.expected == "x == 0" && err.inferred == "global.x == 0"
+    let alias = "def x -> Nat { 0 } theorem t -> forall(a: Nat) -> a == x { let v0 = 0; let x = 1; ? }"
+    let .Err(hole) = try elaborate(alias) else { assert false; return }
+    assert hole.expected == "forall (v0_: Nat) -> v0_ == global.x"
+}
+
 test "no holes, axioms, predicativity violations, recursion, capture or false paths" {
     for source in [
         "theorem a -> Nat;", "theorem a -> Nat { _ }", "theorem a -> Nat { ? }",
@@ -70,4 +82,68 @@ test "no holes, axioms, predicativity violations, recursion, capture or false pa
     ] {
         assert (try elaborate(source)) is .Err(_)
     }
+}
+
+test "unused abbreviations cannot hide ill-formed identity types or incomplete evidence" {
+    verified("theorem ok -> 0 == 0 { let unused = refl(0); refl }")?
+    for bad in ["refl(Nat)", "cong(fn(x: Nat) => Nat, refl(0))", "Refl(Type, Nat)", "Nat == Nat",
+                "refl(Type)", "refl(fn(A: Type) => A)", "?", "rw(refl(0),refl)"] {
+        let s = "theorem ok -> 0 == 0 { let unused = $bad; refl }"
+        assert (try elaborate(s)) is .Err(_)
+    }
+    let large = "theorem ok(n: Nat) -> n == n { let unused: forall(A: Type) -> n == n = rw(refl(n), fn(A) => refl); refl }"
+    assert (try elaborate(large)) is .Err(Diagnostic { code: "universe" })
+}
+
+test "erased annotations reject unsupported large cases and ill-scoped rewrite motives" {
+    let defn = "def drop(A: Type(1)) -> Type { Nat }"
+    let ann = "drop(cases True { True(t) => Type False(f) => Type })"
+    for bad in ["def f -> Nat { let x: $ann = 0; x }", "def f -> Nat -> Nat { fn(x: $ann) => x }"] {
+        assert (try elaborate("$defn $bad")) is .Err(Diagnostic { code: "universe" })
+    }
+    let family = "def ignore(A: Type, a: A) -> Type { Nat }"
+    let proof = "ignore(xs == xs, rw(refl(n),refl))"
+    for bad in ["Nat { let x: $proof = 0; x }", "Nat -> Nat { fn(x: $proof) => x }"] {
+        let s = "$family theorem t(n: Nat, xs: Vector<Nat,n>) -> $bad"
+        assert (try elaborate(s)) is .Err(Diagnostic { code: "motive" })
+    }
+    verified("$defn def f -> Nat -> Nat { fn(x: drop(Type)) => x }")?
+}
+
+test "canonical syntax sharing remaps both children and preserves checked replay" {
+    let c = elaborate("theorem shared(n: Nat) -> Succ(n) == Succ(n) { refl }")?
+    let d = elaborate("theorem shared(k: Nat) -> let x = Succ(k); x == x { refl(Succ(k)) }")?
+    // Nat, Id, Id Nat, Succ, #0, Succ #0, partial Id, complete Id, Pi.
+    assert c.statements.entries[0].statement.nodes.len() == 9
+    assert c.statements.encode()? == d.statements.encode()?
+    assert c.certify()? == d.certify()?
+    verified("theorem nested(n: Nat, k: Nat, p: n == k) -> forall(f: Nat -> Nat) -> f(n) == f(k) {
+        rw(p, fn(f) => refl)
+    }")?
+}
+
+test "list and Boolean eliminators compute at both levels and reject invalid branches" {
+    verified("def Flip(b: Bool) -> Type { BoolElim1(fn(_) => Type, Nat, Bool, b) }
+        def yes -> Flip(True) { 0 }
+        def no -> Flip(False) { False }
+        def code(xs: List<Bool>) -> Type {
+            induction xs { Empty => Nat Link(b, _, _) => Flip(b) }
+        }
+        def witness -> code(Link(Bool,False,Empty(Bool))) { True }
+        def size(xs: List<Bool>) -> Nat {
+            induction xs { Empty => 0 Link(_,_,n) => Succ(n) }
+        }
+        theorem compute -> size(Link(Bool,False,Link(Bool,True,Empty(Bool)))) == 2 { refl }
+        theorem branch(b: Bool) -> BoolElim(fn(_) => Bool, True, False, b) == b {
+            cases b { True(h) => rw(h,refl) False(h) => rw(h,refl) }
+        }")?
+    for bad in [
+        "def u -> Type { BoolElim(fn(_) => Type, Nat, Bool, True) }",
+        "def u -> Type { BoolElim1(fn(_) => Type, Nat, True, True) }",
+        "def bad -> List<Nat> { Link(Nat,True,Empty(Nat)) }",
+        "def bad(xs: List<Nat>) -> Nat { induction xs { Empty => 0 Link(_,ys,_) => ys } }",
+        "theorem bad(b: Bool) -> b == True { cases b { True(h) => h False(h) => h } }",
+        "theorem bad(b: Bool) -> b == True { refl }",
+        "theorem bad(xs: List<Nat>) -> xs == Empty(Nat) { refl }"
+    ] { assert (try elaborate(bad)) is .Err(_) }
 }

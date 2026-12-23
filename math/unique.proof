@@ -1,0 +1,74 @@
+import sequences
+
+// Two sorted lists with the same ordered buckets are equal. We never
+// compare records for equality, only natural keys.
+def Agree(T: Type, key: T -> Nat, xs: List<T>, ys: List<T>) -> Type {
+    forall(q: Nat) -> bucket(T,key,q,xs) == bucket(T,key,q,ys)
+}
+
+theorem head_minimal(T: Type, key: T -> Nat, x: T, xs: List<T>, y: T, ys: List<T>,
+                     hx: Sorted(T,key,Link(T,x,xs)), eq: Agree(T,key,Link(T,x,xs),Link(T,y,ys)))
+    -> Le(key(x),key(y)) {
+    cases le(key(x),key(y)) {
+        True(h) => h
+        False(h) =>
+            let absent = bucket_below(T,key,key(y),Link(T,x,xs),key(x),
+                not_le(key(x),key(y),h), pair(le_refl(key(x)),snd(hx)));
+            let present = bucket_yes(T,key,key(y),y,ys,same_refl(key(y)));
+            let bad = trans(symm(present),symm(eq(key(y))),absent);
+            void(Le(key(x),key(y)),nonempty(T,y,bucket(T,key,key(y),ys),bad))
+    }
+}
+
+theorem heads_equal(T: Type, key: T -> Nat, x: T, xs: List<T>, y: T, ys: List<T>,
+                    hx: Sorted(T,key,Link(T,x,xs)), hy: Sorted(T,key,Link(T,y,ys)),
+                    eq: Agree(T,key,Link(T,x,xs),Link(T,y,ys))) -> x == y {
+    let xy = head_minimal(T,key,x,xs,y,ys,hx,eq);
+    let yx = head_minimal(T,key,y,ys,x,xs,hy,fn(q) => symm(eq(q)));
+    let k = le_antisym(key(y),key(x),yx,xy);
+    let first = bucket_yes(T,key,key(x),x,xs,same_refl(key(x)));
+    let other = bucket_yes(T,key,key(x),y,ys,eq_same(key(y),key(x),k));
+    cong(head_or(T,x),trans(symm(first),eq(key(x)),other))
+}
+
+theorem cancel_head(T: Type, key: T -> Nat, x: T, xs: List<T>, ys: List<T>,
+                    eq: Agree(T,key,Link(T,x,xs),Link(T,x,ys))) -> Agree(T,key,xs,ys) {
+    fn(q) => cases same(key(x),q) {
+        True(h) => cong(tail(T),trans(symm(bucket_yes(T,key,q,x,xs,h)),eq(q),bucket_yes(T,key,q,x,ys,h)))
+        False(h) => trans(symm(bucket_no(T,key,q,x,xs,h)),eq(q),bucket_no(T,key,q,x,ys,h))
+    }
+}
+
+theorem agree_empty(T: Type, key: T -> Nat, x: T, xs: List<T>, eq: Agree(T,key,Link(T,x,xs),Empty(T))) -> Void {
+    let present = bucket_yes(T,key,key(x),x,xs,same_refl(key(x)));
+    nonempty(T,x,bucket(T,key,key(x),xs),trans(symm(present),eq(key(x))))
+}
+
+theorem ordered_ext(T: Type, key: T -> Nat, xs: List<T>)
+    -> forall(ys: List<T>) -> Sorted(T,key,xs) -> Sorted(T,key,ys) -> Agree(T,key,xs,ys) -> xs == ys {
+    induction xs {
+        Empty => fn(ys) => induction ys {
+            Empty => fn(_, _, _) => refl
+            Link(y, vs, _) => fn(_, _, eq) =>
+                void(Empty(T) == Link(T,y,vs),agree_empty(T,key,y,vs,fn(q) => symm(eq(q))))
+        }
+        Link(x, us, ih) => fn(ys) => induction ys {
+            Empty => fn(_, _, eq) => void(Link(T,x,us) == Empty(T),agree_empty(T,key,x,us,eq))
+            Link(y, vs, _) => fn(hx, hy, eq) =>
+                let p = heads_equal(T,key,x,us,y,vs,hx,hy,eq);
+                let same_head = rewrite(p,fn(z) => Agree(T,key,Link(T,z,us),Link(T,y,vs)),eq);
+                let tails = cancel_head(T,key,y,us,vs,same_head);
+                let q = ih(vs,sorted_from(T,key,us,key(x),snd(hx)),sorted_from(T,key,vs,key(y),snd(hy)),tails);
+                map2(T,List<T>,List<T>,Link(T),x,y,us,vs,p,q)
+        }
+    }
+}
+
+// Stability already fixes every complete bucket, so uniqueness requires
+// no additional hypothesis about multiplicities.
+theorem stable_unique(T: Type, key: T -> Nat, input: List<T>, xs: List<T>, ys: List<T>,
+                      sx: Sorted(T,key,xs), sy: Sorted(T,key,ys),
+                      px: Stable(T,key,input,xs), py: Stable(T,key,input,ys))
+    -> xs == ys {
+    ordered_ext(T,key,xs,ys,sx,sy,fn(q) => trans(px(q),symm(py(q))))
+}

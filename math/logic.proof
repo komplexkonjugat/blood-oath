@@ -1,0 +1,44 @@
+// Small propositions, conjunctions and decisions. No primitive axiom of
+// disjointness: eliminate a Boolean into a family of small types.
+def Unit -> Type { 0 == 0 }
+def Void -> Type { False == True }
+def And(A: Type, B: Type) -> Type { Sigma(A, fn(_) => B) }
+def Holds(b: Bool) -> Type { b == True }
+def Fails(b: Bool) -> Type { b == False }
+
+def Choose(T: Type, b: Bool, yes: T, no: T) -> T {
+    BoolElim(fn(_) => T, yes, no, b)
+}
+
+theorem choose_yes(T: Type, b: Bool, x: T, y: T, h: Holds(b)) -> Choose(T,b,x,y) == x {
+    cong(fn(t: Bool) => Choose(T,t,x,y), h)
+}
+
+theorem choose_no(T: Type, b: Bool, x: T, y: T, h: Fails(b)) -> Choose(T,b,x,y) == y {
+    cong(fn(t: Bool) => Choose(T,t,x,y), h)
+}
+
+theorem void(T: Type, bad: Void) -> T {
+    rewrite(bad, fn(b) => BoolElim1(fn(_) => Type, T, Unit, b), refl)
+}
+
+theorem clash(b: Bool, yes: Holds(b), no: Fails(b)) -> Void { trans(symm(no), yes) }
+
+def both(a: Bool, b: Bool) -> Bool { Choose(Bool, a, b, False) }
+theorem both_intro(a: Bool, b: Bool, ha: Holds(a), hb: Holds(b)) -> Holds(both(a,b)) {
+    rw(ha, hb, refl)
+}
+theorem both_left(a: Bool, b: Bool, h: Holds(both(a,b))) -> Holds(a) {
+    cases a {
+        True(t) => t
+        False(f) => void(Holds(a), rewrite(f, fn(z) => Holds(both(z,b)), h))
+    }
+}
+theorem both_right(a: Bool, b: Bool, h: Holds(both(a,b))) -> Holds(b) {
+    rewrite(both_left(a,b,h), fn(z) => Holds(both(z,b)), h)
+}
+
+// Congruence of an arbitrary binary operation.
+theorem map2(A: Type, B: Type, C: Type, op: A -> B -> C,
+             x: A, y: A, z: B, w: B, p: x == y, q: z == w)
+    -> op(x,z) == op(y,w) { rw(p,q,refl) }

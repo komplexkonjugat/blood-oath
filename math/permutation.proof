@@ -1,0 +1,74 @@
+import insertion
+
+// The least relation closed under identity, cons, adjacent swap and
+// composition, expressed by its universal property. This works even for
+// element types without decidable equality. Quantifying over relations
+// places Permutation in Type(1); each particular relation is small.
+def Rules(T: Type, R: List<T> -> List<T> -> Type) -> Type {
+    And(forall(xs: List<T>) -> R(xs,xs),
+    And(forall(x: T, xs: List<T>, ys: List<T>) -> R(xs,ys) -> R(Link(T,x,xs),Link(T,x,ys)),
+    And(forall(x: T, y: T, zs: List<T>) -> R(Link(T,x,Link(T,y,zs)),Link(T,y,Link(T,x,zs))),
+        forall(xs: List<T>, ys: List<T>, zs: List<T>) -> R(xs,ys) -> R(ys,zs) -> R(xs,zs))))
+}
+def Permutation(T: Type, xs: List<T>, ys: List<T>) -> Type(1) {
+    forall(R: List<T> -> List<T> -> Type) -> Rules(T,R) -> R(xs,ys)
+}
+
+theorem insert_permutation(T: Type, key: T -> Nat, x: T, xs: List<T>)
+    -> Permutation(T,Link(T,x,xs),insert(T,key,x,xs)) {
+    induction xs {
+        Empty => fn(R, rules) => fst(rules)(single(T,x))
+        Link(y, ys, ih) => fn(R, rules) =>
+            let skip_head = fst(snd(rules));
+            let swap = fst(snd(snd(rules)));
+            let compose = snd(snd(snd(rules)));
+            cases le(key(x),key(y)) {
+                True(h) => rw(insert_front(T,key,x,y,ys,h),fst(rules)(Link(T,x,Link(T,y,ys))))
+                False(h) => rw(insert_later(T,key,x,y,ys,h),
+                    compose(Link(T,x,Link(T,y,ys)),Link(T,y,Link(T,x,ys)),Link(T,y,insert(T,key,x,ys)),
+                        swap(x,y,ys),skip_head(y,Link(T,x,ys),insert(T,key,x,ys),ih(R,rules))))
+            }
+    }
+}
+theorem insertion_permutation(T: Type, key: T -> Nat, xs: List<T>)
+    -> Permutation(T,xs,insertion_sort(T,key,xs)) {
+    induction xs {
+        Empty => fn(R, rules) => fst(rules)(Empty(T))
+        Link(x, ys, ih) => fn(R, rules) =>
+            let zs = insertion_sort(T,key,ys);
+            let under = fst(snd(rules))(x,ys,zs,ih(R,rules));
+            let move_x = insert_permutation(T,key,x,zs,R,rules);
+            snd(snd(snd(rules)))(Link(T,x,ys),Link(T,x,zs),insert(T,key,x,zs),under,move_x)
+    }
+}
+
+theorem permutation_length(T: Type, xs: List<T>, ys: List<T>, p: Permutation(T,xs,ys))
+    -> length(T,xs) == length(T,ys) {
+    p(fn(a,b) => length(T,a) == length(T,b),
+      pair(fn(_) => refl, pair(fn(_,_,_,h) => cong(Succ,h),
+      pair(fn(_,_,_) => refl, fn(_,_,_,h,g) => trans(h,g)))))
+}
+
+def total(T: Type, weight: T -> Nat, xs: List<T>) -> Nat {
+    induction xs { Empty => 0 Link(x, _, ih) => weight(x) + ih }
+}
+theorem swap_sum(a: Nat, b: Nat, c: Nat) -> a + (b + c) == b + (a + c) {
+    rw(symm(add_assoc(a,b,c)), add_comm(a,b), add_assoc(b,a,c))
+}
+theorem permutation_total(T: Type, xs: List<T>, ys: List<T>, p: Permutation(T,xs,ys), w: T -> Nat)
+    -> total(T,w,xs) == total(T,w,ys) {
+    p(fn(a,b) => total(T,w,a) == total(T,w,b),
+      pair(fn(_) => refl, pair(fn(x,_,_,h) => cong(add(w(x)),h),
+      pair(fn(x,y,zs) => swap_sum(w(x),w(y),total(T,w,zs)), fn(_,_,_,h,g) => trans(h,g)))))
+}
+def count(T: Type, test: T -> Bool, xs: List<T>) -> Nat {
+    total(T,fn(x) => Choose(Nat,test(x),1,0),xs)
+}
+theorem permutation_count(T: Type, xs: List<T>, ys: List<T>, p: Permutation(T,xs,ys), test: T -> Bool)
+    -> count(T,test,xs) == count(T,test,ys) {
+    permutation_total(T,xs,ys,p,fn(x) => Choose(Nat,test(x),1,0))
+}
+theorem insertion_length(T: Type, key: T -> Nat, xs: List<T>)
+    -> length(T,insertion_sort(T,key,xs)) == length(T,xs) {
+    symm(permutation_length(T,xs,insertion_sort(T,key,xs),insertion_permutation(T,key,xs)))
+}

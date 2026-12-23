@@ -1,0 +1,52 @@
+import merge
+import carry
+
+// Enforce sortedness at the run boundary. A run contains the records and
+// a witness for Chain from zero. Only the records influence the decisions.
+def Run(T: Type, key: T -> Nat) -> Type { Sigma(List<T>,Sorted(T,key)) }
+def blank(T: Type, key: T -> Nat) -> Run(T,key) { pair(Empty(T),refl) }
+def leaf(T: Type, key: T -> Nat, x: T) -> Run(T,key) { pair(single(T,x),pair(refl,refl)) }
+def vacant_run(T: Type, key: T -> Nat, r: Run(T,key)) -> Bool { is_empty(T,fst(r)) }
+def combine_runs(T: Type, key: T -> Nat, a: Run(T,key), b: Run(T,key)) -> Run(T,key) {
+    pair(merge(T,key,fst(a),fst(b)),merge_sorted(T,key,fst(a),fst(b),snd(a),snd(b)))
+}
+def push_run(T: Type, key: T -> Nat, rows: List<Run(T,key)>, r: Run(T,key)) -> List<Run(T,key)> {
+    carry(Run(T,key),blank(T,key),vacant_run(T,key),combine_runs(T,key),rows,r)
+}
+def finish(T: Type, key: T -> Nat, rows: List<Run(T,key)>) -> Run(T,key) {
+    collapse(Run(T,key),blank(T,key),combine_runs(T,key),rows)
+}
+def runs(T: Type, key: T -> Nat, xs: List<T>) -> List<Run(T,key)> {
+    induction xs {
+        Empty => Empty(Run(T,key))
+        Link(x, _, ih) => push_run(T,key,ih,leaf(T,key,x))
+    }
+}
+def merge_sort(T: Type, key: T -> Nat, xs: List<T>) -> List<T> {
+    fst(finish(T,key,runs(T,key,xs)))
+}
+theorem merge_sort_sorted(T: Type, key: T -> Nat, xs: List<T>)
+    -> Sorted(T,key,merge_sort(T,key,xs)) { snd(finish(T,key,runs(T,key,xs))) }
+
+def observe_run(T: Type, key: T -> Nat, q: Nat, r: Run(T,key)) -> List<T> {
+    bucket(T,key,q,fst(r))
+}
+theorem push_bucket(T: Type, key: T -> Nat, q: Nat, rows: List<Run(T,key)>, r: Run(T,key))
+    -> observe_run(T,key,q,finish(T,key,push_run(T,key,rows,r)))
+        == join(T,observe_run(T,key,q,r),observe_run(T,key,q,finish(T,key,rows))) {
+    carry_observation(Run(T,key),T,blank(T,key),vacant_run(T,key),combine_runs(T,key),
+        observe_run(T,key,q),refl,
+        fn(a,h) => cong(bucket(T,key,q),empty_yes(T,fst(a),h)),
+        fn(a,b) => merge_bucket(T,key,fst(a),fst(b),q,snd(a),snd(b)),
+        rows,r)
+}
+theorem merge_sort_stable(T: Type, key: T -> Nat, xs: List<T>)
+    -> Stable(T,key,xs,merge_sort(T,key,xs)) {
+    induction xs {
+        Empty => fn(_) => refl
+        Link(x, ys, ih) => fn(q) =>
+            trans(push_bucket(T,key,q,runs(T,key,ys),leaf(T,key,x)),
+                  cong(join(T,bucket(T,key,q,single(T,x))),ih(q)),
+                  symm(filter_join(T,at_key(T,key,q),single(T,x),ys)))
+    }
+}

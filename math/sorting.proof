@@ -1,0 +1,40 @@
+import permutation
+import mergesort
+import unique
+
+// Pointwise equality of the algorithms follows from the specification
+// alone. No function extensionality, induction or implementation unfolding.
+theorem sort_equivalent(T: Type, key: T -> Nat, xs: List<T>)
+    -> insertion_sort(T,key,xs) == merge_sort(T,key,xs) {
+    stable_unique(T,key,xs,insertion_sort(T,key,xs),merge_sort(T,key,xs),
+        insertion_sorted(T,key,xs),merge_sort_sorted(T,key,xs),
+        insertion_stable(T,key,xs),merge_sort_stable(T,key,xs))
+}
+
+// Specialize the universal permutation property to a small relation before
+// transporting. The path eliminator never needs to eliminate into Type(1).
+theorem merge_sort_permutation(T: Type, key: T -> Nat, xs: List<T>)
+    -> Permutation(T,xs,merge_sort(T,key,xs)) {
+    fn(R, rules) => rewrite(sort_equivalent(T,key,xs),R(xs),insertion_permutation(T,key,xs,R,rules))
+}
+theorem merge_sort_length(T: Type, key: T -> Nat, xs: List<T>)
+    -> length(T,merge_sort(T,key,xs)) == length(T,xs) {
+    symm(permutation_length(T,xs,merge_sort(T,key,xs),merge_sort_permutation(T,key,xs)))
+}
+theorem insertion_count(T: Type, key: T -> Nat, xs: List<T>, test: T -> Bool)
+    -> count(T,test,xs) == count(T,test,insertion_sort(T,key,xs)) {
+    permutation_count(T,xs,insertion_sort(T,key,xs),insertion_permutation(T,key,xs),test)
+}
+theorem merge_sort_count(T: Type, key: T -> Nat, xs: List<T>, test: T -> Bool)
+    -> count(T,test,xs) == count(T,test,merge_sort(T,key,xs)) {
+    permutation_count(T,xs,merge_sort(T,key,xs),merge_sort_permutation(T,key,xs),test)
+}
+
+// A return type with length preservation built in.
+def Sized(T: Type, n: Nat) -> Type { Sigma(List<T>,fn(ys) => length(T,ys) == n) }
+def insertion_sized(T: Type, key: T -> Nat, xs: List<T>) -> Sized(T,length(T,xs)) {
+    pair(insertion_sort(T,key,xs),insertion_length(T,key,xs))
+}
+def merge_sized(T: Type, key: T -> Nat, xs: List<T>) -> Sized(T,length(T,xs)) {
+    pair(merge_sort(T,key,xs),merge_sort_length(T,key,xs))
+}

@@ -1,0 +1,48 @@
+import sequences
+
+// A generic binary counter of chunks. Slot i is vacant or holds a chunk
+// of 2^i inputs. Pushing into an occupied slot combines two adjacent
+// chunks and carries to the next slot. The newer chunk is on the left.
+def carry(R: Type, zero: R, vacant: R -> Bool, combine: R -> R -> R, rows: List<R>) -> R -> List<R> {
+    induction rows {
+        Empty => fn(u) => single(R,u)
+        Link(x, rest, ih) => fn(u) =>
+            Choose(List<R>,vacant(x),Link(R,u,rest),Link(R,zero,ih(combine(u,x))))
+    }
+}
+def collapse(R: Type, zero: R, combine: R -> R -> R, rows: List<R>) -> R {
+    induction rows { Empty => zero Link(x, _, ih) => combine(x,ih) }
+}
+
+// Any observation taking a combination to concatenation sees the
+// original left-to-right order, regardless of how many carries occurred.
+theorem carry_observation(R: Type, T: Type, zero: R, vacant: R -> Bool, combine: R -> R -> R,
+                          see: R -> List<T>, unit: see(zero) == Empty(T),
+                          gap: forall(x: R) -> Holds(vacant(x)) -> see(x) == Empty(T),
+                          hom: forall(x: R, y: R) -> see(combine(x,y)) == join(T,see(x),see(y)),
+                          rows: List<R>)
+    -> forall(u: R) -> see(collapse(R,zero,combine,carry(R,zero,vacant,combine,rows,u)))
+        == join(T,see(u),see(collapse(R,zero,combine,rows))) {
+    induction rows {
+        Empty => fn(u) => hom(u,zero)
+        Link(x, rest, ih) => fn(u) =>
+            let z = collapse(R,zero,combine,rest);
+            let next = carry(R,zero,vacant,combine,rest,combine(u,x));
+            let left = Link(R,u,rest);
+            let right = Link(R,zero,next);
+            let observe = fn(rs: List<R>) => see(collapse(R,zero,combine,rs));
+            let extend = fn(vs: List<T>) => join(T,vs,see(z));
+            cases vacant(x) {
+                True(h) =>
+                    let skip = trans(hom(x,z),cong(extend,gap(x,h)));
+                    trans(cong(observe,choose_yes(List<R>,vacant(x),left,right,h)),
+                          hom(u,z), cong(join(T,see(u)),symm(skip)))
+                False(h) =>
+                    let w = collapse(R,zero,combine,next);
+                    trans(cong(observe,choose_no(List<R>,vacant(x),left,right,h)),
+                          hom(zero,w), cong(fn(ts: List<T>) => join(T,ts,see(w)),unit),
+                          ih(combine(u,x)), cong(extend,hom(u,x)),
+                          join_assoc(T,see(u),see(x),see(z)), cong(join(T,see(u)),symm(hom(x,z))))
+            }
+    }
+}

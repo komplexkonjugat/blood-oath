@@ -1,0 +1,104 @@
+import sequences
+
+// Two nested structural recursions. The first recursive result accepts
+// any right list. The inner recursive result keeps the entire left list.
+// In a tie take the left record, even when the records themselves differ.
+def merge(T: Type, key: T -> Nat, xs: List<T>) -> List<T> -> List<T> {
+    induction xs {
+        Empty => fn(ys) => ys
+        Link(x, us, outer) => fn(ys) => induction ys {
+            Empty => Link(T,x,us)
+            Link(y, vs, inner) =>
+                Choose(List<T>,le(key(x),key(y)),
+                    Link(T,x,outer(Link(T,y,vs))),
+                    Link(T,y,inner))
+        }
+    }
+}
+
+theorem merge_left(T: Type, key: T -> Nat, x: T, xs: List<T>, y: T, ys: List<T>,
+                   h: Le(key(x),key(y)))
+    -> merge(T,key,Link(T,x,xs),Link(T,y,ys)) == Link(T,x,merge(T,key,xs,Link(T,y,ys))) {
+    choose_yes(List<T>,le(key(x),key(y)),
+        Link(T,x,merge(T,key,xs,Link(T,y,ys))), Link(T,y,merge(T,key,Link(T,x,xs),ys)),h)
+}
+
+theorem merge_right(T: Type, key: T -> Nat, x: T, xs: List<T>, y: T, ys: List<T>,
+                    h: Fails(le(key(x),key(y))))
+    -> merge(T,key,Link(T,x,xs),Link(T,y,ys)) == Link(T,y,merge(T,key,Link(T,x,xs),ys)) {
+    choose_no(List<T>,le(key(x),key(y)),
+        Link(T,x,merge(T,key,xs,Link(T,y,ys))), Link(T,y,merge(T,key,Link(T,x,xs),ys)),h)
+}
+
+// Keep a common lower bound. After choosing a head, that head's key
+// becomes a valid lower bound for both remaining runs.
+theorem merge_chain(T: Type, key: T -> Nat, xs: List<T>)
+    -> forall(ys: List<T>, t: Nat) -> Chain(T,key,xs,t) -> Chain(T,key,ys,t)
+        -> Chain(T,key,merge(T,key,xs,ys),t) {
+    induction xs {
+        Empty => fn(_, _, _, hy) => hy
+        Link(x, us, outer) => fn(ys) => induction ys {
+            Empty => fn(_, hx, _) => hx
+            Link(y, vs, inner) => fn(t, hx, hy) => cases le(key(x),key(y)) {
+                True(h) => rw(merge_left(T,key,x,us,y,vs,h),
+                    pair(fst(hx), outer(Link(T,y,vs),key(x),snd(hx),pair(h,snd(hy)))))
+                False(h) => rw(merge_right(T,key,x,us,y,vs,h),
+                    pair(fst(hy), inner(key(y),pair(weaken(key(y),key(x),not_le(key(x),key(y),h)),snd(hx)),snd(hy))))
+            }
+        }
+    }
+}
+
+theorem merge_sorted(T: Type, key: T -> Nat, xs: List<T>, ys: List<T>)
+    -> Sorted(T,key,xs) -> Sorted(T,key,ys) -> Sorted(T,key,merge(T,key,xs,ys)) {
+    merge_chain(T,key,xs,ys,0)
+}
+
+// Local laws for adding a record to either side of an ordered observation.
+theorem observe_left(T: Type, key: T -> Nat, q: Nat, x: T, xs: List<T>, ys: List<T>, zs: List<T>,
+                     p: bucket(T,key,q,zs) == join(T,bucket(T,key,q,xs),bucket(T,key,q,ys)))
+    -> bucket(T,key,q,Link(T,x,zs)) == join(T,bucket(T,key,q,Link(T,x,xs)),bucket(T,key,q,ys)) {
+    cases same(key(x),q) {
+        True(h) => rw(bucket_yes(T,key,q,x,zs,h),bucket_yes(T,key,q,x,xs,h),p,refl)
+        False(h) => rw(bucket_no(T,key,q,x,zs,h),bucket_no(T,key,q,x,xs,h),p)
+    }
+}
+
+theorem observe_right(T: Type, key: T -> Nat, q: Nat, xs: List<T>, y: T, ys: List<T>, zs: List<T>,
+                      t: Nat, h: Lt(key(y),t), sorted: Chain(T,key,xs,t),
+                      p: bucket(T,key,q,zs) == join(T,bucket(T,key,q,xs),bucket(T,key,q,ys)))
+    -> bucket(T,key,q,Link(T,y,zs)) == join(T,bucket(T,key,q,xs),bucket(T,key,q,Link(T,y,ys))) {
+    cases same(key(y),q) {
+        True(eq) =>
+            let qt = rewrite(same_eq(key(y),q,eq), fn(i) => Lt(i,t), h);
+            let absent = bucket_below(T,key,q,xs,t,qt,sorted);
+            rw(bucket_yes(T,key,q,y,zs,eq),bucket_yes(T,key,q,y,ys,eq),p,absent,refl)
+        False(ne) => rw(bucket_no(T,key,q,y,zs,ne),bucket_no(T,key,q,y,ys,ne),p)
+    }
+}
+
+// The observation of the merge is the ordered concatenation of the two
+// observations, for every key q. This is stronger than equality of counts.
+theorem merge_bucket(T: Type, key: T -> Nat, xs: List<T>)
+    -> forall(ys: List<T>, q: Nat) -> Sorted(T,key,xs) -> Sorted(T,key,ys)
+        -> bucket(T,key,q,merge(T,key,xs,ys)) == join(T,bucket(T,key,q,xs),bucket(T,key,q,ys)) {
+    induction xs {
+        Empty => fn(_, _, _, _) => refl
+        Link(x, us, outer) => fn(ys) => induction ys {
+            Empty => fn(q, _, _) => symm(join_empty(T,bucket(T,key,q,Link(T,x,us))))
+            Link(y, vs, inner) => fn(q, hx, hy) => cases le(key(x),key(y)) {
+                True(h) =>
+                    let right = Link(T,y,vs);
+                    let p = outer(right,q,sorted_from(T,key,us,key(x),snd(hx)),hy);
+                    rw(merge_left(T,key,x,us,y,vs,h),
+                        observe_left(T,key,q,x,us,right,merge(T,key,us,right),p))
+                False(h) =>
+                    let left = Link(T,x,us);
+                    let p = inner(q,hx,sorted_from(T,key,vs,key(y),snd(hy)));
+                    rw(merge_right(T,key,x,us,y,vs,h),
+                        observe_right(T,key,q,left,y,vs,merge(T,key,left,vs),key(x),
+                            not_le(key(x),key(y),h),pair(le_refl(key(x)),snd(hx)),p))
+            }
+        }
+    }
+}
