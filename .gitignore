@@ -1,0 +1,13 @@
+# Pinned Blood source packages, installed locally for development.
+/compiler/
+/std/
+/pkg/core/
+/pkg/binfmt/
+/pkg/diff/
+/pkg/verify/
+
+.blood/
+.blood-db/
+/blood-oath
+/build/
+*.oath
