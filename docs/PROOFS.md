@@ -105,9 +105,9 @@ The elaborator transports the proof back in reverse order. A chain adds
 one motive and a constant number of `IdElim` applications per path. For
 fixed-size goals and paths, the proof syntax grows linearly with the
 number of rewrites. Work also depends on the successive goal sizes:
-a replacement can itself
-introduce multiple matches. Export shares identical subterms. Splitting
-large chains into named lemmas can reduce conversion work.
+a replacement can itself introduce multiple matches. Export shares
+identical subterms. Splitting large chains into named lemmas can reduce
+conversion work.
 
 ### Files and names
 
@@ -141,17 +141,31 @@ blood-oath proof replay build/sorting.ocs build/sorting.ocp --json
 The consumer chooses the statements and definitions. Review the `.proof`
 source and imports or obtain the `.ocs` specification from a trusted source.
 Replay against source skips theorem bodies; they can be replaced by `;`.
-`check` and `certify` require actual bodies. Replay against `.ocs` uses
+`check`, `export` and `certify` require actual bodies. Replay against `.ocs` uses
 only that file, the certificate and the checker. A digest identifies the
 exact ordered statement graphs, including names and definitions. A checksum
 detects corruption. The [kernel](../kernel/RULES.md#ordered-modules) checks
 every term even if both digests match.
 
+For example, certify the completed `next_right` from the tutorial. Then
+replace its entire body, including braces, with `;` to make a specification:
+
+```text
+import foundations
+theorem next_right(n: Nat) -> n + 1 == Succ(n);
+```
+
+Both the induction proof and the proof using `add_succ` replay against this
+file. They produce different evidence for the same statement. `proof check`
+on the specification alone reports an open goal. Changing `1` to `2` in
+the specification makes both certificates fail replay.
+
 Use `--json` last. Exit `0` means success, `1` means a refused judgment,
 malformed proof or open goal, and `2` means a usage or file error. A refusal
 may indicate a resource limit; it does not prove a negation. `goals` stops
 at the first unsolved obligation. `bench` checks, encodes and independently
-replays, reporting nanoseconds, sizes and process memory.
+replays, reporting nanoseconds, sizes and process memory. See the
+[benchmark procedure and results](BENCHMARKS.md).
 
 ## Following the sorting proof
 

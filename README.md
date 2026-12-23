@@ -162,9 +162,19 @@ For a development build, run `blood run integration/build.blood`. For an offline
 blood-oath proof check math/foundations.proof
 blood-oath proof certify math/sorting.proof --out build/sorting.ocp
 blood-oath proof replay math/sorting.proof build/sorting.ocp
+blood-oath proof check math/index.proof
 ```
 
-The [sorting proof](math/sorting.proof) covers arbitrary finite lists, including duplicate keys and records with distinct payloads. The [binary searches](math/search.proof) take at most `ceil(log₂(n+1))` pivot comparisons. The [index theorem](math/index.proof) recovers the exact filtered records in input order using either sort. The [guide](docs/PROOFS.md) explains how to write a theorem, inspect a goal, export statements separately, and check a certificate offline.
+The [sorting proof](math/sorting.proof) covers arbitrary finite lists, including duplicate keys and records with distinct payloads. The [binary searches](math/search.proof) take at most `ceil(log₂(n+1))` pivot comparisons. Traversing a linked list to reach a pivot takes additional work.
+
+The [index theorem](math/index.proof) combines the two results. For every small record type `T`, finite list `records`, pure total `key : T -> Nat` and query `target`, it proves:
+
+```text
+lookup(T,build_index(T,records,key),target)
+    == filter(T,fn(x) => same(key(x),target),records)
+```
+
+For example, looking up key `2` in an index built from `[(2,7), (1,5), (2,8)]` gives `[(2,7), (2,8)]` in that order. [Try the example](math/examples.proof) with either sort. The [proof guide](docs/PROOFS.md) shows how to write a theorem, inspect a goal, export statements separately and check evidence offline.
 
 ### Select functions and reuse proofs
 
@@ -196,7 +206,15 @@ The [offline guide](docs/OFFLINE.md) explains what to review. Standalone mathema
 
 If the [trusted base](DESIGN.md#trust-boundaries) is correct, you can rely on a proved contract **without reading the proof or trusting its author**. You still need to review the contract and the definitions it uses.
 
-For `prove` and `replay`, Blood Oath checks **total correctness** at the level of Blood's intermediate representation (BIR). For every permitted input, the function must terminate without trapping, meet the preconditions of every function it calls, and satisfy all its postconditions. The separate `proof` commands check pure mathematical terms against dependent types.
+### Mathematical proofs
+
+The `proof` commands check pure terms against dependent types. Replay starts with the [fixed signature](kernel/core/signature.blood), checks every definition and theorem in order, and accepts no user axioms. The kernel checks the proof even if the certificate has the right checksum.
+
+The consumer chooses the claims. When relying on `.proof` source, you also rely on the frontend to translate the intended statements and definitions correctly. An independently supplied `.ocs` bypasses that translation during replay. Both paths rely on the [kernel](kernel/RULES.md#closed-dependent-terms) and the correct execution of the checker itself.
+
+### Blood contracts
+
+For `prove` and `replay`, Blood Oath checks **total correctness** at the level of Blood's intermediate representation (BIR). For every permitted input, the function must terminate without trapping, meet the preconditions of every function it calls, and satisfy all its postconditions.
 
 A false entry precondition excludes an input. A trap while evaluating that precondition is a violation. A proof also needs a concrete input that returns normally. Contradictory preconditions give `UNKNOWN` with a vacuity diagnostic.
 
@@ -210,7 +228,7 @@ A batch reports every selected function and exits with the highest code. Invalid
 
 ### Scope and trust
 
-This alpha supports pure, loop-free, nonrecursive functions over `()`, `bool`, `u8` and `u16`, with up to 32 input bits. Blood's reporting ABI admits `bool`, `u8` and `u16` entry arguments; `()` can be a result or a helper argument. The [model](oath/model.blood) handles branches, direct calls, comparisons, addition, subtraction, division, remainder and unsigned widening. Unsupported operations such as multiplication, [exhausted budgets](kernel/RULES.md#blood-evidence-files) and rejected evidence yield `UNKNOWN`. Ordinary Blood code outside the selected functions and their callees can use the rest of the language.
+The finite verifier supports pure, loop-free, nonrecursive functions over `()`, `bool`, `u8` and `u16`, with up to 32 input bits. Blood's reporting ABI admits `bool`, `u8` and `u16` entry arguments; `()` can be a result or a helper argument. The [model](oath/model.blood) handles branches, direct calls, comparisons, addition, subtraction, division, remainder and unsigned widening. Unsupported operations such as multiplication, [exhausted budgets](kernel/RULES.md#blood-evidence-files) and rejected evidence yield `UNKNOWN`. Ordinary Blood code outside the selected functions and their callees can use the rest of the language.
 
 The verifier links the selected function and its callees, then symbolically executes the BIR to build a Boolean circuit. The [prover](prover/search.blood) uses decision diagrams to find a proof or a counterexample. [Replay](oath/replay.blood) rebuilds the circuit, checks the [evidence](kernel/RULES.md#blood-evidence-files) and runs concrete witnesses in Blood's evaluator.
 
@@ -237,10 +255,11 @@ The [dependent core](kernel/RULES.md#closed-dependent-terms) rejects the [off-by
 ## Roadmap
 
 1. **End-to-end proof checking (first alpha).** Check proofs and counterexamples against linked Blood functions. Validate the [midpoint example](DESIGN.md#midpoint-verification) by exhaustive execution and check length-indexed `append` in a small dependent core.
-2. **Mathematical foundations.** Check [indexed vectors](#types-that-depend-on-values), inductive families, and reusable proofs in a source language. See [milestone progress](docs/PROGRESS.md).
-3. **Verified standard library.** Extend verification to loops, slices, and mutable data. Prove that Blood's [optimized UTF-8 validator](#why-oath) agrees with its scalar reference on every input.
-4. **Ownership and effects.** Develop [specifications for services and linear resources](DESIGN.md#computation-ownership-and-effects) so programs can prove guarantees about allocation, filesystem access, and cleanup.
-5. **Verified compilation.** Carry proofs from Blood source through optimization and code generation to [executable machine code](DESIGN.md#from-source-to-machine-code). Ultimately, verify Blood's own compiler.
+2. **Mathematical foundations (alpha.2).** Check [indexed vectors](#types-that-depend-on-values), stable sorting, binary search and exact lookup in a dependent source language. See [validation and limits](docs/PROGRESS.md).
+3. **Proposed alpha.3.** Reuse checked imports within a verification session and test a first [refinement from linked BIR to mathematics](docs/BRIDGE.md) on the scalar midpoint example.
+4. **Verified standard library.** Extend verification to loops, slices, and mutable data. Prove that Blood's [optimized UTF-8 validator](#why-oath) agrees with its scalar reference on every input.
+5. **Ownership and effects.** Develop [specifications for services and linear resources](DESIGN.md#computation-ownership-and-effects) so programs can prove guarantees about allocation, filesystem access, and cleanup.
+6. **Verified compilation.** Carry proofs from Blood source through optimization and code generation to [executable machine code](DESIGN.md#from-source-to-machine-code). Ultimately, verify Blood's own compiler.
 
 We want verification to stay fast and incremental for [agents](DESIGN.md#agent-first-verification), and optimized executables to remain competitive with ordinary Blood builds.
 
@@ -255,7 +274,7 @@ blood lint kernel proof proofcli prover oath integration --all-errors
 blood run integration/bench.blood
 ```
 
-The [CI workflow](.github/workflows/verify.yml) runs these checks on a release build, verifies the packaged [proof digests](integration/proofs.sha256), and saves seven benchmark samples per workload. The [benchmarks](integration/bench.blood) enforce limits on fuel, live terms, module nodes and encoded bytes. Timing and memory statistics help compare runs on similar machines.
+The [CI workflow](.github/workflows/verify.yml) runs these checks on a release build, verifies the packaged [proof digests](integration/proofs.sha256), and saves seven benchmark samples per workload. The [benchmark runner](integration/bench.blood) enforces limits on fuel, live terms, module nodes and encoded bytes. See the [release measurements](docs/BENCHMARKS.md) for phase timings, memory use and certificate sizes.
 
 The [exhaustive tests](oath/exhaustive_tests.blood) compare the circuit with Blood's evaluator on all 65,536 inputs to each of nine midpoint variants: **589,824 executions**, including excluded inputs. One variant fails only on `(254, 255)`. A separate test checks byte arithmetic and its fault conditions for every operand pair. Enumeration runs only in the tests.
 
