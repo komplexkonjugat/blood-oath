@@ -103,3 +103,43 @@ test "a singleton proof cannot transfer to the original contract" provide { std.
     assert (try replay(wide, forged.view_of())) is .Err(_)
     assert refutation(wide)?.trap == "ensures_violation"
 }
+
+test "a linked signature change invalidates evidence even with the same entry and result" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let lead = "fn call() -> bool ensures { r => r } { equal(7) }\n"
+    let p = compile("${lead}fn equal(n: u8) -> bool { n == 7 }", "call")?
+    let q = compile("${lead}fn equal(n: u16) -> bool { n == 7 }", "call")?
+    assert p.sources.len() == 2 && q.sources.len() == 2
+    assert p.sources[0].text == q.sources[0].text && p.bir != q.bir && p.key != q.key
+    let evidence = generate(p, oath.kernel.MAX_ROWS)?
+    assert replay(p, evidence.view_of())? is .Proved { admitted: 1, .. }
+    let .Err(problem) = try replay(q, evidence.view_of()) else { assert false; return }
+    assert problem.why.contains("does not match")
+    assert verified(q)? is .Proved { admitted: 1, .. }
+}
+
+test "nested precondition failure keeps the inner clause and blames the direct caller" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let src = "namespace p;\nfn outer(x: u8) -> u8 { middle(x) }\nfn middle(y: u8) -> u8 { inner(y) }\nfn inner(z: u8) -> u8 requires z > 0 { z }"
+    let v = refutation(compile(src,"p.outer")?)?
+    assert v.trap == "requires_violation" && v.input[0].value == 0
+    assert v.at.function == "p.middle" && v.at.line == 3 && v.at.expression == "inner(y)"
+    let .Some(loc) = v.requires_at else { assert false; return }
+    assert loc.function == "p.inner" && loc.line == 4 && loc.expression == "z > 0"
+}
+
+test "evaluator step exhaustion is inconclusive for both kinds of evidence" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    // A small acyclic program with 512 leaf calls. Each Boolean update
+    // uses a load, a negation and a store, but only one circuit gate.
+    let source = "fn run0(x: bool) -> bool { let v = x; "
+    for _i in 0..100 { source = "${source}v = !v; " }
+    source = "${source}v }\n"
+    for i in 1..10 {
+        let prev = i - 1
+        source = "${source}fn run$i(x: bool) -> bool { run$prev(run$prev(x)) }\n"
+    }
+    for (post,kind) in [("r == x","normal-return witness"),("r != x","counterexample")] {
+        let p = compile("${source}fn f(x: bool) -> bool ensures { r => $post } { run9(x) }","f")?
+        let bytes = generate(p,oath.kernel.MAX_ROWS)?
+        let .Err(problem) = try replay(p,bytes.view_of()) else { assert false; return }
+        assert problem.why == "Blood exceeded 100000 steps replaying the $kind"
+    }
+}

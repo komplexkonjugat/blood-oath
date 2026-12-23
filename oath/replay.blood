@@ -1,5 +1,7 @@
 namespace oath
 
+// Values are unsigned in the current model. Signed words would require
+// reporting the width and signed interpretation in counterexamples.
 @derive(std.Json)
 struct Binding { name: str, value: u64 }
 @derive(std.Json)
@@ -41,10 +43,12 @@ fn argument(word: Word, bits: u64) -> blood.eval.Val {
     }
 }
 
+priv const REPLAY_STEPS: u64 = 100000
+
 priv fn execute(p: Program, m: Model, values: Vec<bool>) -> blood.eval.Val fails { blood.eval.Trap, blood.eval.Gap } {
     let args: Vec<blood.eval.Val> = [argument(w, w.value(values)) for w in m.inputs]
     let heap = blood.eval.heap_new()
-    let how = blood.eval.EvalRun { budget: blood.eval.Budget { max_steps: 100000 } }
+    let how = blood.eval.EvalRun { budget: blood.eval.Budget { max_steps: REPLAY_STEPS } }
     blood.eval.eval_run(p.module, 0, args, mut heap, move how)?.value
 }
 
@@ -54,6 +58,8 @@ priv fn confirm_return(p: Program, m: Model, input: u64) fails { Problem } {
     let values = m.goal.evaluate(input) ?? fail Problem { why: "invalid normal-return witness" }
     let expected = argument(m.output, m.output.value(values))
     let actual = try { execute(p, m, values)? } catch {
+        blood.eval.Trap { kind: .StepBudgetExceeded, .. } =>
+            fail Problem { why: "Blood exceeded $REPLAY_STEPS steps replaying the normal-return witness" }
         blood.eval.Trap { .. } => fail Problem { why: "the normal-return witness trapped in Blood" }
         blood.eval.Gap { what } => fail Problem { why: "Blood could not replay the normal-return witness: $what" }
     }
@@ -91,6 +97,8 @@ priv fn confirm(p: Program, m: Model, input: u64) -> Violation fails { Problem }
     try {
         let _ = execute(p, m, values)?
     } catch {
+        blood.eval.Trap { kind: .StepBudgetExceeded, .. } =>
+            fail Problem { why: "Blood exceeded $REPLAY_STEPS steps replaying the counterexample" }
         blood.eval.Trap { kind: observed, func, site, .. } => {
             if kind != observed || expected.function != func || expected.origin != site {
                 fail Problem { why: "Blood's trap or source location disagrees with the model" }

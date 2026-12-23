@@ -113,6 +113,47 @@ test "loops and recursive calls never produce evidence by unrolling" provide { s
     assert rec_error.why.contains("recursive")
 }
 
+test "call paths reject mutual recursion and allow repeated sibling calls" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let cycle = "fn first(x: u8) -> u8 { if x == 0 { return 0 }; second(x - 1) }
+        fn second(x: u8) -> u8 { if x == 0 { return 1 }; first(x - 1) }"
+    let p = compile(cycle,"first")?
+    let .Err(reason) = try model(p.module) else { assert false; return }
+    assert reason.why == "recursive calls are unsupported"
+    assert reason.site is .Some(Site { function: 1, .. })
+    let nested = "fn id(x: u8) -> u8 { x }
+        fn twice(x: u8) -> u8 ensures { r => r == x } { id(id(x)) }"
+    assert verified(compile(nested,"twice")?)? is .Proved { admitted: 256, .. }
+}
+
+test "binary operations refuse mismatched widths before indexing or emitting gates" {
+    for (a,b) in [(0u64,1u64),(1u64,0u64),(8u64,16u64),(16u64,8u64)] {
+        let c = oath.kernel.Circuit { inputs: 0 }
+        for op in [compiler.BirBinOp.Eq,.Ne,.IntAddChecked,.IntSubChecked,.IntDivChecked,.IntRemChecked] {
+            let result = try binary(mut c,op,constant(a,0),constant(b,0))
+            assert result is .Err(Problem { why: "inconsistent binary operand widths" })
+            assert c.gates.len() == 0
+        }
+    }
+}
+
+test "unit equality and inequality agree with the zero-bit model and Blood" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let c = oath.kernel.Circuit { inputs: 0 }
+    let same = binary(mut c,.Eq,Word {},Word {})?
+    let different = binary(mut c,.Ne,Word {},Word {})?
+    let g = oath.kernel.Goal { circuit: c, safe: 1, normal: 1 }
+    let bits = g.evaluate(0) ?? fail Problem { why: "invalid circuit" }
+    assert same.value.bits.len() == 1 && same.value.value(bits) == 1
+    assert different.value.bits.len() == 1 && different.value.value(bits) == 0
+    // Blood's reporting ABI admits only bool and scalar entry arguments.
+    // Exercise the actual Unit operation in a linked callee.
+    for (op,expected) in [("==","r"),("!=","!r")] {
+        let p = compile("fn both(x: (), y: ()) -> bool { x $op y }
+            fn f() -> bool ensures { r => $expected } { both((), ()) }","f")?
+        assert p.sources.len() == 2
+        assert verified(p)? is .Proved { admitted: 1, total: 1, .. }
+    }
+}
+
 test "both arms and early returns pass through the postcondition" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let src = "fn f(x: u8) -> u8 ensures { r => r == x } { if x == 99 { return 98 }; x }"
     let v = refutation(compile(src, "f")?)?

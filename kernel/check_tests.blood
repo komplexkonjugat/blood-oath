@@ -46,6 +46,57 @@ test "reject forged constants, projections and cyclic nodes" {
     assert check(g, p) is .None
 }
 
+test "every fork strictly precedes its children and the fixed terminal level" {
+    let goal = Goal { circuit: Circuit { inputs: 2 }, safe: 1, normal: 1 }
+    let p = Proof { witness: 0, steps: [], forks: [
+        Fork { bit: 0, zero: 0, one: 1 }, Fork { bit: 1, zero: 0, one: 1 },
+        Fork { bit: 0, zero: 3, one: 1 }
+    ] }
+    assert check(goal,p) == .Some(4u64)
+    for bad in [
+        Fork { bit: 0, zero: 2, one: 1 }, // same bit
+        Fork { bit: 1, zero: 0, one: 2 }, // decreasing
+        Fork { bit: 1, zero: 3, one: 1 }, // same level via the zero arm
+        Fork { bit: 2, zero: 0, one: 1 }, // terminal level
+        Fork { bit: std.u32.MAX, zero: 1, one: 0 }
+    ] {
+        p.forks[2] = bad
+        assert check(goal,p) is .None
+    }
+}
+
+test "a repeated fact and a redundant Shannon conclusion are refused" {
+    let (goal, proof) = example()
+    let repeated = proof.steps[0]
+    proof.steps.push(repeated)
+    assert check(goal,proof) is .None
+
+    // Both cofactors evaluate to 1. An unused redundant fork is harmless,
+    // but the rule requires the common result itself, even for an unused fact.
+    let (g,p) = example()
+    g.safe = 1
+    p.forks.push(Fork { bit: 0, zero: 1, one: 1 })
+    assert check(g,p) == .Some(1u64)
+    p.steps[2].result = 3
+    assert check(g,p) is .None
+}
+
+test "each direct ite rule requires its exact output even for unused facts" {
+    let goal = Goal { circuit: Circuit { inputs: 1 }, safe: 1, normal: 1 }
+    let proof = Proof { witness: 0, steps: [], forks: [Fork { bit: 0, zero: 0, one: 1 }] }
+    for lhs in [
+        Ite { cond: 0, yes: 0, no: 2 },
+        Ite { cond: 1, yes: 2, no: 0 },
+        Ite { cond: 2, yes: 2, no: 2 },
+        Ite { cond: 2, yes: 1, no: 0 }
+    ] {
+        proof.steps = [Step { lhs, result: 2 }]
+        assert check(goal,proof) == .Some(2u64)
+        proof.steps[0].result = 1
+        assert check(goal,proof) is .None
+    }
+}
+
 test "invalid references and different claims fail closed" {
     let (goal, proof) = example()
     goal.safe = 2

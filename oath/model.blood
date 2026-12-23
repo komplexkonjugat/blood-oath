@@ -28,6 +28,7 @@ priv struct Builder {
     excluded: u32 = 0
     failures: Vec<Failure> = []
     visits: u64 = 0
+    active: Vec<u32> = []
 }
 
 priv struct Frame {
@@ -109,7 +110,7 @@ priv fn guard(mut b: Builder, mut frame: Frame, op: compiler.BirBinOp, invalid: 
 }
 
 priv fn instruction(mut b: Builder, m: compiler.BirModule, mut frame: Frame, inst: compiler.BirInst,
-                    function: u32, depth: u64) fails { Problem } {
+                    function: u32) fails { Problem } {
     let site = Site { function, origin: inst.origin }
     match inst.op {
         .Const { dst, value } => {
@@ -159,7 +160,7 @@ priv fn instruction(mut b: Builder, m: compiler.BirModule, mut frame: Frame, ins
         }
         .Call { dst, callee, args } => {
             let values = arguments(frame, args)?
-            let result = invoke(mut b, m, callee_index(m, callee)?, values, frame.path, .Some(site), depth + 1)?
+            let result = invoke(mut b, m, callee_index(m, callee)?, values, frame.path, .Some(site))?
             frame.path = result.path
             frame.regs[dst.to_u64()] = .Some(move result.value)
         }
@@ -168,9 +169,14 @@ priv fn instruction(mut b: Builder, m: compiler.BirModule, mut frame: Frame, ins
 }
 
 priv fn invoke(mut b: Builder, m: compiler.BirModule, function: u32, args: Vec<Word>,
-               path: u32, caller: Option<Site>, depth: u64) -> Returns fails { Problem } {
-    if depth >= m.functions.len() { fail Problem { why: "recursive calls are unsupported" } }
+               path: u32, caller: Option<Site>) -> Returns fails { Problem } {
+    // Reject the first back edge on the current call path. The same
+    // helper can still be invoked again after a normal return.
+    let depth = b.active.len()
+    if b.active.contains(function) { fail Problem { why: "recursive calls are unsupported" } }
     if depth >= 32 { fail Problem { why: "call depth budget exhausted" } }
+    b.active.push(function)
+    defer b.active.truncate(depth)
     let f = m.functions[function.to_u64()].function
     if args.len() != f.params.len() { fail Problem { why: "call arity mismatch" } }
     let first = Frame {
@@ -193,7 +199,7 @@ priv fn invoke(mut b: Builder, m: compiler.BirModule, function: u32, args: Vec<W
         let block = f.blocks[frame.block.to_u64()]
         for inst in block.insts {
             try {
-                instruction(mut b, m, mut frame, inst, function, depth)?
+                instruction(mut b, m, mut frame, inst, function)?
                 if b.circuit.gates.len() > oath.kernel.MAX_GATES { fail Problem { why: "circuit budget exhausted" } }
             } catch {
                 Problem { why, site } => fail Problem { why, site: .Some(site ?? Site { function, origin: inst.origin }) }
@@ -258,7 +264,7 @@ fn model(m: compiler.BirModule) -> Model fails { Problem } {
         }
     }
     let b = Builder { circuit: oath.kernel.Circuit { inputs: n } }
-    let result = invoke(mut b, m, 0, inputs, 1, .None, 0)?
+    let result = invoke(mut b, m, 0, inputs, 1, .None)?
     let safe = either(mut b.circuit, result.path, b.excluded)
     let goal = oath.kernel.Goal { circuit: move b.circuit, safe, normal: result.path }
     if !goal.valid() { fail Problem { why: "circuit budget exhausted or invalid goal" } }
