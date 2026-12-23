@@ -1,4 +1,7 @@
 /// The compiler, its dependencies and std come from Blood v0.0.19.
 Workspace {
-    members: ["std", "compiler", "pkg/core", "pkg/binfmt", "pkg/diff", "pkg/verify", "kernel", "prover", "oath"]
+    members: [
+        "std", "compiler", "pkg/core", "pkg/binfmt", "pkg/diff", "pkg/verify"
+        "kernel", "prover", "oath", "integration"
+    ]
 }
