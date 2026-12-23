@@ -122,6 +122,13 @@ test "canonical syntax sharing remaps both children and preserves checked replay
     }")?
 }
 
+test "argument mismatch under a shared transparent function still permits reduction" {
+    verified("def ignore(x: Nat) -> Nat { 0 }
+        theorem ok -> ignore(0) == ignore(1) { refl }")?
+    let bad = "def keep(x: Nat) -> Nat { x } theorem no -> keep(0) == keep(1) { refl }"
+    assert (try elaborate(bad)) is .Err(Diagnostic { code: "type" })
+}
+
 test "list and Boolean eliminators compute at both levels and reject invalid branches" {
     verified("def Flip(b: Bool) -> Type { BoolElim1(fn(_) => Type, Nat, Bool, b) }
         def yes -> Flip(True) { 0 }

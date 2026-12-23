@@ -61,7 +61,7 @@ The core design needs to account for:
 - Structural and well-founded recursion for total logical computation.
 - Erasure of computationally irrelevant proofs, with a justification that erasure preserves observable behavior.
 
-The choice of calculus remains open. The [vector example](README.md#types-that-depend-on-values) gives a concrete test: check that appending vectors of lengths `n` and `m` produces a vector of length `n + m`, then separately prove that the elements appear in order.
+The [current rules](kernel/RULES.md#closed-dependent-terms) use a small intensional calculus. The [vector example](README.md#types-that-depend-on-values) checks that appending vectors of lengths `n` and `m` produces a vector of length `n + m`, then separately proves ordered traversal. The [source guide](docs/PROOFS.md) covers the pure mathematical language.
 
 ### Computation, ownership, and effects
 
@@ -112,7 +112,7 @@ The initial checker must confirm that a certificate matches the function body, c
 
 Initially we would also trust the proof obligation generator to cover every reachable path. If it skips a branch that traps, every proof it requests could still be valid.
 
-The goal is to remove that assumption. Given **both the original BIR and the certificate**, the checker should use the formal semantics of BIR to verify path coverage independently. [Rattle's MIR certificates](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/logic/checker/src/Function.antt#L248-L276) illustrate one approach.
+The goal is to remove that assumption. Given **both the original BIR and the certificate**, the checker should use the formal semantics of BIR to verify path coverage independently. The [proposed refinement contract](docs/BRIDGE.md) gives a first target, required evidence and rejection criteria. This connection is future work.
 
 For `midpoint`, an agent could state a theorem in the dependent core about executing the exact BIR of the function. The agent can reason about the average using mathematical integers, but it must also prove that each intermediate result in the actual `u8` computation fits. The kernel checks the resulting proof.
 

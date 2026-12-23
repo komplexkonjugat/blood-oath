@@ -150,8 +150,10 @@ fn Elab.lower(mut e: Elab, tree: Syntax, id: u64, goal: Option<u32>) -> Typed fa
             let v = e.lower(tree, value, ty)?
             // A local abbreviation may have no uses and vanish from the
             // exported graph. Check its complete expansion before erasing it.
+            let frontier = e.k.sig.terms.nodes.len()
             let actual = e.k.infer(v.term, 0)?
             e.convert(name.at, actual, v.ty)?
+            e.k.sig.terms.nodes.truncate(frontier)
             let n = e.aliases.len()
             defer e.aliases.truncate(n)
             let alias = Typed { term: v.term, ty: ty ?? v.ty }

@@ -164,7 +164,7 @@ blood-oath proof certify math/sorting.proof --out build/sorting.ocp
 blood-oath proof replay math/sorting.proof build/sorting.ocp
 ```
 
-The [sorting proof](math/sorting.proof) covers arbitrary finite lists, including duplicate keys and records with distinct payloads. The [guide](docs/PROOFS.md) explains how to write a theorem, inspect a goal, export statements separately, and check a certificate offline.
+The [sorting proof](math/sorting.proof) covers arbitrary finite lists, including duplicate keys and records with distinct payloads. The [binary searches](math/search.proof) take at most `ceil(log₂(n+1))` pivot comparisons. The [index theorem](math/index.proof) recovers the exact filtered records in input order using either sort. The [guide](docs/PROOFS.md) explains how to write a theorem, inspect a goal, export statements separately, and check a certificate offline.
 
 ### Select functions and reuse proofs
 

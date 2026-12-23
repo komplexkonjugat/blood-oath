@@ -12,8 +12,9 @@ See the [proof guide](PROOFS.md) and [formal rules](../kernel/RULES.md).
 - [x] Add proof commands and independent, bounded certificate replay.
 - [x] Prove the arithmetic and vector laws and demonstrate extension by another library.
 - [x] Prove stable sorting by insertion and merging, uniqueness and equivalence.
-- [ ] Verify both binary search boundaries, linear reference agreement and comparison bounds.
-- [ ] Compose exact-key lookup from sorting and searching; test defective implementations.
+- [x] Verify both binary search boundaries, linear reference agreement and comparison bounds.
+- [x] Compose exact-key lookup from sorting and searching.
+- [ ] Test defective implementations.
 - [ ] Exercise hostile inputs, VM/native regressions, lint and CI.
 - [ ] Measure resource use and validate the documented procedure in a clean checkout.
 
@@ -37,6 +38,14 @@ two sorted results satisfying this specification coincide. `math/sorting.proof`
 uses that theorem to relate a fold of insertions to a binary carry schedule of
 adjacent merges. A separate permutation argument works without element equality.
 
+`math/search.proof` specializes a single comparison-traced binary routine to
+both ranks. The left subtree contains `floor(n/2)` records. The proof of the
+least sufficient height gives a tight comparison bound; accessing the pivot
+in a linked list still takes traversal. `math/index.proof` combines the two
+partition theorems with ordered buckets to recover the exact filtered rows.
+Its closure has 282 declarations. This motivated allowing 512 declarations;
+the aggregate core node budget stayed at 32,768.
+
 ## Reproduction
 
 The build requires Blood 0.0.19 and native build tools on `PATH`. From the project root:
@@ -48,6 +57,8 @@ blood test kernel proof prover --engine native --timeout 120
 blood test oath integration --engine native --timeout 240
 blood lint kernel proof proofcli prover oath integration --all-errors
 build/bin/blood-oath proof bench math/sorting.proof
+build/bin/blood-oath proof bench math/access.proof
+build/bin/blood-oath proof bench math/index.proof
 ```
 
 Run successive test selections serially or give each a separate `--db` directory.

@@ -1,0 +1,79 @@
+import binary
+import linear
+
+theorem descend_sorted(T: Type, key: T -> Nat, s: Focus(T), b: Bool, h: Sorted(T,key,unfocus(T,s)))
+    -> Sorted(T,key,descend(T,s,b)) {
+    let l = before(T,s);
+    let x = pivot(T,s);
+    let r = after(T,s);
+    let suffix = right_sorted(T,key,l,Link(T,x,r),h);
+    cases b {
+        True(t) => rw(t,sorted_from(T,key,r,key(x),snd(suffix)))
+        False(f) => rw(f,left_chain(T,key,l,Link(T,x,r),0,h))
+    }
+}
+
+// For either outcome the dropped prefix plus the rank in the chosen
+// subinterval is the linear rank in the whole interval.
+theorem linear_split(T: Type, key: T -> Nat, p: T -> Bool, down: Down(T,key,p),
+                     s: Focus(T), b: Bool, h: Sorted(T,key,unfocus(T,s)), eq: p(pivot(T,s)) == b)
+    -> offset(T,s,b) + linear(T,p,descend(T,s,b)) == linear(T,p,unfocus(T,s)) {
+    let l = before(T,s);
+    let x = pivot(T,s);
+    let r = after(T,s);
+    cases b {
+        True(t) => rw(t,symm(linear_right(T,key,p,down,l,x,r,trans(eq,t),h)))
+        False(f) => rw(f,symm(linear_left(T,p,l,x,r,trans(eq,f))))
+    }
+}
+
+// Correctness is proved for every valid execution, independently of
+// the recursion budget, then instantiated with the actual search path.
+theorem trace_linear(T: Type, key: T -> Nat, p: T -> Bool, down: Down(T,key,p), es: List<Probe(T)>)
+    -> forall(xs: List<T>, i: Nat) -> Sorted(T,key,xs) -> Trace(T,p,es,xs,i) -> i == linear(T,p,xs) {
+    induction es {
+        Empty => fn(xs,i,_,ok) => rw(fst(ok),snd(ok),refl)
+        Link(e,_,ih) => fn(xs,i,h,ok) =>
+            let s = fst(e);
+            let b = snd(e);
+            let rebuild = fst(fst(ok));
+            let outcome = snd(snd(snd(fst(ok))));
+            let sorted = rewrite(symm(rebuild),Sorted(T,key),h);
+            let j = fst(snd(ok));
+            let update = fst(snd(snd(ok)));
+            let child = snd(snd(snd(ok)));
+            let sub = ih(descend(T,s,b),j,descend_sorted(T,key,s,b,sorted),child);
+            trans(update,cong(add(offset(T,s,b)),sub),
+                linear_split(T,key,p,down,s,b,sorted,outcome),cong(linear(T,p),rebuild))
+    }
+}
+theorem binary_linear(T: Type, key: T -> Nat, p: T -> Bool, down: Down(T,key,p), xs: List<T>,
+                      h: Sorted(T,key,xs))
+    -> rank(T,binary(T,p,xs)) == linear(T,p,xs) {
+    let a = binary(T,p,xs);
+    trace_linear(T,key,p,down,events(T,a),xs,rank(T,a),h,binary_safe(T,p,xs))
+}
+theorem binary_partition(T: Type, key: T -> Nat, p: T -> Bool, down: Down(T,key,p), xs: List<T>,
+                         h: Sorted(T,key,xs))
+    -> Partition(T,p,xs,rank(T,binary(T,p,xs))) {
+    rw(binary_linear(T,key,p,down,xs,h),linear_partition(T,key,p,down,xs,h))
+}
+
+// Any correct partition has this exact rank. This permits later clients
+// to reason solely from a boundary specification.
+theorem partition_rank(T: Type, p: T -> Bool, i: Nat) ->
+    forall(xs: List<T>) -> Partition(T,p,xs,i) -> i == linear(T,p,xs) {
+    induction i {
+        Zero => fn(xs) => induction xs {
+            Empty => fn(_) => refl
+            Link(x,ys,_) => fn(h) => symm(linear_no(T,p,x,ys,fst(snd(snd(h)))))
+        }
+        Succ(k, ih) => fn(xs) => induction xs {
+            Empty => fn(h) => void(Succ(k) == linear(T,p,Empty(T)),fst(h))
+            Link(x,ys,_) => fn(h) =>
+                let ok = fst(snd(h));
+                let tail_part: Partition(T,p,ys,k) = pair(fst(h),pair(snd(ok),snd(snd(h))));
+                trans(cong(Succ,ih(ys,tail_part)),symm(linear_yes(T,p,x,ys,fst(ok))))
+        }
+    }
+}

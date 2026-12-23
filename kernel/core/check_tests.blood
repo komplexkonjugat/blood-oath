@@ -49,6 +49,26 @@ test "type checking refuses to guess when conversion fuel runs out" {
     assert (try k.equal(x, y, 0)) is .Err(.Limit)
 }
 
+test "conversion and sorting release scratch without restoring fuel" {
+    let k = Kernel { sig: signature() }
+    let n = k.emit(.Const(.Nat))?
+    let x = k.emit(.Var(0))?
+    let f = k.emit(.Lam { domain: n, body: x })?
+    let z = k.emit(.Const(.Zero))?
+    let y = k.emit(.App { callee: f, argument: z })?
+    let u = k.emit(.Universe(0))?
+    let start = k.fuel
+    let size = k.sig.terms.nodes.len()
+    k.equal(z,y,0)?
+    assert (try k.equal(z,n,0)) is .Err(.TypeMismatch)
+    assert k.sort(u,0)? == 1
+    assert (try k.sort(y,0)) is .Err(.ExpectedType)
+    assert k.sig.terms.nodes.len() == size
+    assert k.fuel < start
+    let actual = k.infer(y,0)?
+    k.equal(actual,n,0)?
+}
+
 test "substitution under binders avoids capture" {
     // (A : U0) -> (x : A) -> Nat -> A
     let s = Terms {}

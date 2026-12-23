@@ -1,0 +1,158 @@
+import midpoint
+
+// Each event records the focused interval and the Boolean result of one
+// comparison on its pivot. The search returns a rank and its actual path.
+def Probe(T: Type) -> Type { And(Focus(T),Bool) }
+def probe(T: Type, s: Focus(T), b: Bool) -> Probe(T) { pair(s,b) }
+def Answer(T: Type) -> Type { And(Nat,List<Probe(T)>) }
+def done(T: Type) -> Answer(T) { pair(0,Empty(Probe(T))) }
+def rank(T: Type, a: Answer(T)) -> Nat { fst(a) }
+def events(T: Type, a: Answer(T)) -> List<Probe(T)> { snd(a) }
+def comparisons(T: Type, a: Answer(T)) -> Nat { length(Probe(T),events(T,a)) }
+
+// True means the pivot belongs to the prefix. Skip it together with
+// everything to its left. False keeps only the left interval.
+def descend(T: Type, s: Focus(T), b: Bool) -> List<T> {
+    Choose(List<T>,b,after(T,s),before(T,s))
+}
+def offset(T: Type, s: Focus(T), b: Bool) -> Nat {
+    Choose(Nat,b,Succ(length(T,before(T,s))),0)
+}
+def charge(T: Type, s: Focus(T), b: Bool, child: Answer(T)) -> Answer(T) {
+    pair(offset(T,s,b) + rank(T,child),Link(Probe(T),probe(T,s,b),events(T,child)))
+}
+def follow(T: Type, s: Focus(T), next: List<T> -> Answer(T), b: Bool) -> Answer(T) {
+    charge(T,s,b,next(descend(T,s,b)))
+}
+def visit(T: Type, p: T -> Bool, s: Focus(T), next: List<T> -> Answer(T)) -> Answer(T) {
+    follow(T,s,next,p(pivot(T,s)))
+}
+def search_at(T: Type, p: T -> Bool, h: Nat) -> List<T> -> Answer(T) {
+    induction h {
+        Zero => fn(_) => done(T)
+        Succ(_, next) => fn(xs) => induction xs {
+            Empty => done(T)
+            Link(x,ys,_) => visit(T,p,middle(T,x,ys),next)
+        }
+    }
+}
+def binary(T: Type, p: T -> Bool, xs: List<T>) -> Answer(T) {
+    search_at(T,p,height(length(T,xs)),xs)
+}
+
+// The cost semantics counts comparisons on keys. Splitting, list traversal
+// and computing the height are structural operations with no calls to p.
+theorem comparison_step(T: Type, p: T -> Bool, s: Focus(T), next: List<T> -> Answer(T))
+    -> comparisons(T,visit(T,p,s,next)) ==
+        Succ(comparisons(T,next(descend(T,s,p(pivot(T,s)))))) { refl }
+
+// An independently stated path invariant. Each event must exhibit a real
+// decomposition of the current list, exact midpoint sizes, strict decrease
+// on BOTH sides, and the correct outcome for the probed key.
+def ValidProbe(T: Type, p: T -> Bool, xs: List<T>, e: Probe(T)) -> Type {
+    let s = fst(e);
+    let n = predecessor(length(T,xs));
+    And(unfocus(T,s) == xs,
+        And(Sizes(T,s,left_size(n),right_size(n)),
+        And(Decreases(T,s,length(T,xs)),p(pivot(T,s)) == snd(e))))
+}
+def Trace(T: Type, p: T -> Bool, es: List<Probe(T)>) -> List<T> -> Nat -> Type {
+    induction es {
+        Empty => fn(xs,i) => And(xs == Empty(T),i == 0)
+        Link(e,_,ih) => fn(xs,i) =>
+            And(ValidProbe(T,p,xs,e),Sigma(Nat,fn(j) =>
+                And(i == offset(T,fst(e),snd(e)) + j,ih(descend(T,fst(e),snd(e)),j))))
+    }
+}
+def Executes(T: Type, p: T -> Bool, xs: List<T>, a: Answer(T)) -> Type {
+    Trace(T,p,events(T,a),xs,rank(T,a))
+}
+theorem probe_valid(T: Type, p: T -> Bool, x: T, xs: List<T>) ->
+    ValidProbe(T,p,Link(T,x,xs),probe(T,middle(T,x,xs),p(pivot(T,middle(T,x,xs))))) {
+    pair(middle_rebuild(T,x,xs),pair(middle_sizes(T,x,xs),pair(middle_decreases(T,x,xs),refl)))
+}
+theorem descend_fits(T: Type, s: Focus(T), b: Bool, c: Nat, fits: Fits(T,s,c))
+    -> Le(length(T,descend(T,s,b)),c) {
+    cases b {
+        True(t) => rw(t,snd(fits))
+        False(f) => rw(f,fst(fits))
+    }
+}
+theorem visit_executes(T: Type, p: T -> Bool, xs: List<T>, s: Focus(T), next: List<T> -> Answer(T),
+                       valid: ValidProbe(T,p,xs,probe(T,s,p(pivot(T,s)))),
+                       child: Executes(T,p,descend(T,s,p(pivot(T,s))),next(descend(T,s,p(pivot(T,s))))))
+    -> Executes(T,p,xs,visit(T,p,s,next)) {
+    pair(valid,pair(rank(T,next(descend(T,s,p(pivot(T,s))))),pair(refl,child)))
+}
+
+// The capacity invariant excludes the only possible premature stop:
+// a nonempty interval at height zero. No ordering assumption is needed.
+theorem search_executes(T: Type, p: T -> Bool, h: Nat) ->
+    forall(xs: List<T>) -> Le(length(T,xs),capacity(h)) -> Executes(T,p,xs,search_at(T,p,h,xs)) {
+    induction h {
+        Zero => fn(xs) => induction xs {
+            Empty => fn(_) => pair(refl,refl)
+            Link(x,ys,_) => fn(bad) => void(Executes(T,p,Link(T,x,ys),done(T)),bad)
+        }
+        Succ(k, ih) => fn(xs) => induction xs {
+            Empty => fn(_) => pair(refl,refl)
+            Link(x,ys,_) => fn(fit) =>
+                let s = middle(T,x,ys);
+                let b = p(pivot(T,s));
+                let smaller = descend_fits(T,s,b,capacity(k),middle_fits(T,x,ys,k,fit));
+                visit_executes(T,p,Link(T,x,ys),s,search_at(T,p,k),probe_valid(T,p,x,ys),
+                    ih(descend(T,s,b),smaller))
+        }
+    }
+}
+theorem binary_safe(T: Type, p: T -> Bool, xs: List<T>) -> Executes(T,p,xs,binary(T,p,xs)) {
+    search_executes(T,p,height(length(T,xs)),xs,height_fits(length(T,xs)))
+}
+
+theorem comparison_height(T: Type, p: T -> Bool, h: Nat) ->
+    forall(xs: List<T>) -> Le(comparisons(T,search_at(T,p,h,xs)),h) {
+    induction h {
+        Zero => fn(_) => refl
+        Succ(k, ih) => fn(xs) => induction xs {
+            Empty => refl
+            Link(x,ys,_) =>
+                let s = middle(T,x,ys);
+                ih(descend(T,s,p(pivot(T,s))))
+        }
+    }
+}
+theorem binary_log(T: Type, p: T -> Bool, xs: List<T>)
+    -> Le(comparisons(T,binary(T,p,xs)),height(length(T,xs))) {
+    comparison_height(T,p,height(length(T,xs)),xs)
+}
+
+// Sharpness: for an always-false test the larger child is visited at
+// every step. Its comparison count has capacity for the entire input.
+theorem left_path(T: Type, p: T -> Bool, never: forall(x: T) -> Fails(p(x)), h: Nat) ->
+    forall(xs: List<T>) -> Le(length(T,xs),capacity(h)) ->
+        Le(length(T,xs),capacity(comparisons(T,search_at(T,p,h,xs)))) {
+    induction h {
+        Zero => fn(_, fit) => fit
+        Succ(k, ih) => fn(xs) => induction xs {
+            Empty => fn(_) => refl
+            Link(x,ys,_) => fn(fit) =>
+                let s = middle(T,x,ys);
+                let next = search_at(T,p,k);
+                let l = before(T,s);
+                let c = comparisons(T,next(l));
+                let sub = ih(l,fst(middle_fits(T,x,ys,k,fit)));
+                let covers = left_covers(length(T,ys),capacity(c),
+                    rewrite(fst(middle_sizes(T,x,ys)),fn(n) => Le(n,capacity(c)),sub));
+                let cost = trans(comparison_step(T,p,s,next),
+                    cong(fn(b: Bool) => Succ(comparisons(T,next(descend(T,s,b)))),never(pivot(T,s))));
+                rewrite(symm(cost),fn(m) => Le(length(T,Link(T,x,ys)),capacity(m)),covers)
+        }
+    }
+}
+theorem exact_left_cost(T: Type, p: T -> Bool, never: forall(x: T) -> Fails(p(x)), xs: List<T>)
+    -> comparisons(T,binary(T,p,xs)) == height(length(T,xs)) {
+    let n = length(T,xs);
+    let cost = comparisons(T,binary(T,p,xs));
+    let cover = left_path(T,p,never,height(n),xs,height_fits(n));
+    le_antisym(cost,height(n),binary_log(T,p,xs),height_least(n,cost,cover))
+}

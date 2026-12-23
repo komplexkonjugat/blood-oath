@@ -167,6 +167,28 @@ recursion on its first argument and `VecElim` to prepend each left element.
 The [tests](../prover/append_tests.blood) check its polymorphic length type
 and a separate equality of concrete vectors.
 
+### Intended scope
+
+The signature is deliberately fixed. Neither Π nor Σ has judgmental η.
+There is no general inductive declaration mechanism, proof irrelevance,
+function extensionality, uniqueness of identity proofs, univalence, quotient
+former or universe cumulativity. In particular a pair's projections are
+available without a general dependent pair induction rule. The current
+`NatElim`, `VecElim` and `IdElim` target `U 0` only. Level-one Boolean and
+list elimination cover the type-valued predicates in this library. Keep
+these two explicit level choices until a new workload warrants reviewing
+level parameters, formation rules, reduction, wire compatibility and tests
+together. Adding large eliminators one at a time is not the plan.
+
+The conversion shortcuts compare literal de Bruijn syntax and use
+congruence for applications with identical callees. They apply during
+conversion of typed terms; they never replace scope or type checks. When
+arguments differ the common callee may ignore them, so conversion still
+tries head reduction. A fuel or depth refusal propagates. Scratch allocated
+by conversion and sort checking can be dropped on return: only success or
+a universe level escapes those judgments. No inferred type is cached
+across binder contexts.
+
 ### Term replay
 
 `oath.core.replay` takes a separate statement and a file containing ASCII
@@ -219,7 +241,7 @@ excessive lengths fail. Digests serve identification and error detection.
 Replay type-checks every declaration regardless of who produced either file.
 Consumers must establish that their chosen OCS expresses the intended claims.
 
-Module limits are 256 declarations, 64 bytes per nonempty unique name, 32,768
+Module limits are 512 declarations, 64 bytes per nonempty unique name, 32,768
 nodes across statements, definitions and evidence, 8,192 per table, 512 KiB
 per file, 65,536 arena nodes, depth 128 and two million traversal/reduction
 fuel units. Source parsing, elaboration and pretty-printing have additional

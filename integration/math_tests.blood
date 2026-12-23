@@ -8,7 +8,7 @@ test "mathematics checks and replays against source and standalone statements" p
     let temp = std.r#test.TempDir.with_prefix("oath-math")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
-    for name in ["foundations", "paths", "sorting", "ties"] {
+    for name in ["foundations", "paths", "sorting", "ties", "search", "access", "probes", "index", "examples"] {
         let file = std.sys.Fs.resolve("math/$name.proof")?
         let checked = report(exe,dir,["proof","check",file.clone()],0)?
         assert checked.get("verdict")?.as_str() == .Some("CHECKED")

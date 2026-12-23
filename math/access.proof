@@ -1,0 +1,129 @@
+import search
+
+// At is a partial lookup relation, with no sentinel. The witness contains
+// the actual suffix after the indicated element.
+def At(T: Type, xs: List<T>, i: Nat, x: T) -> Type {
+    Sigma(List<T>,fn(rest) => drop(T,i,xs) == Link(T,x,rest))
+}
+theorem drop_prefix(T: Type, xs: List<T>, ys: List<T>)
+    -> drop(T,length(T,xs),join(T,xs,ys)) == ys {
+    induction xs { Empty => refl Link(_,_,ih) => ih }
+}
+theorem pivot_access(T: Type, p: T -> Bool, xs: List<T>, e: Probe(T), ok: ValidProbe(T,p,xs,e))
+    -> And(Lt(length(T,before(T,fst(e))),length(T,xs)),
+           At(T,xs,length(T,before(T,fst(e))),pivot(T,fst(e)))) {
+    let s = fst(e);
+    let l = before(T,s);
+    let r = after(T,s);
+    pair(fst(fst(snd(snd(ok)))),pair(r,rw(symm(fst(ok)),drop_prefix(T,l,Link(T,pivot(T,s),r)))))
+}
+
+// Explicit statements at an arbitrary index. These bridge the list
+// predicates used by the search to a client's per-record obligations.
+theorem all_here(T: Type, P: T -> Type, xs: List<T>, x: T, ok: All(T,P,xs), at: At(T,xs,0,x)) -> P(x) {
+    let nonempty = rewrite(snd(at),All(T,P),ok);
+    fst(nonempty)
+}
+theorem at_before(T: Type, P: T -> Type, n: Nat) ->
+    forall(xs: List<T>, i: Nat, x: T) -> Lt(i,n) -> At(T,xs,i,x) -> All(T,P,take(T,n,xs)) -> P(x) {
+    induction n {
+        Zero => fn(_,_,x,bad,_,_) => void(P(x),bad)
+        Succ(k, ih) => fn(xs) => induction xs {
+            Empty => fn(i,x,_,at,_) =>
+                let bad = trans(symm(snd(at)),drop_empty(T,i));
+                void(P(x),nonempty(T,x,fst(at),bad))
+            Link(y,ys,_) => fn(i) => induction i {
+                Zero => fn(x,_,at,h) =>
+                    let eq = cong(head_or(T,x),snd(at));
+                    rewrite(eq,P,fst(h))
+                Succ(j,_) => fn(x,ltj,at,h) => ih(ys,j,x,ltj,at,snd(h))
+            }
+        }
+    }
+}
+theorem at_all(T: Type, P: T -> Type, i: Nat) ->
+    forall(xs: List<T>, x: T) -> At(T,xs,i,x) -> All(T,P,xs) -> P(x) {
+    induction i {
+        Zero => fn(xs,x,at,h) => all_here(T,P,xs,x,h,at)
+        Succ(j,ih) => fn(xs) => induction xs {
+            Empty => fn(x,at,_) =>
+                let bad = trans(symm(snd(at)),drop_empty(T,Succ(j)));
+                void(P(x),nonempty(T,x,fst(at),bad))
+            Link(_,ys,_) => fn(x,at,h) => ih(ys,x,at,snd(h))
+        }
+    }
+}
+theorem at_after(T: Type, P: T -> Type, n: Nat) ->
+    forall(xs: List<T>, i: Nat, x: T) -> Le(n,i) -> At(T,xs,i,x) -> All(T,P,drop(T,n,xs)) -> P(x) {
+    induction n {
+        Zero => fn(xs,i,x,_,at,h) => at_all(T,P,i,xs,x,at,h)
+        Succ(k,ih) => fn(xs,i) => induction i {
+            Zero => fn(x,bad,_,_) => void(P(x),bad)
+            Succ(j,_) => fn(x,leq,at,h) => ih(tail(T,xs),j,x,leq,at,h)
+        }
+    }
+}
+theorem lower_at(T: Type, key: T -> Nat, xs: List<T>, q: Nat, h: Sorted(T,key,xs),
+                 i: Nat, x: T, at: At(T,xs,i,x))
+    -> And(Lt(i,lower_bound(T,key,xs,q)) -> Lt(key(x),q),
+           Le(lower_bound(T,key,xs,q),i) -> Le(q,key(x))) {
+    let n = lower_bound(T,key,xs,q);
+    pair(fn(a) => at_before(T,fn(z) => Lt(key(z),q),n,xs,i,x,a,at,lower_before(T,key,xs,q,h)),
+         fn(b) => at_after(T,fn(z) => Le(q,key(z)),n,xs,i,x,b,at,lower_after(T,key,xs,q,h)))
+}
+theorem upper_at(T: Type, key: T -> Nat, xs: List<T>, q: Nat, h: Sorted(T,key,xs),
+                 i: Nat, x: T, at: At(T,xs,i,x))
+    -> And(Lt(i,upper_bound(T,key,xs,q)) -> Le(key(x),q),
+           Le(upper_bound(T,key,xs,q),i) -> Lt(q,key(x))) {
+    let n = upper_bound(T,key,xs,q);
+    pair(fn(a) => at_before(T,fn(z) => Le(key(z),q),n,xs,i,x,a,at,upper_before(T,key,xs,q,h)),
+         fn(b) => at_after(T,fn(z) => Lt(q,key(z)),n,xs,i,x,b,at,upper_after(T,key,xs,q,h)))
+}
+
+// The rank is a valid gap even if the caller breaks sortedness. A left
+// step stays within the prefix, a right step adds its exact starting offset.
+theorem in_range(T: Type, s: Focus(T), b: Bool, j: Nat, fit: Le(j,length(T,descend(T,s,b))))
+    -> Le(offset(T,s,b) + j,length(T,unfocus(T,s))) {
+    let l = before(T,s);
+    let r = after(T,s);
+    let n = length(T,l);
+    let m = length(T,r);
+    let total: length(T,unfocus(T,s)) == Succ(n + m) =
+        trans(length_join(T,l,Link(T,pivot(T,s),r)),add_succ(n,m));
+    cases b {
+        True(t) =>
+            let right = rewrite(t,fn(z) => Le(j,length(T,descend(T,s,z))),fit);
+            rw(t,total,add_mono(n,j,m,right))
+        False(f) =>
+            let left = rewrite(f,fn(z) => Le(j,length(T,descend(T,s,z))),fit);
+            rw(f,total,raise(j,n + m,le_trans(j,n,n + m,left,le_add(n,m))))
+    }
+}
+theorem trace_range(T: Type, p: T -> Bool, es: List<Probe(T)>) ->
+    forall(xs: List<T>, i: Nat) -> Trace(T,p,es,xs,i) -> Le(i,length(T,xs)) {
+    induction es {
+        Empty => fn(_,_,ok) => rw(snd(ok),refl)
+        Link(e,_,ih) => fn(xs,i,ok) =>
+            let s = fst(e);
+            let b = snd(e);
+            let j = fst(snd(ok));
+            let update = fst(snd(snd(ok)));
+            let sub = ih(descend(T,s,b),j,snd(snd(snd(ok))));
+            rw(symm(fst(fst(ok))),update,in_range(T,s,b,j,sub))
+    }
+}
+theorem binary_range(T: Type, p: T -> Bool, xs: List<T>) -> Le(rank(T,binary(T,p,xs)),length(T,xs)) {
+    let a = binary(T,p,xs);
+    trace_range(T,p,events(T,a),xs,rank(T,a),binary_safe(T,p,xs))
+}
+theorem lower_valid(T: Type, key: T -> Nat, xs: List<T>, q: Nat)
+    -> Le(lower_bound(T,key,xs,q),length(T,xs)) { binary_range(T,below(T,key,q),xs) }
+theorem upper_valid(T: Type, key: T -> Nat, xs: List<T>, q: Nat)
+    -> Le(upper_bound(T,key,xs,q),length(T,xs)) { binary_range(T,through(T,key,q),xs) }
+
+// Explicit bounded gaps for use as dependent return values.
+def Gap(n: Nat) -> Type { Sigma(Nat,fn(i) => Le(i,n)) }
+def lower_gap(T: Type, key: T -> Nat, xs: List<T>, q: Nat)
+    -> Gap(length(T,xs)) { pair(lower_bound(T,key,xs,q),lower_valid(T,key,xs,q)) }
+def upper_gap(T: Type, key: T -> Nat, xs: List<T>, q: Nat)
+    -> Gap(length(T,xs)) { pair(upper_bound(T,key,xs,q),upper_valid(T,key,xs,q)) }

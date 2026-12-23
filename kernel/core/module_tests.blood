@@ -121,3 +121,21 @@ test "OCS and OCP have strict framing and bounded table lengths" {
     for byte in sum { huge.push(byte) }
     assert refuses_module(m, huge.view_of())
 }
+
+test "module and proof count limits precede allocation and checking" {
+    let m = Module {}
+    let proofs: Vec<Terms> = []
+    for i in 0..MAX_DECLARATIONS {
+        m.entries.push(Declaration { name: "law$i", statement: Terms { nodes: [.Const(.Nat)] } })
+        proofs.push(Terms { nodes: [.Const(.Zero)] })
+    }
+    let bytes = m.certificate(proofs)?
+    replay_module(m,bytes.view_of())?
+    m.entries.push(Declaration { name: "too_many", statement: Terms { nodes: [.Const(.Nat)] } })
+    proofs.push(Terms { nodes: [.Const(.Zero)] })
+    assert (try check_module(m,proofs)) is .Err(Rejection { slot: 0, reason: .Limit })
+    assert (try m.encode()) is .Err(_)
+    let bad: Vec<u8> = [79,67,83,1]
+    bind.Pack.pack(MAX_DECLARATIONS + 1,mut bad.items)
+    assert (try decode_module(bad.view_of())) is .Err(_)
+}

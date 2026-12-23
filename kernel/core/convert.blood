@@ -146,6 +146,25 @@ priv fn Kernel.identical(mut k: Kernel, left: u32, right: u32, depth: u64) -> bo
 fn Kernel.equal(mut k: Kernel, left: u32, right: u32, depth: u64) fails { Refusal } {
     k.tick(depth)?
     if left == right || k.identical(left, right, depth)? { return }
+    // This judgment exports no term. Release every intermediate reduct
+    // on return, retaining the shared fuel charge for all work performed.
+    let frontier = k.sig.terms.nodes.len()
+    defer k.sig.terms.nodes.truncate(frontier)
+    // Congruence is sufficient for a common callee. It is not necessary:
+    // the callee may discard its argument. On mismatch still try reduction.
+    // This avoids expanding a large dependent predicate just to compare
+    // its two definitionally equal indices.
+    if k.at(left) is .App { callee: f, argument: p } {
+        if k.at(right) is .App { callee: g, argument: q } {
+            if k.identical(f, g, depth + 1)? {
+                let same = try { k.equal(p, q, depth + 1)?; true } catch {
+                    Refusal.TypeMismatch => false
+                    _ => ?
+                }
+                if same { return }
+            }
+        }
+    }
     let a = k.weak(left, depth + 1)?
     let b = k.weak(right, depth + 1)?
     let x = k.at(a)

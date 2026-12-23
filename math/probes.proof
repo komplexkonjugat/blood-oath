@@ -1,0 +1,11 @@
+import access
+
+// Direct computations supplement the quantified proofs. With two ties
+// lower follows the larger left child, upper immediately reaches the end.
+def identity_key(x: Nat) -> Nat { x }
+def repeated -> List<Nat> { Link(Nat,1,single(Nat,1)) }
+theorem lower_tie -> lower_bound(Nat,identity_key,repeated,1) == 0 { refl }
+theorem upper_tie -> upper_bound(Nat,identity_key,repeated,1) == 2 { refl }
+theorem two_comparisons -> comparisons(Nat,lower_search(Nat,identity_key,repeated,1)) == 2 { refl }
+theorem one_comparison -> comparisons(Nat,upper_search(Nat,identity_key,repeated,1)) == 1 { refl }
+theorem no_comparison -> comparisons(Nat,lower_search(Nat,identity_key,Empty(Nat),0)) == 0 { refl }

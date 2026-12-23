@@ -141,3 +141,59 @@ replays, reporting nanoseconds, sizes and process memory.
 boundary. [Paths](../math/paths.proof) illustrates a separate use of the
 language: a dependent equality motive that varies with both endpoint and
 witness, and congruence between different fibers.
+
+## Reading the binary search and index proofs
+
+```sh
+blood-oath proof check math/search.proof
+blood-oath proof check math/access.proof
+blood-oath proof check math/probes.proof
+blood-oath proof bench math/index.proof
+blood-oath proof check math/examples.proof
+```
+
+For `lower_bound` the passing prefix has keys `< target`; for `upper_bound`
+it has keys `<= target`. Both ranks are gaps, so `length(xs)` is a valid
+answer. The [linear reference](../math/linear.proof) counts passing heads
+until the first failure. The [binary program](../math/binary.proof) chooses
+one pivot, compares once and continues on one of the two remaining lists.
+It returns a rank together with the visited intervals and outcomes.
+
+- [Midpoint](../math/midpoint.proof) walks a nonempty interval to its
+  middle. The decomposition recovers the original interval. For `n+1`
+  records, the left and right lengths sum to `n`, and the left is equal to
+  the right or larger by one. Both children are strictly shorter.
+- `Trace` requires each recorded focus to reconstruct the current interval,
+  both decreases, the correct decision, the rank update, and an empty
+  interval at the end. `binary_safe` proves it for the actual computation.
+  [Access](../math/access.proof) proves the validity of the pivot offset,
+  both ranks even without sortedness, and the two partition implications
+  at every existing index of a sorted input.
+- [Boundary](../math/boundary.proof) proves any valid trace for a downward
+  closed test on a sorted list has the linear rank. [Search](../math/search.proof)
+  applies this twice, with precise inequalities on each side.
+- [Height](../math/height.proof) proves `capacity(h) + 1 = 2^h` and that
+  `height(n)` is the least `h` with `n + 1 <= 2^h`. A nonempty interval
+  fitting level `h+1` has both children fitting level `h`. This prevents
+  premature termination and gives the exact upper bound **ceil(log₂(n+1))**.
+  The always-left path attains it. `lower_sharp` uses target zero;
+  `upper_sharp` uses a constant positive key and target zero.
+- One comparison means one application of the pivot test. `comparisons`
+  counts the actual trace, with one event per nonempty step. The two
+  [tie examples](../math/probes.proof) cost two and one respectively.
+  Computing lengths, walking linked lists, evaluating keys, unary arithmetic,
+  materializing traces and extracting the slice are outside this metric.
+  **There is no logarithmic running-time claim.**
+- [Slice](../math/slice.proof) uses only sortedness and the partitions to
+  identify `[lower, upper)` with the equal-key bucket. [Index](../math/index.proof)
+  stores the key and a sorted run. `lookup_build_index` and `lookup_insertion`
+  compose this result with stability. Both return the exact filtered list
+  of **original records**, including repeated keys in input order. See the
+  [worked example](../math/examples.proof) with two different payloads.
+
+## Boundaries of this alpha
+
+See the [intentional omissions](../kernel/RULES.md#intended-scope) for
+universe levels, equality and inductive families. The [proposed BIR contract](BRIDGE.md)
+describes what would be needed to relate a mathematical theorem to a Blood
+function. The connection is unimplemented.

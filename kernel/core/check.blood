@@ -63,6 +63,9 @@ fn Kernel.load(mut k: Kernel, terms: Terms) -> u32 fails { Refusal } {
 }
 
 fn Kernel.sort(mut k: Kernel, expr: u32, depth: u64) -> u32 fails { Refusal } {
+    // Only a universe level escapes this judgment, never an arena index.
+    let frontier = k.sig.terms.nodes.len()
+    defer k.sig.terms.nodes.truncate(frontier)
     let ty = k.infer(expr, depth + 1)?
     let wh = k.weak(ty, depth + 1)?
     let .Universe(level) = k.at(wh) else { fail Refusal.ExpectedType }

@@ -3,7 +3,7 @@
 /// never takes an arena, a context, or a previously checked prefix as input.
 namespace oath.core
 
-pub const MAX_DECLARATIONS: u64 = 256
+pub const MAX_DECLARATIONS: u64 = 512
 pub const MAX_MODULE_NODES: u64 = 32768
 pub const MODULE_FUEL: u64 = 2000000
 
