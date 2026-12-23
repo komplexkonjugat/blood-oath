@@ -12,15 +12,18 @@ const OUTPUT: str = "build/bin"
 
 struct Error { message: str }
 
-fn run(program: str, move args: Vec<str>, dir: str = "") -> str needs { std.sys.Process } fails { Error } {
-    let cmd = std.sys.command(program)
-    if dir != "" { std.sys.in_dir(mut cmd, dir) }
-    cmd.args = move args
-    let out = std.sys.Process.run_status(cmd) ?? fail Error { message: "could not run $program" }
+fn checked(cmd: std.sys.Command) -> str needs { std.sys.Process } fails { Error } {
+    let out = std.sys.Process.run_status(cmd) ?? fail Error { message: "could not run ${cmd.program}" }
     if !(out.status is .Code { code: 0 }) {
-        fail Error { message: "$program failed:\n${out.stderr}${out.stdout}" }
+        fail Error { message: "${cmd.program} failed:\n${out.stderr}${out.stdout}" }
     }
     out.stdout
+}
+
+fn run(program: str, move args: Vec<str>) -> str needs { std.sys.Process } fails { Error } {
+    let cmd = std.sys.command(program)
+    cmd.args = move args
+    checked(cmd)?
 }
 
 /// An existing checkout can contain edits outside the two patched files.
@@ -90,16 +93,30 @@ fn archive_name(json: str) -> str fails { Error } {
     } catch { _ => fail Error { message: "unexpected midpoint verification report" } }
 }
 
+/// Exercise the store beside this copy of the verifier. An empty override
+/// disables discovery, so omit the key entirely. Keep Blood's profiling
+/// channel private to the parent as with the default child environment.
+fn bundled_command(root: str, move args: Vec<str>) -> std.sys.Command
+    needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError }
+{
+    let cmd = std.sys.command(std.sys.Fs.resolve("$root/bin/blood-oath")?)
+    std.sys.in_dir(mut cmd, root)
+    cmd.args = move args
+    cmd.env = .Some(["$key=$value" for (key, value) in std.sys.Env.vars()
+        if !std.text.eq_ignore_ascii_case(key, "BLOOD_STD_STORE") && !key.starts_with("BLOOD_PROFILE_")])
+    cmd
+}
+
 /// Ship the source and a proof that a recipient can check offline. Replay
 /// from the extracted archive to catch missing files and location dependence.
-fn bundle(stage: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
+fn bundle(stage: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
     let root = "$stage/blood-oath"
     std.sys.Fs.make_dir_all("$root/examples")?
     for file in ["package.blood", "midpoint.blood", "midpoint_tests.blood"] {
         std.sys.Fs.write("$root/examples/$file", std.sys.Fs.read("examples/$file")?)?
     }
-    let exe = std.sys.Fs.resolve("$root/bin/blood-oath")?
-    let report = run(exe, ["prove", "examples", "example.midpoint", "--out", "midpoint.oath", "--json"], root)?
+    let prove = bundled_command(root, ["prove", "examples", "example.midpoint", "--out", "midpoint.oath", "--json"])?
+    let report = checked(prove)?
     let name = archive_name(report)?
     std.sys.Fs.write_atomic("$root/midpoint.json", report)?
     let path = "$stage/$name"
@@ -107,8 +124,8 @@ fn bundle(stage: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error
     let copy = "$stage/unpacked"
     std.sys.Fs.make_dir_all(copy)?
     let _ = run("tar", ["-xzf", path.clone(), "-C", copy.clone()])?
-    let checker = std.sys.Fs.resolve("$copy/blood-oath/bin/blood-oath")?
-    let replayed = run(checker, ["replay", "examples", "example.midpoint", "midpoint.oath", "--json"], "$copy/blood-oath")?
+    let replay = bundled_command("$copy/blood-oath", ["replay", "examples", "example.midpoint", "midpoint.oath", "--json"])?
+    let replayed = checked(replay)?
     if replayed != report { fail Error { message: "the unpacked verifier disagrees with the original proof report" } }
     let bytes = std.sys.Fs.read_regular_bounded(path, 512 * 1024 * 1024)?
     let sum = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
@@ -116,7 +133,7 @@ fn bundle(stage: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error
     name
 }
 
-fn build(profile: str, dist: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Error, std.sys.IoError } {
+fn build(profile: str, dist: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Error, std.sys.IoError } {
     if !std.sys.Fs.exists(PATCH)? || !std.sys.Fs.exists("workspace.blood")? {
         fail Error { message: "run this script from the Blood Oath repository root" }
     }
