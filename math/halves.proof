@@ -1,0 +1,25 @@
+import order
+
+// For an interval of n+1 records, split the n non-pivot records into
+// a = ceil(n/2) and b = floor(n/2). Thus a is floor((n+1)/2).
+// Swapping and incrementing makes these sizes structurally recursive.
+def halves(n: Nat) -> And(Nat,Nat) {
+    induction n {
+        Zero => pair(0,0)
+        Succ(_, ih) => pair(Succ(snd(ih)),fst(ih))
+    }
+}
+def left_size(n: Nat) -> Nat { fst(halves(n)) }
+def right_size(n: Nat) -> Nat { snd(halves(n)) }
+theorem half_sum(n: Nat) -> left_size(n) + right_size(n) == n {
+    induction n {
+        Zero => refl
+        Succ(k, ih) => cong(Succ,trans(add_comm(right_size(k),left_size(k)),ih))
+    }
+}
+theorem balanced(n: Nat) -> And(Le(right_size(n),left_size(n)),Le(left_size(n),Succ(right_size(n)))) {
+    induction n {
+        Zero => pair(refl,refl)
+        Succ(_, ih) => pair(snd(ih),fst(ih))
+    }
+}

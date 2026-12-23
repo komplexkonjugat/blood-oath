@@ -16,8 +16,8 @@ const ROOTS: [str; 12] = [
     "foundations", "paths", "sorting", "ties", "search", "access", "probes", "index",
     "examples", "counter_sorts", "counter_search", "counter_index"
 ]
-const LIBRARY: [str; 15] = [
-    "binary", "boundary", "carry", "height", "insertion", "linear", "logic", "merge",
+const LIBRARY: [str; 16] = [
+    "binary", "boundary", "carry", "halves", "height", "insertion", "linear", "logic", "merge",
     "mergesort", "midpoint", "order", "permutation", "sequences", "slice", "unique"
 ]
 
