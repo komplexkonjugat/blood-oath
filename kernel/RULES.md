@@ -67,9 +67,13 @@ either `Total(forks, steps, witness)` or `Violation(input)`. The checksum
 detects damage. It carries no authority to establish the claim.
 
 [Replay](../oath/replay.blood) recompiles the selected function, rebuilds
-the [subject](../oath/link.blood) and reconstructs the circuit. A positive
-claim also needs Blood's evaluator to return the modeled value on the
-witness. A negative claim needs an unsafe input and a matching trap kind,
+the [subject](../oath/link.blood) and reconstructs the circuit. Every
+contract trap in the decoded BIR must match the kind and source span of a
+declared clause, and every clause must have a matching trap. This check
+still relies on Blood lowering each condition and its control flow correctly.
+
+A positive claim also needs Blood's evaluator to return the modeled value
+on the witness. A negative claim needs an unsafe input and a matching trap kind,
 function and expression in Blood's evaluator. Any disagreement, unsupported
 operation, exhausted budget or rejected proof leaves the verdict unknown.
 

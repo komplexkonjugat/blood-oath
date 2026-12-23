@@ -44,6 +44,29 @@ test "named entry, linked callees and original clauses" provide { std.os.Libc, s
     assert (try compile(src, "p.missing")) is .Err(_)
 }
 
+test "a contract trap must match the kind and location of its source clause" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let text = "namespace p\n/// Keep the two identical expressions distinct.\n@oath\nfn f(x: u8) -> u8 requires x > 0 requires (x < 255) ensures { r => x > 0 } { x }"
+    let p = compile(text, "p.f")?
+    let source = p.sources[0]
+    let tree = blood.parse(source.text)?
+    let f = p.module.functions[0].function
+    assert contract_traps_match(f, tree, 0, source.spans)
+    let checked = 0u64
+    for i in 0..f.blocks.len() {
+        let .Trap { kind, origin } = f.blocks[i].term else { continue }
+        let other = if kind is .RequiresViolation { compiler.BirTrapKind.EnsuresViolation } else { compiler.BirTrapKind.RequiresViolation }
+        f.blocks[i].term = .Trap { kind: other, origin }
+        assert !contract_traps_match(f, tree, 0, source.spans)
+        f.blocks[i].term = .Trap { kind, origin: .None }
+        assert !contract_traps_match(f, tree, 0, source.spans)
+        f.blocks[i].term = .Trap { kind: .IntegerOverflow, origin }
+        assert !contract_traps_match(f, tree, 0, source.spans)
+        f.blocks[i].term = .Trap { kind, origin }
+        checked += 1
+    }
+    assert checked == 3 && contract_traps_match(f, tree, 0, source.spans)
+}
+
 test "unrelated declarations do not change the subject" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let src = "namespace p;\nfn f(x: u8) -> u8 requires x > 0 { x - 1 }\n"
     let before = compile(src, "p.f")?
