@@ -1,0 +1,82 @@
+import probes
+
+// All boundary counterexamples below use the sorted input [1,1] or [].
+theorem repeated_sorted -> Sorted(Nat,identity_key,repeated) { pair(refl,pair(refl,refl)) }
+
+// 5. Treat equality as a passing lower-bound comparison. A tie advances
+// the rank one past the block, violating the strict prefix property.
+def lower_inclusive(xs: List<Nat>, q: Nat) -> Nat {
+    rank(Nat,binary(Nat,through(Nat,identity_key,q),xs))
+}
+def lower_prefix -> Type { lower_inclusive(repeated,1) == linear_lower(Nat,identity_key,repeated,1) }
+theorem actual_lower_prefix -> lower_inclusive(repeated,1) == 2 { refl }
+theorem refute_lower_prefix(h: lower_prefix) -> Void { zero_succ(1,symm(h)) }
+
+// Dual error: the upper rank must include every tie.
+def upper_strict(xs: List<Nat>, q: Nat) -> Nat {
+    rank(Nat,binary(Nat,below(Nat,identity_key,q),xs))
+}
+def upper_suffix -> Type { upper_strict(repeated,1) == linear_upper(Nat,identity_key,repeated,1) }
+theorem actual_upper_suffix -> upper_strict(repeated,1) == 0 { refl }
+theorem refute_upper_suffix(h: upper_suffix) -> Void { zero_succ(1,h) }
+
+// 6. Return immediately on a hit at the middle, even inside a tie block.
+def early_hit(xs: List<Nat>, q: Nat) -> Nat {
+    induction xs {
+        Empty => 0
+        Link(x,ys,_) =>
+            let s = middle(Nat,x,ys);
+            Choose(Nat,same(pivot(Nat,s),q),length(Nat,before(Nat,s)),
+                lower_bound(Nat,identity_key,Link(Nat,x,ys),q))
+    }
+}
+def first_equal -> Type { early_hit(repeated,1) == linear_lower(Nat,identity_key,repeated,1) }
+theorem actual_first_equal -> early_hit(repeated,1) == 1 { refl }
+theorem refute_first_equal(h: first_equal) -> Void { zero_succ(0,symm(h)) }
+
+// 7. A right step retaining the pivot revisits a singleton unchanged.
+// Check the local termination obligation, without admitting a looping def.
+def retry(T: Type, s: Focus(T), pass: Bool) -> List<T> {
+    Choose(List<T>,pass,Link(T,pivot(T,s),after(T,s)),before(T,s))
+}
+def retried -> List<Nat> {
+    let s = middle(Nat,1,Empty(Nat));
+    retry(Nat,s,below(Nat,identity_key,2,pivot(Nat,s)))
+}
+def strict_step -> Type { Lt(length(Nat,retried),length(Nat,single(Nat,1))) }
+theorem actual_strict_step -> Fails(lt(length(Nat,retried),length(Nat,single(Nat,1)))) { refl }
+theorem refute_strict_step(h: strict_step) -> Void { h }
+theorem same_interval -> retried == single(Nat,1) { refl }
+
+// 9. A one-based empty case returns a gap outside the input.
+def one_based(xs: List<Nat>, q: Nat) -> Nat {
+    induction xs {
+        Empty => 1
+        Link(x,ys,_) => lower_bound(Nat,identity_key,Link(Nat,x,ys),q)
+    }
+}
+def empty_gap -> Type { Le(one_based(Empty(Nat),0),length(Nat,Empty(Nat))) }
+theorem actual_empty_gap -> Fails(le(one_based(Empty(Nat),0),length(Nat,Empty(Nat)))) { refl }
+theorem refute_empty_gap(h: empty_gap) -> Void { h }
+
+// 10. ceil(log2 n) misses a comparison at n=2. Check the real trace.
+def short_bound(xs: List<Nat>) -> Nat { height(predecessor(length(Nat,xs))) }
+def measured -> Nat { comparisons(Nat,lower_search(Nat,identity_key,repeated,1)) }
+def comparison_bound -> Type { Le(measured,short_bound(repeated)) }
+theorem actual_comparison_bound -> Fails(le(measured,short_bound(repeated))) { refl }
+theorem refute_comparison_bound(h: comparison_bound) -> Void { h }
+theorem bad_ceiling -> CeilingLog2(length(Nat,repeated),short_bound(repeated)) { height_log(1) }
+
+// An implementation that reports zero instead of the real probe list
+// has no complete execution trace, even if it returns the correct rank.
+def hide_cost(xs: List<Nat>, q: Nat) -> Answer(Nat) {
+    pair(lower_bound(Nat,identity_key,xs,q),Empty(Probe(Nat)))
+}
+def honest_count -> Type {
+    comparisons(Nat,hide_cost(repeated,1)) == comparisons(Nat,lower_search(Nat,identity_key,repeated,1))
+}
+theorem actual_honest_count -> comparisons(Nat,hide_cost(repeated,1)) == 0 { refl }
+theorem refute_honest_count(h: honest_count) -> Void { zero_succ(1,h) }
+theorem refute_hidden_trace(h: Executes(Nat,below(Nat,identity_key,1),repeated,hide_cost(repeated,1))) -> Void {
+    nonempty(Nat,1,single(Nat,1),fst(h))
+}

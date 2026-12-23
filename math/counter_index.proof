@@ -1,0 +1,18 @@
+import index
+
+// 8. Treat the exclusive upper rank as inclusive, subtracting one before
+// taking the prefix. The final matching record disappears from the slice.
+def omit_last(T: Type, index: Index(T), target: Nat) -> List<T> {
+    let key = fst(index);
+    let rows = fst(snd(index));
+    slice(T,rows,lower_bound(T,key,rows,target),predecessor(upper_bound(T,key,rows,target)))
+}
+def fixed(x: Nat) -> Nat { 0 }
+def rows -> List<Nat> { Link(Nat,1,single(Nat,2)) }
+def truncated -> List<Nat> { omit_last(Nat,build_index(Nat,rows,fixed),0) }
+def all_matches -> Type { truncated == filter(Nat,fn(x) => same(fixed(x),0),rows) }
+theorem actual_all_matches -> truncated == single(Nat,1) { refl }
+theorem refute_all_matches(h: all_matches) -> Void {
+    let bad = trans(symm(h),actual_all_matches);
+    cong(fn(xs: List<Nat>) => is_empty(Nat,tail(Nat,xs)),bad)
+}

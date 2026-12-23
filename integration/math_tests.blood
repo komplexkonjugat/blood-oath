@@ -8,7 +8,8 @@ test "mathematics checks and replays against source and standalone statements" p
     let temp = std.r#test.TempDir.with_prefix("oath-math")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
-    for name in ["foundations", "paths", "sorting", "ties", "search", "access", "probes", "index", "examples"] {
+    for name in ["foundations", "paths", "sorting", "ties", "search", "access", "probes", "index",
+                 "counter_sorts", "counter_search", "counter_index", "examples"] {
         let file = std.sys.Fs.resolve("math/$name.proof")?
         let checked = report(exe,dir,["proof","check",file.clone()],0)?
         assert checked.get("verdict")?.as_str() == .Some("CHECKED")
@@ -84,4 +85,65 @@ test "incomplete goals offer local evidence and cannot produce a certificate" pr
     assert a.get("declaration")?.as_str() == .Some("append")
     assert a.get("inferred")?.as_str() == .Some("Vector<T, m>")
     assert a.get("code")?.as_str() == .Some("type")
+}
+
+priv struct GoalCase { source: str, expected: str, assumptions: Vec<(str,str)> }
+
+test "goals JSON reports exact branch, aliases, induction hypothesis and rewritten goal" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-context")?
+    let dir = temp.path()
+    defer std.r#test.TempDir.close_quiet(move temp)
+    for c in [
+        GoalCase { source: "(n: Nat) -> n == n { let h: n == n = refl; ? }",
+            expected: "n == n", assumptions: [("n","Nat"),("h","n == n")] },
+        GoalCase { source: "(b: Bool) -> b == b { cases b { True(t) => refl False(f) => ? } }",
+            expected: "b == b", assumptions: [("b","Bool"),("f","b == False")] },
+        GoalCase { source: "(n: Nat) -> n == n { induction n { Zero => refl Succ(k, ih) => ? } }",
+            expected: "Succ(k) == Succ(k)", assumptions: [("n","Nat"),("k","Nat"),("ih","k == k")] },
+        GoalCase { source: "(a: Nat, b: Nat, p: a == b) -> a == b { rw(p, ?) }",
+            expected: "b == b", assumptions: [("a","Nat"),("b","Nat"),("p","a == b")] }
+    ] {
+        let source = "theorem sample${c.source}"
+        std.sys.Fs.write_atomic("$dir/goal.proof",source)?
+        let d = report(exe,dir,["proof","goals","goal.proof"],1)?.get("diagnostic")?
+        assert d.get("file")?.as_str() == .Some("goal.proof")
+        assert d.get("declaration")?.as_str() == .Some("sample") && d.get("code")?.as_str() == .Some("hole")
+        let .Some(offset) = d.get("at")?.get("offset")?.as_u64() else { assert false; return }
+        assert source.byte(offset) == '?'
+        assert d.get("expected")?.as_str() == .Some(c.expected.clone())
+        let assumptions = d.get("assumptions")?
+        assert assumptions.len() == c.assumptions.len()
+        for i in 0..assumptions.len() {
+            let (name,ty) = c.assumptions[i].clone()
+            assert assumptions.at(i)?.get("name")?.as_str() == .Some(name)
+            assert assumptions.at(i)?.get("ty")?.as_str() == .Some(ty)
+        }
+    }
+}
+
+test "duplicate and diamond imports share definitions and retain UTF-8 error locations" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-diamond")?
+    let dir = temp.path()
+    defer std.r#test.TempDir.close_quiet(move temp)
+    std.sys.Fs.write_atomic("$dir/base.proof","// 自然数\ndef number -> Nat { 1 }")?
+    std.sys.Fs.write_atomic("$dir/a.proof","import base\nimport base\ndef left -> Nat { number }")?
+    std.sys.Fs.write_atomic("$dir/b.proof","import base\ndef right -> Nat { number }")?
+    let root = "import a\nimport b\nimport a\ntheorem agree -> left == right { refl }"
+    std.sys.Fs.write_atomic("$dir/root.proof",root)?
+    let ok = report(exe,dir,["proof","check","root.proof"],0)?
+    assert ok.get("declarations")?.as_u64() == .Some(4u64)
+    let _ = invoke(exe,dir,["proof","certify","root.proof","--out","ok.ocp"],0)?
+    let _ = invoke(exe,dir,["proof","replay","root.proof","ok.ocp"],0)?
+    std.sys.Fs.write_atomic("$dir/a.proof","// π\r\nimport base\r\n\r\ndef left -> Nat { λ }")?
+    let bad = report(exe,dir,["proof","check","root.proof"],1)?.get("diagnostic")?
+    assert bad.get("file")?.as_str() == .Some("$dir/a.proof")
+    assert bad.get("at")?.get("line")?.as_u64() == .Some(4u64)
+    assert bad.get("at")?.get("column")?.as_u64() == .Some(19u64)
+    let invalid: [u8; 3] = [47,47,255]
+    std.sys.Fs.write_atomic("$dir/a.proof",invalid)?
+    let utf8 = report(exe,dir,["proof","check","root.proof"],2)?.get("diagnostic")?
+    assert utf8.get("file")?.as_str() == .Some("$dir/a.proof")
+    assert utf8.get("message")?.as_str() == .Some("expected UTF-8 proof source")
 }

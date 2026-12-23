@@ -1,0 +1,57 @@
+/// Every example checks both what the defective implementation computes
+/// and a refutation of its required law. Try to pass the first proof off
+/// as the second claim, including a forged certificate with valid digests.
+namespace oath.math
+
+priv fn counterexamples(module: str, names: Vec<str>) needs { std.sys.Fs }
+    fails { oath.proof.Diagnostic, oath.core.BadFrame }
+{
+    let sources = Sources {}
+    sources.load("math/$module.proof")?
+    let c = oath.proof.elaborate_sources(sources.texts)?
+    let valid = c.certify()?
+    let original = oath.proof.statement_sources(sources.texts)?
+    original.replay(valid.view_of())?
+    let slots = Map.new<str,u32>()
+    for i in 0..c.statements.entries.len() {
+        slots.insert(c.statements.entries[i].name.clone(),i.to_u32())
+    }
+    for name in names {
+        let slot = slots.get_cloned("actual_$name") ?? fail failure(module,"missing observation: $name")
+        assert slots.contains("refute_$name")
+        let text = sources.texts.clone()
+        text.push("theorem mistaken -> $name { actual_$name }")
+        let .Err(d) = try oath.proof.elaborate_sources(text) else { assert false; return }
+        assert d.code == "type" && d.declaration == "mistaken"
+        assert d.expected == name && d.inferred != "" && d.inferred != d.expected
+
+        // Get the false statement independently of the failed elaboration.
+        // Attach the same earlier proof by its absolute slot number.
+        let spec = oath.proof.statement_sources(text)?
+        let proofs = c.proofs.clone()
+        proofs.push(oath.core.Terms { nodes: [.Global(slot)] })
+        let bytes = spec.statements.certificate(proofs)?
+        let raw = spec.statements.encode()?
+        let decoded = oath.core.decode_module(raw.view_of())?
+        let forged = oath.proof.Candidate { statements: decoded }
+        let .Err(why) = try forged.replay(bytes.view_of()) else { assert false; return }
+        assert why.code == "kernel" && why.declaration == "mistaken"
+        assert why.message == oath.proof.refusal(.TypeMismatch)
+    }
+}
+
+@timeout(secs: 120)
+test "sorting counterexamples fail at elaboration and independent replay" provide { std.sys.SystemFs } {
+    counterexamples("counter_sorts",["multiplicity","insertion_ties","injected","merge_length","merge_ties"])?
+}
+
+@timeout(secs: 120)
+test "search counterexamples fail at elaboration and independent replay" provide { std.sys.SystemFs } {
+    counterexamples("counter_search",["lower_prefix","upper_suffix","first_equal","strict_step",
+        "empty_gap","comparison_bound","honest_count"])?
+}
+
+@timeout(secs: 120)
+test "index counterexample fails at elaboration and independent replay" provide { std.sys.SystemFs } {
+    counterexamples("counter_index",["all_matches"])?
+}
