@@ -25,6 +25,9 @@ jobs:
             https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-linux.tar.zst
           echo 'dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1  lean.tar.zst' | sha256sum -c -
           tar --zstd -xf lean.tar.zst
+          cd lean-4.37.1-linux/bin
+          echo '4f5226680a15811444273975284fcb78cf7f8e6af7afa6312ab41a5b945b8542  leanexport' | sha256sum -c -
+          echo '5c34d6124b19dfd23c7d0377b520893cf8adec5c23fa0c809dde9e38eb201ffe  nanoda_bin' | sha256sum -c -
           echo "$RUNNER_TEMP/lean-4.37.1-linux/bin" >> "$GITHUB_PATH"
       - name: Generate the release pairs with Blood 0.0.19
         env:
@@ -45,6 +48,6 @@ jobs:
           cd blood-oath
           diff -u ../../integration/proofs.sha256 proofs/SHA256SUMS
           sha256sum -c ../../integration/proofs.sha256 proofs/LINKED.sha256
-      - name: Clean Lean build, audit, standalone replay, differential tests and kernel reductions
+      - name: Clean Lean build, audit, standalone replay, differential tests, Lean and nanoda checks
         working-directory: lean
-        run: lean --run Verify.lean ../build/blood-oath/proofs ../build/bin/blood-oath
+        run: lean --run Verify.lean --external ../build/blood-oath/proofs ../build/bin/blood-oath

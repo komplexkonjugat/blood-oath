@@ -32,8 +32,10 @@ private def standalone (dir : System.FilePath) : IO Unit := do
   IO.println s!"Standalone Lean CLI checked {count} modules and refused all zero-fuel replays"
 
 def main (args : List String) : IO Unit := do
+  let external := args.head? == some "--external"
+  let args := if external then args.tail else args
   if args.length > 2 then
-    throw (IO.userError "usage: lean --run Verify.lean [PROOFS_DIR [BLOOD_OATH]]")
+    throw (IO.userError "usage: lean --run Verify.lean [--external] [PROOFS_DIR [BLOOD_OATH]]")
   unless Lean.versionString == "4.37.1" &&
       Lean.githash == "6be762c4573d467cf3159beda61a8e74cc269a36" do
     throw (IO.userError "use the pinned Lean 4.37.1 release")
@@ -43,5 +45,9 @@ def main (args : List String) : IO Unit := do
   if let some dir := args.head? then standalone dir
   run ".lake/build/bin/oath-tests" args.toArray
   if let some dir := args.head? then
-    run "lake" #["env","lean","-DwarningAsError=true","-s","131072","-j","1","-M","8192",
-      "KernelReplay.lean"] #[("OATH_PROOFS",some dir)]
+    let output := if external then #["-o",".lake/build/lib/lean/KernelReplay.olean"] else #[]
+    run "lake" (#["env","lean","-DwarningAsError=true","-s","131072","-j","1","-M","8192"] ++
+      output ++ #["KernelReplay.lean"]) #[("OATH_PROOFS",some dir)]
+  if external then
+    let mode := if args.isEmpty then #[] else #["--artifacts"]
+    run "lean" (#["-DwarningAsError=true","--run","External.lean"] ++ mode)

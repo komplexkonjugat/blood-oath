@@ -29,10 +29,11 @@ neither Blood nor an external hash program or proof server.
 Given a distribution unpacked as `/path/to/blood-oath`, run:
 
 ```sh
-lean --run Verify.lean /path/to/blood-oath/proofs /path/to/blood-oath/bin/blood-oath
+lean --run Verify.lean --external /path/to/blood-oath/proofs /path/to/blood-oath/bin/blood-oath
 ```
 
-Omit the second argument to run without Blood. The [driver](Verify.lean)
+Omit the executable path to run without Blood. Omit `--external` to skip
+the second Lean kernel. The [driver](Verify.lean)
 starts each standalone replay with an empty inherited environment and an
 unusable program search path. It checks all 19 pairs and repeats them at
 zero fuel. Only the optional last argument starts a separate Blood checker
@@ -104,6 +105,24 @@ first 126 declarations and their witnesses between the two widths by
 definitional equality. None of these steps uses `native_decide`. The
 declaration boundaries and fuel values are checked claims in the proof
 script. If the corpus changes, examine the change before updating them.
+
+## Independent kernel check
+
+The Linux release of Lean 4.37.1 includes `leanexport` and the Rust
+checker [nanoda](https://github.com/ammkrn/nanoda_lib) 0.4.31. CI pins
+both binaries by SHA-256 inside the pinned toolchain. `--external` runs
+[External.lean](External.lean) after a clean build. It exports the 39
+theorems named in `Audit.lean` and, with a proof directory, the 18 from
+`KernelReplay.lean`. The export includes their types, proof bodies and
+transitive dependencies, including those from Lean's library. The checker
+does not start with the project's imported environment.
+
+The driver requires nanoda to find every named theorem. It first removes
+`Classical.choice` from the allowlist and checks for rejection, then permits
+exactly the three axioms above and requires successful checking. The full
+run checked 3,743 declarations; without the corpus, 3,619. This cross-check
+still depends on the exporter identifying the right terms and on the
+checking binaries. It adds no dependencies to the standalone replayer.
 
 ## Test correspondence
 
