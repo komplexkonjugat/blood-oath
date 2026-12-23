@@ -1,6 +1,6 @@
 name = "oath"
 version = "0.1.0"
-defaultTargets = ["Oath"]
+defaultTargets = ["Oath", "Oath.Examples"]
 
 [[lean_lib]]
 name = "Oath"
