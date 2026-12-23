@@ -115,8 +115,9 @@ test "damaged, incomplete and wrong-subject evidence is inconclusive" provide { 
 fn rebind(p: Program, e: Evidence) -> Evidence fails { Problem, oath.core.BadFrame } {
     let old = oath.core.decode_module(e.spec.view_of())?
     let proofs = proof_tables(old,e.body.view_of())?
-    let base = prefix(e.spec.view_of())?
-    let goal = reconstruct(p,trace(p)?,move base)?
+    let t = trace(p)?
+    let base = prefix(e.spec.view_of(),t)?
+    let goal = reconstruct(p,t,move base)?
     Evidence { spec: goal.spec.encode()?, body: goal.spec.certificate(proofs)? }
 }
 

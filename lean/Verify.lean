@@ -28,7 +28,7 @@ private def standalone (dir : System.FilePath) : IO Unit := do
     unless over.exitCode == 2 && over.stderr.startsWith "Usage:" do
       throw (IO.userError "over-budget request should be a usage error")
     count := count + 1
-  unless count == 19 do throw (IO.userError s!"expected 19 exported modules, got {count}")
+  unless count == 21 do throw (IO.userError s!"expected 21 exported modules, got {count}")
   IO.println s!"Standalone Lean CLI checked {count} modules and refused all zero-fuel replays"
 
 def main (args : List String) : IO Unit := do

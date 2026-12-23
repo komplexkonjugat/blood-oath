@@ -45,7 +45,7 @@ test "all inferred operations have real guard events and false guards remain inc
         }
         assert gap
         let bytes = load("${p.base}.ocs")?
-        let g = reconstruct(p,t,move prefix(bytes.view_of())?)?
+        let g = reconstruct(p,t,move prefix(bytes.view_of(),t)?)?
         let text = dump(g.spec.encode()?.view_of())?
         assert text.contains("guard(")
     }

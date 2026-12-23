@@ -1,0 +1,314 @@
+namespace oath
+
+test "linked scan proves progress and agrees with Blood on every eight-flag array" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let src = std.sys.Fs.read_text("examples/first.blood")?
+    let p = compile(src,"example.first")?
+    let bir = p.bir
+    repack(mut p)?
+    assert p.bir == bir
+    let t = trace(p)?
+    assert t.inputs == 8 && t.scan is .Some && t.result_width == 64
+    let e = generate(p,MAX_SEARCH)?
+    assert replay(p,e)? is .Proved { admitted: "256", total: "256", excluded: "0", .. }
+    let m = parse_spec(e.spec.view_of())?
+    let _ = oath.core.replay_module(m,e.body.view_of())?
+    let text = dump(e.spec.view_of())?
+    for required in [SCAN_SHA256,"visit:","progress:","Progress(Skipped(8,","sub(8)","FirstHit(8,",
+                     "guard(lt(v1,8)","guard(le(add(v1,1),capacity(u64_bits))","v2(add(v1,1))","Admitted("] {
+        assert text.contains(required)
+    }
+    for mask in 0..256 {
+        let flags: Vec<u64> = [(mask >> j) & 1 for j in 0..8]
+        let first = for i in 0..8 { if flags[i] == 1 { break i } } else { 8u64 }
+        assert t.observe(flags)? is .Normal(hit) && hit == first
+        confirm_return(p,t,flags)?
+    }
+    // Neither the proof tactic nor the cutpoint depends on the target
+    // label, number of blocks, allocation of registers or clause count.
+    for n in 1..10 {
+        let names = ["x$i" for i in 0..n]
+        let params = std.text.join(["$x: bool" for x in names],",")
+        let elems = std.text.join(names,",")
+        let other = "fn find($params) -> u64 {
+            let xs = [$elems]; let i = 0u64
+            while i < $n && !xs[i] { i += 1 }
+            i
+        }"
+        let q = compile(other,"find")?
+        if n == 9 { assert (try trace(q)) is .Err(_); continue }
+        let .Proved { admitted, total, .. } = verified(q)? else { assert false; return }
+        assert admitted == "${1u64 << n}" && total == admitted
+    }
+}
+
+test "linked scan reconstructs array, read order, exits, postconditions and the independent first-hit goal" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let src = std.sys.Fs.read_text("examples/first.blood")?
+    let p = compile(src,"example.first")?
+    let e = generate(p,MAX_SEARCH)?
+    for (old,new,expected) in [
+        ("!xs[i]","xs[i]","wrong flag")
+        ("\n    i\n}","\n    0u64\n}","wrong return")
+        ("i < 8 && !xs[i]","!xs[i] && i < 8","bounds_check")
+        ("result <= 8","result < 8","ensures_violation")
+        ("ensures { result => result <= 8 }","","weaker")
+    ] {
+        let q = compile(src.replace(old,new),"example.first")?
+        assert q.key != p.key && q.bir != p.bir
+        assert (try replay(q,relabel(q,e)?)) is .Err(Problem { why: "evidence does not match reconstructed statements or subject" })
+        let .Err(error) = try replay(q,rebind(q,e)?) else { assert false; return }
+        assert error.why.contains("core rejected")
+        if expected == "weaker" {
+            assert verified(q)? is .Proved
+        } else if expected == "wrong flag" || expected == "wrong return" {
+            assert trace(q)?.observe(Vec.filled(8,0u64))? is .Normal(0)
+            assert (try verified(q)) is .Err(_)
+        } else {
+            let v = refutation(q)?
+            assert v.trap == expected && v.at.function == "example.first" && v.input.all(|x| x.value == 0)
+        }
+    }
+    for (old,new) in [("[a,b,c,d,e,f,g,h]","[b,a,c,d,e,f,g,h]"),("i = 0u64","i = 1u64")] {
+        let q = compile(src.replace(old,new),"example.first")?
+        assert (try trace(q)) is .Err(_) && (try replay(q,relabel(q,e)?)) is .Err(_)
+    }
+    let removed = compile("namespace example\nfn first(x: bool) -> u64 { 0 }","example.first")?
+    assert (try verified(removed)) is .Err(Problem { why: "expected the published eight-flag scan" })
+}
+
+test "linked scan requires strict descent, preservation, and safety even at a proved projection" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let p = compile(std.sys.Fs.read_text("examples/first.blood")?,"example.first")?
+    let e = generate(p,MAX_SEARCH)?
+    let empty = Vec.filled(8,0u64)
+    for (block,old,bits) in [(5u64,1u64,0u64),(5,1,2),(1,8,9)] {
+        let q = p.clone()
+        let .Const { dst, value: .Scalar { scalar: .U64, bits: n } } = q.module.functions[0].function.blocks[block].insts[0].op
+            else { assert false; return }
+        assert n == old
+        q.module.functions[0].function.blocks[block].insts[0].op = .Const { dst, value: .Scalar { scalar: .U64, bits } }
+        repack(mut q)?
+        assert q.bir != p.bir && q.key != p.key
+        let t = trace(q)?
+        let .Err(error) = try replay(q,rebind(q,e)?) else { assert false; return }
+        assert error.why.contains("core rejected")
+        assert (try verified(q)) is .Err(_)
+        if bits == 0 {
+            assert (try t.observe(empty)) is .Err(Problem { why: "scan exceeded its visit bound" })
+        } else if bits == 2 {
+            assert t.observe([0,1,0,0,0,0,0,0])? is .Normal(8)
+        } else {
+            assert t.observe(empty)? is .Fault { kind: .None, .. }
+            let gap = try {
+                let _ = execute(q,t,empty)?
+                false
+            } catch {
+                blood.eval.Gap { what } => what == "unsound proved place bounds"
+                blood.eval.Trap { .. } => false
+            }
+            assert gap
+            let claim = Evidence { body: encode(q.key,move Claim.Violation(empty.clone())) }
+            assert (try replay(q,claim)) is .Err(Problem { why: "compiler-inferred guard is false" })
+        }
+    }
+}
+
+test "linked scan search continues after a nonterminating input and confirms the next trap" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let src = std.sys.Fs.read_text("examples/first.blood")?
+    let p = compile(src.replace("i += 1","i += 0").replace("result <= 8","result == 8"),"example.first")?
+    let t = trace(p)?
+    let empty = Vec.filled(8,0u64)
+    assert (try t.observe(empty)) is .Err(Problem { why: "scan exceeded its visit bound" })
+    let stuck = Evidence { body: encode(p.key,move Claim.Violation(empty.clone())) }
+    assert (try replay(p,stuck)) is .Err(Problem { why: "scan exceeded its visit bound" })
+    assert examples(t,1)? is .None
+    let .Some(input) = examples(t,2)? else { assert false; return }
+    assert input == [1u64,0,0,0,0,0,0,0]
+    let v = refutation(p)?
+    assert v.trap == "ensures_violation" && v.at.expression == "result == 8" && v.input[0].value == 1
+
+    // A false inferred fact on one tuple is inconclusive, too. Preserve
+    // that diagnostic if the budget ends before a concrete fault is found.
+    let q = compile(src.replace("result <= 8","result == 8"),"example.first")?
+    let .Const { dst, value: .Scalar { bits: 8, .. } } = q.module.functions[0].function.blocks[1].insts[0].op
+        else { assert false; return }
+    q.module.functions[0].function.blocks[1].insts[0].op = .Const { dst, value: .Scalar { scalar: .U64, bits: 9 } }
+    repack(mut q)?
+    let broken = trace(q)?
+    assert (try examples(broken,1)) is .Err(Problem { why: "compiler-inferred guard is false" })
+    assert examples(broken,2)? == .Some(input)
+    let fault = refutation(q)?
+    assert fault.trap == "ensures_violation" && fault.input[0].value == 1
+}
+
+test "linked scan cannot drop or mutate the array or depend on a second carried value" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let src = std.sys.Fs.read_text("examples/first.blood")?
+    let p = compile(src,"example.first")?
+    let e = generate(p,MAX_SEARCH)?
+    let .Some(s) = trace(p)?.scan else { assert false; return }
+    let write = src.replace("i += 1","xs[i] = true; i += 1")
+    let extra = src.replace("let i = 0u64","let i = 0u64; let acc = 0u64")
+        .replace("i += 1","acc += 1; i += 1").replace("\n    i\n}","\n    acc\n}")
+    for edit in [write,extra] {
+        let q = compile(edit,"example.first")?
+        assert q.key != p.key && q.bir != p.bir
+        assert (try trace(q)) is .Err(_) && (try replay(q,relabel(q,e)?)) is .Err(_)
+    }
+
+    // Replace the unused unit constant before the back edge. Retain the
+    // instruction count and give DropSlot its matching ownership row.
+    let dropped = p.clone()
+    let place = compiler.BirPlace { root: s.array, projections: [] }
+    assert dropped.module.functions[0].function.blocks[5].insts[4].op is .Const { value: .Unit, .. }
+    dropped.module.functions[0].function.blocks[5].insts[4].op = .DropSlot { slot: s.array }
+    dropped.module.functions[0].function.blocks[5].insts[4].ownership =
+        .Some(.Drop { access: .Root { at: place }, flag: .None, reuse: .None })
+    repack(mut dropped)?
+    assert (try trace(dropped)) is .Err(Problem { why: "scan array must remain live" })
+
+    // The evaluator uses a projected ownership row for a partial drop.
+    // Changing only the instruction's slot cannot hide an array write.
+    let partial = dropped.clone()
+    // v29 permits Field in a solved drop. MakeTuple is a Cell.Record in
+    // the evaluator, so field zero aliases the first array element.
+    let item = compiler.BirPlace { root: s.array, projections: [.Field { field_idx: 0, field_ty: s.elem }] }
+    partial.module.functions[0].function.blocks[5].insts[4].op = .DropSlot { slot: 0 }
+    partial.module.functions[0].function.blocks[5].insts[4].ownership =
+        .Some(.Drop { access: .Root { at: item }, flag: .None, reuse: .None })
+    assert (try repack(mut partial)) is .Ok(_)
+    assert (try trace(partial)) is .Err(Problem { why: "expected a whole-slot drop" })
+
+    // A branch directly to the header is not a modeled Jump continuation.
+    let branch = p.clone()
+    let .Branch { cond, then_bb, weights, .. } = branch.module.functions[0].function.blocks[3].term else { assert false; return }
+    branch.module.functions[0].function.blocks[3].term = .Branch { cond, then_bb, else_bb: s.header, weights }
+    repack(mut branch)?
+    assert (try trace(branch)) is .Err(Problem { why: "loops are unsupported" })
+
+    let bypass = p.clone()
+    let .Branch { cond: promise, then_bb: ok, weights: hint, .. } = bypass.module.functions[0].function.blocks[8].term
+        else { assert false; return }
+    bypass.module.functions[0].function.blocks[8].term = .Branch { cond: promise, then_bb: ok, else_bb: ok, weights: hint }
+    assert (try repack(mut bypass)) is .Ok(_)
+    assert bypass.module.functions[0].function.blocks[10].term is .Trap { kind: .EnsuresViolation, .. }
+    assert (try trace(bypass)) is .Err(Problem { why: "return bypasses a contract check" })
+
+    // A Boolean load from the old parameter slot would read the preheader
+    // state, which is deliberately absent in the one-visit frame.
+    let stale = p.clone()
+    let .LoadPlace { dst, .. } = stale.module.functions[0].function.blocks[3].insts[1].op else { assert false; return }
+    let param = compiler.BirPlace { root: stale.module.functions[0].function.params[0].slot, projections: [] }
+    stale.module.functions[0].function.blocks[3].insts[1].op = .LoadPlace { dst, place: param.clone() }
+    stale.module.functions[0].function.blocks[3].insts[1].ownership = .Some(.Copy { dst, access: .Root { at: param } })
+    repack(mut stale)?
+    assert (try trace(stale)) is .Err(Problem { why: "read of an uninitialized register or slot" })
+    for q in [dropped,partial,branch,bypass,stale] {
+        assert q.bir != p.bir && q.key != p.key
+        assert (try replay(q,relabel(q,e)?)) is .Err(_)
+    }
+}
+
+test "linked scan guards the actual index with checked and inferred bounds" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let p = compile(std.sys.Fs.read_text("examples/first.blood")?,"example.first")?
+    let e = generate(p,MAX_SEARCH)?
+    let .LoadPlace { dst, place } = p.module.functions[0].function.blocks[3].insts[1].op else { assert false; return }
+    let .Index { index, elem_ty, bounds: .Proved } = place.projections[0] else { assert false; return }
+    let .Const { dst: eight, value: .Scalar { bits: 8, .. } } = p.module.functions[0].function.blocks[1].insts[0].op
+        else { assert false; return }
+    for j in 0..5 {
+        let q = p.clone()
+        let changed = place.clone()
+        let bounds = if j == 2 { compiler.Bounds.Proved } else if j == 3 { compiler.Bounds.IndexMax { max: 7 } }
+            else { compiler.Bounds.Checked }
+        changed.projections[0] = .Index { index: if j == 1 || j == 2 { eight } else { index },
+            elem_ty: if j == 4 { 0u32 } else { elem_ty }, bounds }
+        q.module.functions[0].function.blocks[3].insts[1].op = .LoadPlace { dst, place: changed.clone() }
+        q.module.functions[0].function.blocks[3].insts[1].ownership = .Some(.Copy { dst, access: .Root { at: changed } })
+        repack(mut q)?
+        assert q.key != p.key && q.bir != p.bir && (try replay(q,e)) is .Err(_)
+        if j == 0 {
+            assert verified(q)? is .Proved
+            assert replay(q,rebind(q,e)?)? is .Proved
+        } else if j <= 2 {
+            let forged = rebind(q,e)?
+            let text = dump(forged.spec.view_of())?
+            assert text.contains("guard(lt(8,8)") && text.contains("neg(v0(8))")
+            let .Err(error) = try replay(q,forged) else { assert false; return }
+            assert error.why.contains("core rejected declaration ${SCAN_SIZE+1}")
+            if j == 1 {
+                let v = refutation(q)?
+                assert v.trap == "bounds_check" && v.at.expression == "xs[i]"
+            } else {
+                assert (try verified(q)) is .Err(Problem { why: "compiler-inferred guard is false" })
+            }
+        } else {
+            assert (try trace(q)) is .Err(Problem { why: "unsupported place projection" })
+        }
+    }
+}
+
+test "linked scan stopping at seven meets the written bound but fails FirstHit on a normal return" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let src = std.sys.Fs.read_text("examples/first.blood")?
+    let p = compile(src,"example.first")?
+    let e = generate(p,MAX_SEARCH)?
+    let q = compile(src.replace("i < 8","i < 7"),"example.first")?
+    let t = trace(q)?
+    assert t.observe(Vec.filled(8,0u64))? is .Normal(7)
+    for mask in 0..256 {
+        let flags: Vec<u64> = [(mask >> j) & 1 for j in 0..8]
+        assert t.observe(flags)? is .Normal(hit) && hit <= 7
+        confirm_return(q,t,flags)?
+    }
+    assert examples(t,MAX_SEARCH)? is .None && (try verified(q)) is .Err(_)
+    assert (try replay(q,relabel(q,e)?)) is .Err(Problem { why: "evidence does not match reconstructed statements or subject" })
+    let .Err(error) = try replay(q,rebind(q,e)?) else { assert false; return }
+    assert error.why.contains("core rejected declaration ${SCAN_SIZE+1}")
+}
+
+test "linked scan pins every definition and checks the invariant and decreasing measure proofs" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let p = compile(std.sys.Fs.read_text("examples/first.blood")?,"example.first")?
+    let e = generate(p,MAX_SEARCH)?
+    let m = parse_spec(e.spec.view_of())?
+    let proofs = proof_tables(m,e.body.view_of())?
+    assert m.entries[SCAN_SIZE].name == "visit" && m.entries[SCAN_SIZE+1].name == "progress"
+    for name in ["visits","Skipped","FirstHit","Resume","Progress","prepend","u64_bits","visit"] {
+        let changed = m.clone()
+        for d in mut changed.entries {
+            if d.name == name { d.definition = .Some(oath.core.Terms { nodes: [.Const(.Nat)] }) }
+        }
+        let fake = Evidence { spec: changed.encode()?, body: changed.certificate(proofs)? }
+        let .Err(error) = try replay(p,fake) else { assert false; return }
+        assert error.why.contains(if name == "visit" { "reconstructed" } else { "pinned" })
+        if name != "visit" { assert (try dump(fake.spec.view_of())) is .Err(_) }
+    }
+    for name in ["skip_more","decrease","index_increment","scan_end","scan_hit"] {
+        let bad = proofs.clone()
+        let slot = proofs.len()-3
+        let found = false
+        for node in mut bad[slot].nodes {
+            if node is .Global(i) && m.entries[i.to_u64()].name == name {
+                node = .Const(.Zero)
+                found = true
+            }
+        }
+        assert found
+        let fake = Evidence { spec: e.spec.clone(), body: m.certificate(bad)? }
+        let .Err(error) = try replay(p,fake) else { assert false; return }
+        assert error.why.contains("core rejected declaration ${SCAN_SIZE+1}")
+    }
+}
+
+test "a long scalar goal dump still shows its verified arithmetic prefix" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let p = compile("fn id(x: u8) -> u8 { x }","id")?
+    let e = generate(p,MAX_SEARCH)?
+    let m = parse_spec(e.spec.view_of())?
+    let proofs = proof_tables(m,e.body.view_of())?
+    for j in 0..24 {
+        m.entries.push(oath.core.Declaration {
+            name: "extra_$j", statement: oath.core.Terms { nodes: [.Const(.Nat)] }
+            definition: .Some(oath.core.Terms { nodes: [.Const(.Zero)] })
+        })
+    }
+    let _ = oath.core.check_module(m,proofs)?
+    let text = dump(m.encode()?.view_of())?
+    assert text.contains(BASE_SHA256) && !text.contains(SCAN_SHA256)
+    assert text.contains("entry_") && text.contains("extra_23:")
+}

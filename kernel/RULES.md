@@ -37,8 +37,22 @@ path-specific guards. Unsigned wrapping addition and subtraction use
 `wrap_add` and `wrap_sub`; wrapping multiplication and signed arithmetic
 are unsupported. The bridge checks both successors, the order and sites
 of contract failures and coverage at returns. It trusts Blood's lowering
-of the source expressions. Loops and recursion on the active call stack
-are refused. Acyclic jumps to lower block numbers are allowed.
+of the source expressions. Acyclic jumps to lower block numbers are
+allowed. Active recursive calls and all cycles outside the scan rule
+below are refused.
+
+The [scan rule](../oath/scan.blood) requires a straight-line preheader
+that builds one immutable Boolean array from one to eight arguments in
+order and initializes a `u64` cursor to zero. At the header only that
+array and cursor survive. Each index projection, including `.Proved`,
+emits a guard against the array length. A jump to the header calls a
+continuation on the actual stored cursor. The consumer reconstructs a
+transparent `visit` and requires a [progress theorem](../math/iteration.proof)
+for arbitrary arrays. To use the continuation, prove both `Skipped`
+(the cursor is bounded and every earlier flag is false) and a strict
+decrease in `length − cursor`. Each exit must satisfy `FirstHit` and
+the linked promises. The entry uses at most `length + 1` visits; running
+out is a fault. This is ordinary natural-number induction in the core.
 
 There are at most 64 input bits, 1,024 registers and slots per frame,
 32 active calls, 2,048 block visits and 65,536 scalar expressions.

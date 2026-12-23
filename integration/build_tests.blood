@@ -45,7 +45,9 @@ test "distribution proof and replay require the bundled standard library" provid
     let linked = std.sys.Fs.read_text("$root/proofs/LINKED.sha256")?
     // Replay reconstructs the base from the pinned prefix inside each
     // distributed pair. No access to the producer's library is needed.
-    for ext in ["ocs","ocp"] { std.sys.Fs.remove("$root/bin/bridge.$ext")? }
+    for file in ["bridge","bridge-scan"] {
+        for ext in ["ocs","ocp"] { std.sys.Fs.remove("$root/bin/$file.$ext")? }
+    }
     for t in LINKED {
         for ext in ["ocs","ocp"] { assert linked.contains("  proofs/$t.$ext\n") }
         let replay = bundled_command(root, ["replay","examples","example.$t","proofs/$t.ocp","--json"])?

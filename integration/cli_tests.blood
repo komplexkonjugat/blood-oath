@@ -45,8 +45,15 @@ test "prove and replay the example in independent processes" provide { std.sys.S
     assert batch.len() == 3
     let mid = batch.at(0)?
     assert mid.get("oath_version")?.as_str() == .Some(release)
-    for field in ["blood_version", "blood_revision", "compiler_image", "model", "checker", "evidence_format", "bir_version", "arithmetic_base"] {
+    for field in ["blood_version", "blood_revision", "compiler_image", "model", "checker", "evidence_format",
+                  "bir_version", "arithmetic_base", "iteration_base"] {
         assert mid.get(field)? == info.get(field)?
+    }
+    for (field,stem) in [("arithmetic_base","bridge"),("iteration_base","bridge-scan")] {
+        let bytes = std.sys.Fs.read("build/bin/$stem.ocs")?
+        let digest = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
+        assert info.get(field)?.as_str() == .Some(digest)
+        assert batch.at(2)?.get(field)? == info.get(field)?
     }
     assert mid.get("target")?.as_str() == .Some("example.midpoint")
     assert mid.get("proof")?.get("admitted")?.as_str() == .Some("32640")

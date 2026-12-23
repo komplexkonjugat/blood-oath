@@ -10,6 +10,8 @@ struct Site { function: u32, origin: Option<u32> }
 @derive(Copy)
 enum Expression {
     Input
+    Cursor
+    Read(u64)
     Literal(u64)
     Not(u64)
     Extend(u64)
@@ -24,6 +26,7 @@ enum Event {
     Guard { result: u64, site: Site, trap: Option<compiler.BirTrapKind> }
     Branch { condition: u64, other: u64 }
     Return(u64)
+    Continue(u64)
     Trap { kind: compiler.BirTrapKind, site: Site, caller: Option<Site> }
 }
 
@@ -36,6 +39,7 @@ struct Trace {
     // Include short-circuit operands while the entry requires is pending.
     entry_tests: Vec<u64> = []
     events: Vec<Event> = []
+    scan: Option<Scan> = .None
 }
 
 priv struct Frame {
@@ -66,7 +70,7 @@ priv fn width(m: compiler.BirModule, ty: u32) -> u64 fails { Problem } {
     }
 }
 
-priv fn validate_subset(m: compiler.BirModule, f: compiler.BirFunction) fails { Problem } {
+priv fn validate_subset(m: compiler.BirModule, f: compiler.BirFunction, array: Option<u32>) fails { Problem } {
     if f.blocks.len() == 0 { fail Problem { why: "function has no entry block" } }
     if f.needs.len() != 0 || f.fails is .Some || f.wired.len() != 0 || f.uses_arena || f.budget is .Some {
         fail Problem { why: "effects, declared failures, arenas and function budgets are unsupported" }
@@ -76,8 +80,8 @@ priv fn validate_subset(m: compiler.BirModule, f: compiler.BirFunction) fails { 
         if p.convention is .Inout { fail Problem { why: "mutable parameters are unsupported" } }
         let _ = width(m,p.ty)?
     }
-    for slot in f.slots { let _ = width(m,slot.ty)? }
-    for ty in f.reg_types { let _ = width(m,ty)? }
+    for slot in f.slots { if array != .Some(slot.ty) { let _ = width(m,slot.ty)? } }
+    for ty in f.reg_types { if array != .Some(ty) { let _ = width(m,ty)? } }
     let _ = width(m,f.return_type)?
 }
 
@@ -147,7 +151,7 @@ priv fn Frame.assign(mut frame: Frame, m: compiler.BirModule, t: Trace, dst: u32
     frame.regs[dst.to_u64()] = .Some(id)
 }
 
-priv fn Trace.instruction(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst: compiler.BirInst)
+fn Trace.instruction(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst: compiler.BirInst)
     fails { Problem }
 {
     let site = Site { function: frame.function, origin: inst.origin }
@@ -169,6 +173,7 @@ priv fn Trace.instruction(mut t: Trace, m: compiler.BirModule, mut frame: Frame,
             let id = read(frame.regs,src)?
             return frame.assign(m,t,dst,id)?
         }
+        .LoadPlace { dst, place } if place.projections.len() != 0 => (dst,t.indexed(frame,place,site)?)
         .LoadPlace { dst, place } | .LendPlace { dst, place } => {
             let id = read(frame.slots,slot(place)?)?
             return frame.assign(m,t,dst,id)?
@@ -189,7 +194,14 @@ priv fn Trace.instruction(mut t: Trace, m: compiler.BirModule, mut frame: Frame,
             return
         }
         .DropSlot { slot: id } => {
+            if t.scan is .Some(s) && id == s.array { fail Problem { why: "scan array must remain live" } }
             if id.to_u64() >= frame.slots.len() { fail Problem { why: "invalid drop slot" } }
+            // eval_drop_slot uses a projected ownership place as a write,
+            // even when the instruction itself names a different slot.
+            if inst.ownership is .Some(row) {
+                let .Drop { access: .Root { at }, .. } = row else { fail Problem { why: "unsupported drop" } }
+                if at.root != id || at.projections.len() != 0 { fail Problem { why: "expected a whole-slot drop" } }
+            }
             frame.slots[id.to_u64()] = .None
             return
         }
@@ -226,8 +238,9 @@ fn trace(p: Program) -> Trace fails { Problem } {
     let m = p.module
     if p.sources.len() != m.functions.len() { fail Problem { why: "missing linked source" } }
     if m.functions.len() == 0 || m.functions[0].def != m.entry { fail Problem { why: "missing BIR entry" } }
+    let array = scan_type(m)
     for i in 0..m.functions.len() {
-        try { validate_subset(m,m.functions[i].function)? } catch {
+        try { validate_subset(m,m.functions[i].function,array)? } catch {
             Problem { why } => fail Problem { why, site: .Some(Site { function: i.to_u32(), origin: .None }) }
         }
     }
@@ -240,6 +253,7 @@ fn trace(p: Program) -> Trace fails { Problem } {
         t.values.push(Scalar { width: w, expr: .Input })
     }
     let frame = enter(m,t,0,[i for i in 0..t.inputs],.None,0)?
+    if array is .Some(ty) { t.start_scan(p,mut frame,ty)? }
     let stack: Vec<Frame> = []
     let pending: Vec<(u64,Frame,Vec<Frame>)> = []
     let visits = 0u64
@@ -281,7 +295,12 @@ fn trace(p: Program) -> Trace fails { Problem } {
         }
         frame.offset = 0
         match block.term {
-            .Jump { target } => { frame.block = target; continue }
+            .Jump { target } => {
+                if t.scan is .Some(s) && target == s.header {
+                    if frame.checked != 0 { fail Problem { why: "contract check on a loop continuation" } }
+                    t.events.push(.Continue(read(frame.slots,s.cursor)?))
+                } else { frame.block = target; continue }
+            }
             .Branch { cond, then_bb, else_bb, .. } => {
                 let condition = read(frame.regs,cond)?
                 if t.values[condition].width != 1 { fail Problem { why: "non-Boolean branch" } }
@@ -323,7 +342,12 @@ fn trace(p: Program) -> Trace fails { Problem } {
             }
             _ => fail Problem { why: "unsupported BIR terminator" }
         }
-        let .Ok((at,other,parents)) = try pending.pop() else { return t }
+        let .Ok((at,other,parents)) = try pending.pop() else {
+            if t.scan is .Some && (!t.events.any(|e| e is .Continue) || !t.values.any(|v| v.expr is .Read)) {
+                fail Problem { why: "expected a scan with a bounded read and a back edge" }
+            }
+            return t
+        }
         let .Branch { condition, .. } = t.events[at] else { fail Problem { why: "invalid branch index" } }
         t.events[at] = .Branch { condition, other: t.events.len() }
         frame = move other

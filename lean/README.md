@@ -35,7 +35,7 @@ lean --run Verify.lean --external /path/to/blood-oath/proofs /path/to/blood-oath
 Omit the executable path to run without Blood. Omit `--external` to skip
 the second Lean kernel. The [driver](Verify.lean)
 starts each standalone replay with an empty inherited environment and an
-unusable program search path. It checks all 19 pairs and repeats them at
+unusable program search path. It checks all 21 pairs and repeats them at
 zero fuel. Only the optional last argument starts a separate Blood checker
 for each differential test. The [workflow](../.github/workflows/lean.yml)
 uses Blood 0.0.19 to generate the corpus, verifies the archive, compares
@@ -86,8 +86,9 @@ an ill-typed unchosen Boolean branch.
 ## Real proofs by Lean kernel reduction
 
 `KernelReplay.lean` reifies the decoded tables as literals. For each of
-`paths`, `flags`, `halves`, `unsigned`, `execution`, `bridge`, `midpoint`
-and `midpoint_u32` it proves `checkModule … = true` and applies
+`paths`, `flags`, `halves`, `unsigned`, `execution`, `bridge`, `midpoint`,
+`midpoint_u32`, `iteration` and `first` (named `scan` here) it proves
+`checkModule … = true` and applies
 `checkModule_sound` to obtain `ModuleDerivable`. It also proves rejection
 of a bad reference in `flags`. These theorems have a separate failing axiom
 audit. To repeat just this part after `lake build`:
@@ -102,7 +103,11 @@ proves that two consecutive runs compose, with the exact prefix environment
 and remaining fuel. Each `decide +kernel` checks a segment, and a final proof
 requires the bounds for the whole module. This also lets Lean share the
 first 126 declarations and their witnesses between the two widths by
-definitional equality. None of these steps uses `native_decide`. The
+definitional equality. The scan shares the first 125, then checks the
+iteration rule, the linked `visit` definition, progress for an arbitrary
+flag array, the entry theorem and a witness. The loop bound and the
+decreasing measure are part of the decoded object terms. None of these
+steps uses `native_decide`. The
 declaration boundaries and fuel values are checked claims in the proof
 script. If the corpus changes, examine the change before updating them.
 
@@ -112,7 +117,7 @@ The Linux release of Lean 4.37.1 includes `leanexport` and the Rust
 checker [nanoda](https://github.com/ammkrn/nanoda_lib) 0.4.31. CI pins
 both binaries by SHA-256 inside the pinned toolchain. `--external` runs
 [External.lean](External.lean) after a clean build. It exports the 39
-theorems named in `Audit.lean` and, with a proof directory, the 18 from
+theorems named in `Audit.lean` and, with a proof directory, the 22 from
 `KernelReplay.lean`. The export includes their types, proof bodies and
 transitive dependencies, including those from Lean's library. The checker
 does not start with the project's imported environment.
@@ -120,7 +125,7 @@ does not start with the project's imported environment.
 The driver requires nanoda to find every named theorem. It first removes
 `Classical.choice` from the allowlist and checks for rejection, then permits
 exactly the three axioms above and requires successful checking. The full
-run checked 3,743 declarations; without the corpus, 3,619. This cross-check
+run checked 3,764 declarations; without the corpus, 3,619. This cross-check
 still depends on the exporter identifying the right terms and on the
 checking binaries. It adds no dependencies to the standalone replayer.
 

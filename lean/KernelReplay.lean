@@ -61,6 +61,8 @@ def execution : Tables := oathTables% "execution"
 def bridge : Tables := oathTables% "bridge"
 def midpoint : Tables := oathTables% "midpoint"
 def midpoint_u32 : Tables := oathTables% "midpoint_u32"
+def iteration : Tables := oathTables% "iteration"
+def scan : Tables := oathTables% "first"
 
 def witnesses (d : Tables) (n : Nat) := ((d.1.take n).filter (·.definition.isNone)).length
 abbrev Through (d : Tables) (n gas : Nat) :=
@@ -106,6 +108,15 @@ theorem halves50 : Through halves 50 1934610 := afterSlot order45
 theorem run105 : Through execution 105 1777864 := slot105
 theorem execution114 : Through execution 114 1765451 := afterSlot run105
 
+-- The scan adds a finite iteration rule to the same arithmetic base.
+theorem scan125 : Through scan 125 1743812 := slot125
+theorem scan140 : Through scan 140 1732176 := afterSlot scan125
+theorem scan142 : Through scan 142 1718080 := afterSlot scan140
+theorem scan146 : Through scan 146 1705399 := afterSlot scan142
+theorem scan147 : Through scan 147 1704868 := afterSlot scan146
+theorem scan148 : Through scan 148 1686221 := afterSlot scan147
+theorem scan150 : Through scan 150 1681436 := afterSlot scan148
+
 theorem halves_checked : checkModule 2000000 halves.1 halves.2 = true :=
   closeModule halves50 (by decide +kernel)
 theorem unsigned_checked : checkModule 2000000 unsigned.1 unsigned.2 = true :=
@@ -118,6 +129,10 @@ theorem midpoint_checked : checkModule 2000000 midpoint.1 midpoint.2 = true :=
   closeModule slot128 (by decide +kernel)
 theorem midpoint_u32_checked : checkModule 2000000 midpoint_u32.1 midpoint_u32.2 = true :=
   closeModule wide128 (by decide +kernel)
+theorem iteration_checked : checkModule 2000000 iteration.1 iteration.2 = true :=
+  closeModule scan146 (by decide +kernel)
+theorem scan_checked : checkModule 2000000 scan.1 scan.2 = true :=
+  closeModule scan150 (by decide +kernel)
 
 theorem halves_derivable : ModuleDerivable halves.1 halves.2 :=
   checkModule_sound _ _ _ halves_checked
@@ -131,6 +146,10 @@ theorem midpoint_derivable : ModuleDerivable midpoint.1 midpoint.2 :=
   checkModule_sound _ _ _ midpoint_checked
 theorem midpoint_u32_derivable : ModuleDerivable midpoint_u32.1 midpoint_u32.2 :=
   checkModule_sound _ _ _ midpoint_u32_checked
+theorem iteration_derivable : ModuleDerivable iteration.1 iteration.2 :=
+  checkModule_sound _ _ _ iteration_checked
+theorem scan_derivable : ModuleDerivable scan.1 scan.2 :=
+  checkModule_sound _ _ _ scan_checked
 
 #print axioms paths_checked
 #print axioms paths_derivable
@@ -150,6 +169,10 @@ theorem midpoint_u32_derivable : ModuleDerivable midpoint_u32.1 midpoint_u32.2 :
 #print axioms midpoint_derivable
 #print axioms midpoint_u32_checked
 #print axioms midpoint_u32_derivable
+#print axioms iteration_checked
+#print axioms iteration_derivable
+#print axioms scan_checked
+#print axioms scan_derivable
 
 open Lean in
 run_cmd
@@ -157,7 +180,8 @@ run_cmd
               ``flags_bad_reference, ``nextStep, ``halves_checked, ``halves_derivable,
               ``unsigned_checked, ``unsigned_derivable, ``execution_checked, ``execution_derivable,
               ``bridge_checked, ``bridge_derivable, ``midpoint_checked, ``midpoint_derivable,
-              ``midpoint_u32_checked, ``midpoint_u32_derivable] do
+              ``midpoint_u32_checked, ``midpoint_u32_derivable,
+              ``iteration_checked, ``iteration_derivable, ``scan_checked, ``scan_derivable] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
         throwError "{thm} depends on forbidden axiom {ax}"

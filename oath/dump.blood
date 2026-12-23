@@ -19,9 +19,15 @@ priv fn Display.show(mut out: Display, m: oath.core.Module, g: oath.core.Terms, 
         .Const(.Bool) => "Bool"
         .Const(.True) => "True"
         .Const(.False) => "False"
+        .Lam { domain, body } => {
+            let ty = out.show(m,g,domain,depth,pad)?
+            let result = out.show(m,g,body,depth+1,pad)?
+            "fn (v$depth: $ty) =>\n$pad$result"
+        }
         .Pi { domain, body } => {
             let ty = out.show(m,g,domain,depth,pad)?
             let result = out.show(m,g,body,depth+1,pad)?
+            if g.nodes[body.to_u64()] is .Const | .Global { return "($ty -> $result)" }
             "forall (v$depth: $ty) ->\n$pad$result"
         }
         .App { .. } => {
@@ -56,12 +62,24 @@ priv fn Display.show(mut out: Display, m: oath.core.Module, g: oath.core.Terms, 
 fn dump(spec: [u8]) -> str fails { Problem } {
     let m = parse_spec(spec)?
     let out = Display {}
-    let text = "base OCS SHA-256 $BASE_SHA256\n"
-    for i in BASE_SIZE..m.entries.len() {
+    // Validate the actual prefix before displaying its digest, even if a
+    // future scalar program has a long generated suffix.
+    let scan = m.entries.len() > SCAN_SIZE && m.entries[SCAN_SIZE].name == "visit"
+    let digest = if scan { SCAN_SHA256 } else { BASE_SHA256 }
+    let start = if scan { SCAN_SIZE } else { BASE_SIZE }
+    if m.entries.len() <= start { fail Problem { why: "missing linked goal" } }
+    let base = oath.core.Module { entries: [m.entries[i].clone() for i in 0..start] }
+    require_pin(base,start,digest)?
+    let text = "base OCS SHA-256 $digest\n"
+    for i in start..m.entries.len() {
         let d = m.entries[i]
         let root = (d.statement.nodes.len()-1).to_u32()
         let statement = out.show(m,d.statement,root,0,"  ")?
         text = "$text\n${d.name}:\n  $statement\n"
+        if d.definition is .Some(v) {
+            let body = out.show(m,v,(v.nodes.len()-1).to_u32(),0,"  ")?
+            text = "$text  := $body\n"
+        }
     }
     text
 }

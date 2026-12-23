@@ -5,21 +5,27 @@ namespace oath
 @derive(Copy)
 priv struct Fact { condition: u32, yes: bool, proof: u32 }
 
-priv struct Context {
+struct Context {
     facts: Vec<Fact> = []
     depth: u64
     wide: Option<(u32,u32)> = .None
+    scan: Option<ScanFacts> = .None
 }
 
-priv fn Context.get(c: Context, condition: u32, yes: bool) -> Option<u32> {
+fn Context.get(c: Context, condition: u32, yes: bool) -> Option<u32> {
     for f in c.facts {
         if f.condition == condition && f.yes == yes { return .Some(f.proof) }
     }
     .None
 }
 
-priv fn Context.add(mut c: Context, mut g: Tree, condition: u32, yes: bool, proof: u32) {
+fn Context.add(mut c: Context, mut g: Tree, condition: u32, yes: bool, proof: u32) {
     c.facts.push(Fact { condition, yes, proof })
+    if c.scan is .Some(s) && yes && condition == s.inside {
+        let small = reflexive(mut g,true)
+        let fits = g.call("index_increment",[s.n,s.i,proof,small])
+        c.facts.push(Fact { condition: s.fits, yes, proof: fits })
+    }
     if g.args(condition,"lt",2) is .Some(a) {
         if yes {
             let succ = g.prim(.Succ)
@@ -187,6 +193,7 @@ priv fn establish(mut g: Tree, c: Context, goal: u32, yes: bool) -> Option<u32> 
 }
 
 priv fn result_proof(mut g: Tree, c: Context, post: u32, n: u32) -> u32 fails { Problem } {
+    if c.scan is .Some(s) { return s.finish(mut g,c,n)? }
     let a = g.args(post,"Mean",2) ?? return g.call("any_value",[n])
     let lo = g.call("le",[a[0],n])
     let hi = g.call("lt",[n,a[1]])
@@ -204,6 +211,9 @@ priv fn solve(mut g: Tree, c: Context, d: u32, post: u32, run: u32, mut budget: 
 {
     if depth >= 128 || budget == 0 { fail Problem { why: "proof search budget exhausted" } }
     budget -= 1
+    if c.scan is .Some(s) && g.nodes[run.to_u64()] is .App { callee, argument } && callee == s.k {
+        return s.resume(mut g,c,argument)?
+    }
     if g.args(run,"returned",1) is .Some(a) {
         let h = establish(mut g,c,d,true) ?? fail Problem { why: "unproved return domain" }
         let p = result_proof(mut g,c,post,a[0])?
@@ -214,7 +224,7 @@ priv fn solve(mut g: Tree, c: Context, d: u32, post: u32, run: u32, mut budget: 
         return g.call("rejected",[d,post,h])
     }
     if g.args(run,"guard",2) is .Some(a) {
-        let h = establish(mut g,c,a[0],true) ?? fail Problem { why: "unproved arithmetic guard" }
+        let h = establish(mut g,c,a[0],true) ?? fail Problem { why: "unproved arithmetic or bounds guard" }
         let p = solve(mut g,c,d,post,a[1],mut budget,depth+1)?
         return g.call("safe_guard",[d,post,a[0],a[1],h,p])
     }
@@ -260,7 +270,9 @@ priv fn derive(mut g: Tree, o: Obligation, limit: u64) -> oath.core.Terms fails 
 fn produce(goals: Goals, t: Trace, mut proofs: Vec<oath.core.Terms>, limit: u64) fails { Problem } {
     let g = goals.tree.clone()
     let truth = reflexive(mut g,true)
-    if goals.general is .Some(o) {
+    if goals.step is .Some(body) {
+        scan_proofs(mut g,goals.entry,body,mut proofs,limit)?
+    } else if goals.general is .Some(o) {
         proofs.push(derive(mut g,o,limit)?)
         let w = g.num(t.values[0].width)
         let instance = g.call("all_widths",[w,truth])

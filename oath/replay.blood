@@ -77,7 +77,7 @@ priv fn confirm(p: Program, t: Trace, input: Vec<u64>) -> Violation fails { Prob
     let .Fault { kind: observed_kind, site: at, caller } = t.observe(input)? else {
         fail Problem { why: "counterexample returns normally or fails the entry precondition" }
     }
-    let kind = observed_kind ?? fail Problem { why: "compiler-inferred arithmetic guard is false", site: .Some(at) }
+    let kind = observed_kind ?? fail Problem { why: "compiler-inferred guard is false", site: .Some(at) }
     let bindings: Vec<Binding> = []
     for i in 0..t.inputs {
         bindings.push(Binding { name: p.sources[0].params[i].clone(), value: input[i] })
@@ -112,7 +112,7 @@ fn replay(p: Program, e: Evidence) -> Verdict fails { Problem } {
         let .Violation(input) = decode(p.key,e.body.view_of())? else { fail Problem { why: "missing counterexample" } }
         return .Refuted(confirm(p,t,input)?)
     }
-    let base = prefix(e.spec.view_of())?
+    let base = prefix(e.spec.view_of(),t)?
     let goal = reconstruct(p,t,move base)?
     let expected = statements(goal.spec)?
     if expected != e.spec { fail Problem { why: "evidence does not match reconstructed statements or subject" } }

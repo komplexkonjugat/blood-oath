@@ -1,0 +1,14 @@
+namespace example
+
+/// Return the first true position, or 8 if every flag is false.
+@oath
+fn first(a: bool, b: bool, c: bool, d: bool, e: bool, f: bool, g: bool, h: bool) -> u64
+    ensures { result => result <= 8 }
+{
+    let xs = [a,b,c,d,e,f,g,h]
+    let i = 0u64
+    while i < 8 && !xs[i] {
+        i += 1
+    }
+    i
+}

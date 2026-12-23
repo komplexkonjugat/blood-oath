@@ -20,6 +20,7 @@ priv struct Version {
     checker: str = CHECKER
     evidence_format: str = FORMAT
     arithmetic_base: str = BASE_SHA256
+    iteration_base: str = SCAN_SHA256
     bir_version: u8 = compiler.WIRE_VERSION
 }
 

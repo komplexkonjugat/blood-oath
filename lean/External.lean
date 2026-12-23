@@ -62,7 +62,7 @@ def main (args : List String) : IO Unit := do
     let pairs ← roots "KernelReplay.lean"
     unless ["paths_derivable","flags_derivable","halves_derivable","unsigned_derivable",
             "execution_derivable","bridge_derivable","midpoint_derivable",
-            "midpoint_u32_derivable"].all pairs.contains do
+            "midpoint_u32_derivable","iteration_derivable","scan_derivable"].all pairs.contains do
       throw (IO.userError "incomplete artifact theorem selection")
     check #["Oath","Oath.Examples","KernelReplay"] (names ++ pairs)
   | _ => throw (IO.userError "usage: lean --run External.lean [--artifacts]")

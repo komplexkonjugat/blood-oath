@@ -1,4 +1,4 @@
-/// Consumer policy. The two published targets have an independent minimum
+/// Consumer policy. The published examples have an independent minimum
 /// claim, even when the submitted source changes its contract. For ordinary
 /// programs infer a candidate domain from the first tests. Every candidate
 /// must be proved equivalent to the entire execution, in both directions.
@@ -32,6 +32,9 @@ priv fn candidate_domain(p: Program, t: Trace) -> Domain fails { Problem } {
 }
 
 fn policy(p: Program, t: Trace) -> Policy fails { Problem } {
+    if p.target == "example.first" && (t.scan is .None || t.inputs != 8) {
+        fail Problem { why: "expected the published eight-flag scan" }
+    }
     let mean = p.target == "example.midpoint" || p.target == "example.midpoint_u32"
     if mean {
         let w = if p.target == "example.midpoint" { 8u64 } else { 32u64 }

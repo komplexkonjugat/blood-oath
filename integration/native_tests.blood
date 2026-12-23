@@ -79,3 +79,50 @@ test "stock and marked native midpoints match widened arithmetic and trap on inv
     }
     assert digests[0] == digests[2] && digests[1] == digests[3]
 }
+
+priv const FLAG_DRIVER: str = "namespace example
+fn main() -> u8 needs { std.sys.Env } {
+    let m = std.os.args()[0].parse_u64() ?? return 99
+    first((m & 1) != 0,(m & 2) != 0,(m & 4) != 0,(m & 8) != 0,
+          (m & 16) != 0,(m & 32) != 0,(m & 64) != 0,(m & 128) != 0).to_u8()
+}"
+
+@timeout(secs: 240)
+test "native scan finds the first true flag in every array with marked and stock Blood" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let src = std.sys.Fs.read_text("examples/first.blood")?
+    let plain = src.replace("@oath\n","")
+    let digests: Vec<str> = []
+    for tool in [exe.clone(),"blood"] {
+        let temp = std.r#test.TempDir.with_prefix("oath-scan")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let dir = temp.path()
+        std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"example\", toolchain: \"0.0.19\", caps: [.Env] }")?
+        std.sys.Fs.write_atomic("$dir/driver.blood",FLAG_DRIVER)?
+        if tool == "blood" { std.sys.Fs.write_atomic("$dir/first.blood",plain)? }
+        else { std.sys.Fs.write_atomic("$dir/first.blood",src)? }
+        let r = report(exe,dir,["prove",".","example.first","--cache","cache","--out","first.ocp"],0)?
+        let version = report(exe,dir,["--version"],0)?
+        assert r.get("iteration_base")? == version.get("iteration_base")?
+        assert r.get("arithmetic_base")? == version.get("arithmetic_base")?
+        assert r.get("proof")?.get("admitted")?.as_str() == .Some("256")
+        let digest = r.get("bir")?.as_str() ?? ""
+        assert digest.len == 64
+        digests.push(digest.clone())
+        let cold = report(exe,dir,["replay",".","example.first","first.ocp","--dump"],0)?
+        assert cold.get("proof")? == r.get("proof")? && (cold.get("goals")?.as_str() ?? "").contains("Progress(")
+        if tool != "blood" {
+            let batch = report(exe,dir,["prove",".","--cache","cache","--budget","0"],0)?
+            assert batch.len() == 1 && batch.at(0)?.get("cached")?.as_bool() == .Some(true)
+        }
+        for profile in ["--dev","--release"] {
+            let _ = invoke(tool,dir,["build",profile.clone(),"example.main","-o","run"],0)?
+            for mask in 0..256 {
+                let expected = for i in 0..8 { if (mask >> i) & 1 != 0 { break i } } else { 8u64 }
+                let out = invoke("$dir/run",dir,["$mask"],expected.to_u8())?
+                assert out.stderr == ""
+            }
+        }
+    }
+    assert digests[0] == digests[1]
+}

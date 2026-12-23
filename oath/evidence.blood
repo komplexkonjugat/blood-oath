@@ -3,6 +3,8 @@ namespace oath
 const FORMAT: str = oath.math.FORMAT
 const BASE_SHA256: str = "71d0f7e6618b2c68e53ec300418fbc31ea8a3625184208c64830cc0c6de9f575"
 const BASE_SIZE: u64 = 125
+const SCAN_SHA256: str = "613e28947be352f768c29c728a5c022299f3f38fb87a6fe18a2875f12978839a"
+const SCAN_SIZE: u64 = 146
 const MAX_SEARCH: u64 = 200000
 const VIOLATION: str = "OCV1"
 
@@ -27,11 +29,17 @@ fn proof_tables(m: oath.core.Module, bytes: [u8]) -> Vec<oath.core.Terms> fails 
     try { oath.core.decode_proofs(m,bytes)? } catch { oath.core.BadFrame { why } => fail Problem { why } }
 }
 
-fn require_base(base: oath.core.Module) fails { Problem } {
+fn Trace.base_size(t: Trace) -> u64 { if t.scan is .Some { SCAN_SIZE } else { BASE_SIZE } }
+
+fn require_pin(base: oath.core.Module, size: u64, digest: str) fails { Problem } {
     let bytes = statements(base)?
-    if base.entries.len() != BASE_SIZE || std.enc.hex_str(std.crypto.sha256(bytes.view_of())) != BASE_SHA256 {
+    if base.entries.len() != size || std.enc.hex_str(std.crypto.sha256(bytes.view_of())) != digest {
         fail Problem { why: "arithmetic and execution definitions differ from the pinned OCS" }
     }
+}
+
+fn require_base(base: oath.core.Module, t: Trace) fails { Problem } {
+    require_pin(base,t.base_size(),if t.scan is .Some { SCAN_SHA256 } else { BASE_SHA256 })?
 }
 
 fn parse_spec(bytes: [u8]) -> oath.core.Module fails { Problem } {
@@ -40,10 +48,10 @@ fn parse_spec(bytes: [u8]) -> oath.core.Module fails { Problem } {
 
 /// Recover only the pinned prefix. All remaining declarations are rebuilt
 /// from the consumer's linked program before comparing the complete bytes.
-fn prefix(bytes: [u8]) -> oath.core.Module fails { Problem } {
+fn prefix(bytes: [u8], t: Trace) -> oath.core.Module fails { Problem } {
     let m = parse_spec(bytes)?
-    if m.entries.len() < BASE_SIZE { fail Problem { why: "incomplete execution library" } }
-    m.entries.truncate(BASE_SIZE)
+    if m.entries.len() < t.base_size() { fail Problem { why: "incomplete execution library" } }
+    m.entries.truncate(t.base_size())
     m
 }
 
@@ -80,9 +88,10 @@ fn generate(p: Program, limit: u64) -> Evidence needs { std.sys.Fs } fails { Pro
     if examples(t,limit)? is .Some(input) {
         return Evidence { body: encode(p.key,move Claim.Violation(move input)) }
     }
-    let bytes = load("${p.base}.ocs")?
+    let path = if t.scan is .Some { "${p.base}-scan" } else { p.base.clone() }
+    let bytes = load("$path.ocs")?
     let base = parse_spec(bytes.view_of())?
-    let lib = load("${p.base}.ocp")?
+    let lib = load("$path.ocp")?
     let proofs = proof_tables(base,lib.view_of())?
     let goal = reconstruct(p,t,move base)?
     let spec = statements(goal.spec)?

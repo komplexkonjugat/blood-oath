@@ -1,0 +1,103 @@
+import bridge
+
+// One visit to a loop header. The linked body supplies the branches,
+// guards, exits and continuation calls. Running out of visits is a fault.
+def Step -> Type { Nat -> (Nat -> Run) -> Run }
+def visits(step: Step, fuel: Nat) -> Nat -> Run {
+    induction fuel {
+        Zero => fn(_) => fault
+        Succ(_,more) => fn(i) => step(i,more)
+    }
+}
+def Resume(I: Nat -> Type, measure: Nat -> Nat, P: Nat -> Type,
+           i: Nat, k: Nat -> Run) -> Type {
+    forall(j: Nat) -> I(j) -> Lt(measure(j),measure(i)) -> Correct(True,P,k(j))
+}
+def Progress(I: Nat -> Type, measure: Nat -> Nat, P: Nat -> Type, step: Step) -> Type {
+    forall(i: Nat, k: Nat -> Run) -> I(i) -> Resume(I,measure,P,i,k) -> Correct(True,P,step(i,k))
+}
+
+// The final visit can still exit at measure zero, but cannot go around
+// again. The induction hypothesis is available at *every* smaller state.
+theorem loop_total(I: Nat -> Type, measure: Nat -> Nat, P: Nat -> Type, step: Step,
+                   ok: Progress(I,measure,P,step), fuel: Nat) ->
+    forall(i: Nat) -> I(i) -> Le(measure(i),fuel) -> Correct(True,P,visits(step,Succ(fuel),i)) {
+    induction fuel {
+        Zero => fn(i,h,zero) => ok(i,visits(step,0),h,
+            fn(j,_,ltj) => void(Correct(True,P,visits(step,0,j)),
+                le_trans(Succ(measure(j)),measure(i),0,ltj,zero)))
+        Succ(n,ih) => fn(i,h,fit) => ok(i,visits(step,Succ(n)),h,
+            fn(j,hj,ltj) => ih(j,hj,le_trans(Succ(measure(j)),measure(i),Succ(n),ltj,fit)))
+    }
+}
+
+// The first n values of an input function represent an immutable array.
+// The bridge must separately guard every read, including proved bounds.
+def no_flags(i: Nat) -> Bool { False }
+def prepend(b: Bool, xs: Nat -> Bool, i: Nat) -> Bool {
+    induction i { Zero => b Succ(j,_) => xs(j) }
+}
+def Skipped(n: Nat, xs: Nat -> Bool, i: Nat) -> Type {
+    And(Le(i,n),forall(j: Nat) -> Lt(j,i) -> Fails(xs(j)))
+}
+def FirstHit(n: Nat, xs: Nat -> Bool, i: Nat) -> Type {
+    And(Skipped(n,xs,i),Lt(i,n) -> Holds(xs(i)))
+}
+theorem initial(n: Nat, xs: Nat -> Bool) -> Skipped(n,xs,0) {
+    pair(refl,fn(j,bad) => void(Fails(xs(j)),bad))
+}
+theorem index_bound(n: Nat, xs: Nat -> Bool, i: Nat, h: Skipped(n,xs,i)) -> Le(i,n) { fst(h) }
+theorem scan_end(n: Nat, xs: Nat -> Bool, i: Nat, h: Skipped(n,xs,i),
+                 end: Fails(lt(i,n))) -> FirstHit(n,xs,i) {
+    pair(h,fn(inside) => void(Holds(xs(i)),clash(lt(i,n),inside,end)))
+}
+theorem scan_hit(n: Nat, xs: Nat -> Bool, i: Nat, h: Skipped(n,xs,i),
+                 hit: Holds(xs(i))) -> FirstHit(n,xs,i) { pair(h,fn(_) => hit) }
+theorem from_neg(b: Bool, h: Holds(neg(b))) -> Fails(b) {
+    cases b {
+        True(t) => void(Fails(b),clash(neg(b),h,neg_false(b,t)))
+        False(f) => f
+    }
+}
+theorem from_not_neg(b: Bool, h: Fails(neg(b))) -> Holds(b) {
+    cases b {
+        True(t) => t
+        False(f) => void(Holds(b),clash(neg(b),neg_true(b,f),h))
+    }
+}
+theorem skip_more(n: Nat, xs: Nat -> Bool, i: Nat, h: Skipped(n,xs,i),
+                  inside: Lt(i,n), miss: Fails(xs(i))) -> Skipped(n,xs,i+1) {
+    rw(add_one(i),pair(inside,fn(j,ji) => cases lt(j,i) {
+        True(t) => snd(h)(j,t)
+        False(f) => rw(le_antisym(j,i,ji,not_lt(j,i,f)),miss)
+    }))
+}
+
+theorem less_remaining(i: Nat) ->
+    forall(n: Nat) -> Lt(i,n) -> Lt(sub(n,Succ(i)),sub(n,i)) {
+    induction i {
+        Zero => fn(n) => induction n {
+            Zero => fn(bad) => void(Lt(sub(0,1),sub(0,0)),bad)
+            Succ(j,_) => fn(_) => le_refl(j)
+        }
+        Succ(k,ih) => fn(n) => induction n {
+            Zero => fn(bad) => void(Lt(sub(0,Succ(Succ(k))),sub(0,Succ(k))),bad)
+            Succ(j,_) => ih(j)
+        }
+    }
+}
+theorem decrease(n: Nat, i: Nat, h: Lt(i,n)) -> Lt(sub(n,i+1),sub(n,i)) {
+    rw(add_one(i),less_remaining(i,n,h))
+}
+// A closed width avoids copying 64 successors under every binder in a
+// branch or continuation. The same guard still checks the full u64 range.
+def u64_bits -> Nat { 64 }
+theorem index_increment(n: Nat, i: Nat, h: Lt(i,n), small: Le(n,8)) -> Fits(u64_bits,i+1) {
+    let short = le_trans(i+1,n,8,increment(i,n,h),small);
+    wider(4,u64_bits,i+1,le_trans(i+1,8,capacity(4),short,refl),refl)
+}
+theorem scan_total(n: Nat, xs: Nat -> Bool, step: Step,
+                   ok: Progress(Skipped(n,xs),sub(n),FirstHit(n,xs),step)) ->
+    Correct(True,FirstHit(n,xs),visits(step,Succ(n),0)) {
+    loop_total(Skipped(n,xs),sub(n),FirstHit(n,xs),step,ok,n,0,initial(n,xs),le_refl(n))
+}

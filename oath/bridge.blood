@@ -14,6 +14,7 @@ struct Goals {
     tree: Tree
     spec: oath.core.Module
     general: Option<Obligation>
+    step: Option<u32>
     entry: Obligation
     live: Obligation
     policy: Policy
@@ -62,6 +63,10 @@ priv fn operation(mut g: Tree, t: Trace, ws: Widths, ids: Vec<u32>, op: compiler
 
 priv fn guard_term(mut g: Tree, t: Trace, ws: Widths, ids: Vec<u32>, i: u64) -> u32 fails { Problem } {
     let v = t.values[i]
+    if v.expr is .Read(index) {
+        let n = g.num(t.inputs)
+        return g.call("lt",[ids[index],n])
+    }
     let .Binary { op, x, y } = v.expr else { fail Problem { why: "missing arithmetic operation" } }
     match op {
         .IntAddChecked | .IntAddNoWrap => {
@@ -84,6 +89,9 @@ priv fn execution(mut g: Tree, t: Trace, ws: Widths, xs: Vec<u32>) -> u32 fails 
         let v = t.values[i]
         let id = match v.expr {
             .Input => fail Problem { why: "unexpected input expression" }
+            // scan_step binds xs, i and the continuation at levels 0,1,2.
+            .Cursor => g.var(1)
+            .Read(index) => { let array = g.var(0); g.app(array,ids[index]) }
             .Literal(n) => if v.width == 1 { g.prim(if n == 1 { .True } else { .False }) } else { g.num(n) }
             .Not(x) => if g.args(ids[x],"neg",1) is .Some(a) { a[0] } else { g.call("neg",[ids[x]]) }
             .Extend(x) => ids[x]
@@ -111,6 +119,7 @@ priv fn execution(mut g: Tree, t: Trace, ws: Widths, xs: Vec<u32>) -> u32 fails 
                 let r = if t.result_width == 1 { g.call("bit",[ids[value]]) } else { ids[value] }
                 g.call("returned",[r])
             }
+            .Continue(next_index) => { let k = g.var(2); g.app(k,ids[next_index]) }
             .Trap { kind: .RequiresViolation, caller: .None, .. } => g.call("denied",[])
             .Trap { .. } => g.call("fault",[])
         }
@@ -150,6 +159,7 @@ priv fn obligation(mut g: Tree, t: Trace, pol: Policy, narrow: u64, kind: Instan
             domains.push(g.call("Fits",[size,xs[i]]))
         }
     }
+    if t.scan is .Some { return scan_instance(mut g,move domains,move xs) }
     let (domain,post) = pol.predicates(mut g,xs)
     let run = execution(mut g,t,ws,xs)?
     Obligation { domains, inputs: xs, domain, post, run }
@@ -163,13 +173,14 @@ priv fn declare(mut g: Tree, mut m: oath.core.Module, name: str, o: Obligation, 
 }
 
 fn reconstruct(p: Program, t: Trace, move base: oath.core.Module) -> Goals fails { Problem } {
-    require_base(base)?
+    require_base(base,t)?
     if t.values.any(|v| v.expr is .Literal(n) && n > 64) { fail Problem { why: "unsigned constant exceeds 64" } }
     let pol = policy(p,t)?
     let g = Tree {}
     for d in base.entries { g.register(d.name) }
     let narrow = 0u64
     let general: Option<Obligation> = .None
+    let step: Option<u32> = if t.scan is .Some { .Some(scan_step(mut g,mut base,t)?) } else { .None }
     if t.inputs == 2 && t.values[0].width >= 8 && t.values[0].width == t.values[1].width {
         narrow = t.values[0].width
     }
@@ -186,5 +197,5 @@ fn reconstruct(p: Program, t: Trace, move base: oath.core.Module) -> Goals fails
     let key = p.key.hex()
     declare(mut g,mut base,"entry_${key[0..32]}",entry,false)?
     declare(mut g,mut base,"live_${key[32..64]}",live,true)?
-    Goals { tree: g, spec: base, general, entry, live, policy: pol }
+    Goals { tree: g, spec: base, general, step, entry, live, policy: pol }
 }
