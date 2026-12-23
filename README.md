@@ -12,7 +12,7 @@ Blood Oath is an experimental, agent-first extension of [Blood](https://github.c
 
 > [!NOTE]
 > **The first alpha** supports a [small subset of Blood](#scope-and-trust).
-> [Build it from source](#get-started) to find an overflow, prove the fix, and replay the proof in the [worked example](#a-worked-example).
+> [Build Blood Oath from source](#get-started) and follow the [worked example](#a-worked-example) to detect an integer overflow, prove the corrected implementation, and independently replay the proof.
 
 Blood already gives us executable contracts, ownership, and typed effects. Blood Oath builds on those foundations, with the goal of making correctness proofs as natural to write, check, and reuse as Blood programs themselves.
 
