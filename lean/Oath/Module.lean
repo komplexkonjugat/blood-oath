@@ -39,9 +39,15 @@ def table (slots : Nat) (nodes : Terms) : Option Term := do
   let a ← nodes.foldlM (fun acc n => acc.push <$> expand slots acc n) #[]
   a.back?
 
+/- Wire identifiers are ASCII, with a byte limit. Keep the two ranges
+   explicit so this rule is independent of library character classes. -/
+private def initial (c : Char) : Bool :=
+  c == '_' || ('a' ≤ c && c ≤ 'z') || ('A' ≤ c && c ≤ 'Z')
+
 def validLabel (s : String) : Bool :=
-  !s.isEmpty && s.utf8ByteSize ≤ 64 && !(s.toList.head?.any Char.isDigit) &&
-    s.toList.all (fun c => c.isAlphanum || c == '_')
+  s.utf8ByteSize ≤ 64 && match s.toList with
+    | [] => false
+    | c :: cs => initial c && cs.all (fun x => initial x || ('0' ≤ x && x ≤ '9'))
 
 def bounded (m : Module) (proofs : List Terms) : Bool :=
   !m.isEmpty && m.length ≤ 512 && proofs.length ≤ m.length &&
@@ -68,6 +74,15 @@ theorem Derives.valid (h : Derives E m ps F) (v : Valid E) : Valid F := by
   induction h with
   | done => exact v
   | defn _ _ _ c _ ih | thm _ _ _ c _ ih => exact ih (.extend v c)
+
+/-- The two streams end together. A transparent definition adds a slot
+    without consuming a proof; an opaque theorem adds one of each. -/
+theorem Derives.counts (h : Derives E m ps F) :
+    F.length = E.length + m.length ∧ ps.length = (m.filter (·.definition.isNone)).length := by
+  induction h with
+  | done => simp
+  | defn k _ _ _ _ ih | thm k _ _ _ _ ih =>
+    simp [k, ih.1, ih.2, Nat.add_comm, Nat.add_left_comm]
 
 def checkDecls (E : Env) (v : Valid E) :
     (m : Module) → (ps : List Terms) → Checked (Derives E m ps)

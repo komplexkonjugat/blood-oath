@@ -1,0 +1,96 @@
+import Oath.Module
+
+/- A large kernel reduction can retain all intermediate terms at once.
+   Prove the same check in segments, threading the exact remaining fuel,
+   declarations and witnesses. This file is only for proving results about
+   checkModule. It supplies no additional input to the executable. -/
+namespace Oath.Segments
+
+def remaining {E : Env} (v : Valid E) (m : Module) (ps : List Terms) (gas : Nat) :=
+  ((checkDecls E v m ps).run gas).map Prod.snd
+
+-- Reconstruct the syntactic environment without evaluating past proofs
+-- repeatedly. The defaults for malformed tables are unreachable by `result`.
+def extend (E : Env) : Module → List Terms → Env
+  | [], _ => E
+  | d :: ds, ps =>
+    let ty := (table E.length d.statement).getD (.univ 0)
+    let t := (table E.length (d.definition.getD (ps.headD []))).getD (.univ 0)
+    extend (E ++ [⟨ty,t,d.definition.isSome⟩]) ds (if d.definition.isSome then ps else ps.tail)
+
+theorem result (h : Derives E m ps F) : extend E m ps = F := by
+  induction h with
+  | done => rfl
+  | defn k a b _ _ ih | thm k a b _ _ ih => simp [extend,k,a,b,ih]
+
+theorem validAfter {E : Env} {v : Valid E} (h : remaining v m ps f = some k) :
+    Valid (extend E m ps) := by
+  obtain ⟨⟨⟨F,d⟩,_⟩,_,_⟩ := Option.map_eq_some_iff.mp h
+  rw [result d]
+  exact d.valid v
+
+private theorem discard (o : Option (α × Nat)) (p : α × Nat → β) :
+    (o.bind (fun x => pure (p x,x.2))).map Prod.snd = o.map Prod.snd := by
+  cases o <;> rfl
+
+/-- Compose two actual runs of the checker. The second requires validity
+    of the exact output of the first, with no reset of the fuel counter. -/
+theorem chain {E : Env} {v : Valid E} {m n : Module} {ps qs : List Terms} {f k l : Nat}
+    (h : remaining v m ps f = some k) (g : remaining (validAfter h) n qs k = some l) :
+    remaining v (m ++ n) (ps ++ qs) f = some l := by
+  induction m generalizing ps f E with
+  | nil =>
+    cases ps with
+    | nil =>
+      have e : f = k := Option.some.inj h
+      subst f
+      exact g
+    | cons => contradiction
+  | cons d ds ih =>
+    cases f with
+    | zero => contradiction
+    | succ f =>
+      have step : StateT.run tick (f+1) = some ((),f) := rfl
+      simp only [remaining,checkDecls,List.cons_append,StateT.run_bind,
+        step,Option.bind_eq_bind,Option.bind_some] at h ⊢
+      replace g : ∀ w : Valid (extend E (d::ds) ps), remaining w n qs k = some l := fun _ => g
+      split at h
+      · contradiction
+      split at h
+      · -- A definition consumes no witness.
+        split at h
+        · contradiction
+        rename_i A s body b t p
+        simp only [extend,s,b,p,Option.getD_some,Option.isSome_some,↓reduceIte] at g
+        simp only [StateT.run_bind,StateT.run_pure,Option.bind_eq_bind] at h ⊢
+        cases eq : (declare E v A t).run f with
+        | none => rw [eq] at h; contradiction
+        | some res =>
+          simp only [eq,Option.bind_some,discard] at h ⊢
+          exact ih h (g (validAfter h))
+      · -- A theorem needs the next witness from the first segment.
+        cases ps with
+        | nil => contradiction
+        | cons proof rest =>
+          simp only [List.cons_append] at h ⊢
+          split at h
+          · contradiction
+          rename_i A s b _ t p
+          simp only [extend,s,b,p,Option.getD_some,Option.getD_none,List.headD_cons,
+            Option.isSome_none,Bool.false_eq_true,↓reduceIte,List.tail_cons] at g
+          simp only [StateT.run_bind,StateT.run_pure,Option.bind_eq_bind] at h ⊢
+          cases eq : (declare E v A t).run f with
+          | none => rw [eq] at h; contradiction
+          | some res =>
+            simp only [eq,Option.bind_some,discard] at h ⊢
+            exact ih h (g (validAfter h))
+
+/-- Check aggregate bounds on the whole input, including label uniqueness
+    across segment boundaries. -/
+theorem closeModule {m : Module} {ps : List Terms} {f k : Nat}
+    (h : remaining .start m ps f = some k) (b : bounded m ps = true) :
+    checkModule f m ps = true := by
+  obtain ⟨x,ok,_⟩ := Option.map_eq_some_iff.mp h
+  simp [checkModule,b,ok]
+
+end Oath.Segments

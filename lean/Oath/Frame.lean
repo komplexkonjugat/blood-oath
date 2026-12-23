@@ -90,8 +90,10 @@ def decode (ocs ocp : ByteArray) : Except String (Module × List Terms) := do
   unless ocp.extract stop ocp.size == sha256 payload do throw "proof checksum mismatch"
   unless ocp.extract 4 36 == sha256 ocs do throw "statement digest mismatch"
   let some (m,remaining) := tables ocs 4 32768 declaration | throw "malformed statements"
+  unless bounded m [] do throw "invalid module bounds or labels"
   let some (ps,_) := tables payload 36 remaining terms | throw "malformed proofs"
-  unless bounded m ps do throw "invalid module bounds or labels"
+  -- The reader charges the aggregate budget. The judgment checks the
+  -- exact number and order of theorem bodies, including surplus tables.
   return (m,ps)
 
 def readFile (path : System.FilePath) : IO ByteArray :=

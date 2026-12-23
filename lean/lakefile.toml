@@ -1,9 +1,13 @@
 name = "oath"
 version = "0.1.0"
+leanOptions = { warningAsError = true }
 defaultTargets = ["Oath", "Oath.Examples", "oath-replay"]
 
 [[lean_lib]]
 name = "Oath"
+
+[[lean_lib]]
+name = "Checks"
 
 [[lean_exe]]
 name = "oath-replay"

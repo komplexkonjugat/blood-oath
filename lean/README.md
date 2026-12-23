@@ -1,25 +1,53 @@
 # Independent certification of `oath.core`
 
-Lean 4.37.1, with only the libraries shipped with Lean. From this directory:
+This standalone project uses Lean 4.37.1 and its standard library. The
+[toolchain](lean-toolchain) and [CI archive](../.github/workflows/lean.yml)
+are pinned. There are no package dependencies. The ordinary Blood Oath
+build, tests and verifier work without Lean.
+
+From `lean/`, run the clean build, axiom audit and standalone tests:
+
+```sh
+lean --run Verify.lean
+```
+
+For just the executable and a single replay:
 
 ```sh
 lake build
-lake env lean Audit.lean
-lake exe oath-tests
-lake exe oath-replay /path/to/paths.ocs /path/to/paths.ocp
+.lake/build/bin/oath-replay /path/to/midpoint_u32.ocs /path/to/midpoint_u32.ocp
 ```
 
 The verifier takes an independently selected statement file and a proof file.
 Exit 0 means the decoded module passed `checkModule`; 1 means rejection;
-2 means a usage or file error. `--fuel N` after the two paths sets the
-shared gas budget (default 2,000,000). Zero always refuses. No invocation
-of Blood, external hash program or proof server is required.
+2 means a usage or file error. `--fuel N` after the two paths can lower
+the shared budget of 2,000,000. Zero always refuses. The executable needs
+neither Blood nor an external hash program or proof server.
+
+## Reproduce the full comparison
+
+Given a distribution unpacked as `/path/to/blood-oath`, run:
+
+```sh
+lean --run Verify.lean /path/to/blood-oath/proofs /path/to/blood-oath/bin/blood-oath
+```
+
+Omit the second argument to run without Blood. The [driver](Verify.lean)
+starts each standalone replay with an empty inherited environment and an
+unusable program search path. It checks all 19 pairs and repeats them at
+zero fuel. Only the optional last argument starts a separate Blood checker
+for each differential test. The [workflow](../.github/workflows/lean.yml)
+uses Blood 0.0.19 to generate the corpus, verifies the archive, compares
+the mathematical pairs to [pinned hashes](../integration/proofs.sha256)
+and checks the compiler-specific `proofs/LINKED.sha256` manifest.
 
 ## What is proved
 
 - [Syntax](Oath/Syntax.lean) fixes the 25 signatures. Local indices are
   relative to binders and global slots absolute. Universes are indexed by
   naturals; the wire format permits explicit levels 0–31, so `U 31 : U 32`.
+  `signature_formed` checks formation of each primitive's actual type by
+  kernel reduction of `declare` in the empty environment.
 - [Reduction](Oath/Reduction.lean) and [conversion](Oath/Conversion.lean)
   give parallel β/ι/δ a diamond and prove confluence, separation of rigid
   heads and injectivity. There is no η or equality reflection.
@@ -37,46 +65,96 @@ of Blood, external hash program or proof server is required.
   `Id Bool True False`.
 - [Checking](Oath/Module.lean) expands bounded acyclic tables, checks each
   occurrence in context, starts with an empty environment and consumes
-  exactly one proof per opaque declaration. Successful operations carry
+  exactly one proof per opaque declaration (`Derives.counts` also proves
+  the resulting slot and evidence counts). Successful operations carry
   erased derivations. `checkModule_sound fuel m proofs` proves that a
   `true` result implies `ModuleDerivable m proofs`. [The corollary](Oath.lean)
-  supplies a consistent environment for the exact module.
+  supplies a consistent environment for the exact module and every prefix.
+  `Derives.no_contradiction` excludes even a declaration whose type converts
+  to the contradictory identity. `Red.opaqueSlot` shows that an opaque global
+  stays stuck; `opaque_ne_rigid` separates it from rigid heads.
 
-`Audit.lean` prints the headline dependencies and fails on any axiom outside
-`propext`, `Classical.choice` and `Quot.sound`. [Examples](Oath/Examples.lean)
-include both kernel-computed acceptance and failed unfolding of an opaque
-theorem. The definitions and proof use neither a native evaluation oracle
-nor an added axiom.
+[Audit.lean](Audit.lean) prints the headline dependencies and checks every
+declaration of the imported Oath formalization, including private lemmas.
+Only `propext`, `Classical.choice` and `Quot.sound` are allowed. The audit
+fails on `sorryAx`, `Lean.ofReduceBool`, `Lean.trustCompiler` or any other
+axiom. [Examples](Oath/Examples.lean) include kernel-computed acceptance,
+opaque unfolding refusal, an unused cyclic edge, a wrong vector index and
+an ill-typed unchosen Boolean branch.
 
-## Cross-checks
+## Real proofs by Lean kernel reduction
 
-Given a distribution's unpacked `proofs` directory:
+`KernelReplay.lean` reifies the decoded tables as literals. For each of
+`paths`, `flags`, `halves`, `unsigned`, `execution`, `bridge`, `midpoint`
+and `midpoint_u32` it proves `checkModule … = true` and applies
+`checkModule_sound` to obtain `ModuleDerivable`. It also proves rejection
+of a bad reference in `flags`. These theorems have a separate failing axiom
+audit. To repeat just this part after `lake build`:
 
 ```sh
 export OATH_PROOFS=/path/to/blood-oath/proofs
-lake exe oath-tests "$OATH_PROOFS"
-lake env lean -s 65536 KernelReplay.lean
-# Optionally send the very same files to the Blood checker too:
-lake exe oath-tests "$OATH_PROOFS" /path/to/bin/blood-oath
+lake env lean -DwarningAsError=true -s 131072 -j 1 -M 8192 KernelReplay.lean
 ```
 
-The tests exercise the real mathematical modules and re-encode each pair
-byte-for-byte. The three `counter_*` pairs contain valid refutations. The
-test appends 13 mistaken claims one at a time, cites each earlier observation
-as its proposed proof, recomputes both SHA-256 values and requires rejection
-after decoding. Each conversion must also return a mismatch with gas left.
-`KernelReplay.lean` reifies the decoded `paths` module as literal syntax and
-proves its acceptance by ordinary kernel reduction. The CI job independently
-compares the release files to [their pinned digests](../integration/proofs.sha256).
+One reduction of the entire u8 pair exceeded 8 GiB. [Segments](Oath/Segments.lean)
+proves that two consecutive runs compose, with the exact prefix environment
+and remaining fuel. Each `decide +kernel` checks a segment, and a final proof
+requires the bounds for the whole module. This also lets Lean share the
+first 126 declarations and their witnesses between the two widths by
+definitional equality. None of these steps uses `native_decide`. The
+declaration boundaries and fuel values are checked claims in the proof
+script. If the corpus changes, examine the change before updating them.
+
+## Test correspondence
+
+The [rules](../kernel/RULES.md) and the two implementations use the
+following conventions. The links point to the parts to compare when
+changing a rule.
+
+| Blood | Lean | Agreement to check |
+| --- | --- | --- |
+| [terms](../kernel/core/terms.blood), [signature](../kernel/core/signature.blood) | [Syntax](Oath/Syntax.lean), [Module](Oath/Module.lean) | Tags in wire order, `True`/`False` called `yes`/`no` in Lean. Motives for Nat, Vector and based Id target `U 0`; Bool and List have separate `U 0` and `U 1` constants. `Second` depends on `First`. |
+| [load and infer](../kernel/core/check.blood) | [Module](Oath/Module.lean), [Infer](Oath/Infer.lean) | Every child precedes its parent, including in unused nodes. Synthesize only from the last node. Reverse local lookup and lift by `index + 1`; check both sorts for Π, use their maximum. Check a λ's domain and infer its body. Expose a Π before comparing the argument. |
+| [rewrite](../kernel/core/convert.blood) | [Rewrite](Oath/Rewrite.lean) | Keep the cutoff in a domain, increment it in the body. Lift the replacement under crossed binders, decrement higher indices. Absolute globals never shift. |
+| [weak and reduce](../kernel/core/convert.blood) | [Weak](Oath/Weak.lean), [Reduction](Oath/Reduction.lean) | β and transparent δ, then constructor computation at exact arity. Use the `Cons` predecessor and tail, leave the eliminator's parameter intact, preserve the motive level. Constructor parameters ignored in computation are constrained during typing. |
+| [identical and equal](../kernel/core/convert.blood) | [Equal](Oath/Equal.lean) | Compare syntax, try common-callee congruence, fall back on head reduction after a mismatch. Exhaustion aborts even a speculative comparison. Neither function nor pair η is available. |
+| [module](../kernel/core/module.blood), [certificate](../kernel/core/certificate.blood) | [Module](Oath/Module.lean), [Frame](Oath/Frame.lean) | Aggregate budget includes statements, definitions and evidence. The proof stream is ordered. Expose a slot only after checking type formation and inhabitance in the preceding prefix. |
+
+Blood compares some arena indices directly and truncates scratch space.
+Lean represents the same syntax with immutable terms, ticks once per
+declaration as well as during traversal, and uses a separate recursion
+bound per operation. In particular a chain of head reductions consumes
+Lean recursion depth while Blood can iterate at one depth. Both can
+refuse a derivable input. The tests below compare outcomes on a fixed
+corpus; no implementation equivalence theorem is assumed.
+
+The [test writer](Checks/Runner.lean) constructs OCS/OCP bytes independently
+of the reader. Both CLIs get the same files, including damaged checksums and
+freshly reframed mutations. The harness checks exit code, verdict and refusal
+stage, then requires byte-for-byte round trips for every decoded pair.
+The [suite](Tests.lean) checks exact Lean fuel and one less for each genuine
+pair, including `index`. The three `counter_*` modules contain valid
+refutations. For each of the 13 mistaken claims the suite cites the earlier
+observation as its proposed proof, recomputes both digests, requires a
+conversion mismatch with fuel left, and checks rejection by both CLIs.
+
+| Blood tests in [`kernel/core`](../kernel/core) | Lean counterpart |
+| --- | --- |
+| `adversarial_tests` | `rawTests`: both Π maxima, Σ and Id formation, Boolean and list branches at both levels, based J, large Nat/Vec motives, sharing across domains and depths, all seven invalid edges plus index 128 in all three table roles. |
+| `computation_tests` | [Computation](Checks/Computation.lean): predecessor and recursive result, head/tail/recursive list fields, vector step indices and seventh application, large eliminations, projections and substitution across two dependent binders. |
+| `conversion_tests` | [Conversion](Checks/Conversion.lean): the same 128 generated pairs at seed 27483. Check the digest of all 1,833 draws, infer both types, compare optimized and uncached descent, then replay each as a closed equality. There are 65 matches and 63 mismatches. |
+| `framing_tests` | [Framing](Checks/Framing.lean): minimal encodings, overlong fields, truncations, malformed tags, checksums, all 256 byte values in both identifier positions, UTF-8, duplicates, maximum length and full transparent prefix with β/δ. |
+| `module_tests` | Ordered witnesses, transparent and opaque aliases, equivalent but changed goals, proof count, 512 declarations, mixed prefix with exactly 32,762 proof nodes and one more. |
+| `check_tests` | All 25 signatures, universes through explicit `U 31`, scope, self-application, capture, depth, gas and dependent projections. Blood's arena rollback and peak live nodes are specific to its implementation. |
 
 ## Boundary
 
-The mathematical results concern syntax. File identification, byte decoding,
-SHA-256 and the reification step lie outside those proofs. Running the CLI
-also relies on the Lean compiler and runtime. The Lean algorithm uses its
-own gas counter and recursion bounds. It proves sound acceptance without a
-claim of conversion completeness, identical resource refusals, correctness
-of Blood arena operations or implementation equivalence. The user must
-establish that the selected statements express the intended property.
-This project does not formalize the Blood compiler, BIR extraction,
-execution, or native semantics. The ordinary Blood build has no Lean dependency.
+The theorems concern syntax. File identification, `bind.Pack`, varints,
+SHA-256, byte decoding and the reification step lie outside the proofs.
+Running the CLI also relies on the Lean compiler and runtime. The Lean
+algorithm uses its own gas counter and recursion bounds. Sound acceptance
+leaves conversion completeness, identical resource refusals, Blood arena
+operations and implementation equivalence open. A refusal alone gives no
+refutation. Source replay additionally relies on Blood lowering, contract
+matching and the BIR translator. Lean does not reconstruct a source subject,
+interpret Blood execution or verify native code.

@@ -12,10 +12,10 @@ const OUTPUT: str = "build/bin"
 
 // Include only reviewed files. A user's local proof experiments and any
 // preexisting certificates in the checkout must stay out of an archive.
-const ROOTS: [str; 16] = [
+const ROOTS: [str; 17] = [
     "foundations", "paths", "sorting", "ties", "search", "access", "probes", "index",
     "examples", "counter_sorts", "counter_search", "counter_index",
-    "halves", "unsigned", "execution", "bridge"
+    "halves", "unsigned", "execution", "bridge", "flags"
 ]
 const LIBRARY: [str; 18] = [
     "addition", "binary", "boundary", "capacity", "carry", "height", "insertion", "linear", "logic", "merge",

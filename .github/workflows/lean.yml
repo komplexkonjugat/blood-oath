@@ -26,13 +26,9 @@ jobs:
           echo 'dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1  lean.tar.zst' | sha256sum -c -
           tar --zstd -xf lean.tar.zst
           echo "$RUNNER_TEMP/lean-4.37.1-linux/bin" >> "$GITHUB_PATH"
-      - name: Build, audit and test without Blood
-        working-directory: lean
-        run: |
-          lake build
-          lake env lean Audit.lean
-          lake exe oath-tests
       - name: Generate the release pairs with Blood 0.0.19
+        env:
+          BLOOD_NO_VERDICT_CACHE: "1"
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends clang-21 lld-21 libclang-rt-21-dev
@@ -43,15 +39,12 @@ jobs:
           tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
           export PATH="$RUNNER_TEMP/blood:/usr/lib/llvm-21/bin:$PATH"
           blood run integration/build.blood -- --dist
-          tar -xzf build/blood-oath-*.tar.gz -C build blood-oath/proofs
-          cd build/blood-oath
-          sha256sum -c ../../integration/proofs.sha256
-      - name: Cross-check real and forged pairs and kernel-check paths
+          cd build
+          sha256sum -c blood-oath-*.tar.gz.sha256
+          tar -xzf blood-oath-*.tar.gz blood-oath/proofs
+          cd blood-oath
+          diff -u ../../integration/proofs.sha256 proofs/SHA256SUMS
+          sha256sum -c ../../integration/proofs.sha256 proofs/LINKED.sha256
+      - name: Clean Lean build, audit, standalone replay, differential tests and kernel reductions
         working-directory: lean
-        run: |
-          export OATH_PROOFS="$PWD/../build/blood-oath/proofs"
-          lake exe oath-tests "$OATH_PROOFS" ../build/bin/blood-oath
-          lake env lean -s 65536 KernelReplay.lean
-          for name in paths sorting search index; do
-            .lake/build/bin/oath-replay "$OATH_PROOFS/$name.ocs" "$OATH_PROOFS/$name.ocp"
-          done
+        run: lean --run Verify.lean ../build/blood-oath/proofs ../build/bin/blood-oath

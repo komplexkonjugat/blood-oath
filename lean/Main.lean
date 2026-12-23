@@ -21,9 +21,10 @@ def main (args : List String) : IO UInt32 := do
     match args with
     | [ocs,ocp] => return ← replay ocs ocp 2000000
     | [ocs,ocp,"--fuel",n] =>
-      if let some fuel := n.toNat? then return ← replay ocs ocp fuel
+      if let some fuel := n.toNat? then
+        if fuel ≤ 2000000 then return ← replay ocs ocp fuel
     | _ => pure ()
-    IO.eprintln "Usage: oath-replay FILE.ocs FILE.ocp [--fuel N]"
+    IO.eprintln "Usage: oath-replay FILE.ocs FILE.ocp [--fuel N] (0 ≤ N ≤ 2000000)"
     return 2
   catch e =>
     IO.eprintln s!"REJECTED (file): {e}"

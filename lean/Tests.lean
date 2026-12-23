@@ -1,90 +1,11 @@
-import Oath.Frame
+import Checks.Framing
+import Checks.Conversion
+import Checks.Computation
 import Oath.Examples
 
 /- Run standalone, or give the release proofs directory and optionally
    the Blood executable. Both checkers then receive the *same* bytes. -/
-open Oath Oath.Term
-
-private def require (name : String) (ok : Bool) : IO Unit := do
-  unless ok do throw (IO.userError s!"failed: {name}")
-
-/- Test-only writer. The SHA-256 values are recomputed after every edit. -/
-private def uint (out : ByteArray) (i : Nat) : ByteArray := Id.run do
-  let mut n := i
-  let mut b := out
-  for _ in [:5] do
-    if n < 128 then return b.push n.toUInt8
-    b := b.push (128 + (n % 128).toUInt8)
-    n := n / 128
-  return b
-
-private def pack (out : ByteArray) (t : Terms) := t.foldl (fun b n =>
-  let b := b.push n.ctorIdx.toUInt8
-  match n with
-  | .con c => b.push c.ctorIdx.toUInt8
-  | .var i | .glob i | .univ i => uint b i
-  | .app i j | .pi i j | .lam i j => uint (uint b i) j) (uint out t.length)
-
-private def frame (ocs body : ByteArray) : ByteArray :=
-  let payload := ByteArray.mk #[79,67,80,1] ++ sha256 ocs ++ body
-  payload ++ sha256 payload
-
-private def encode (m : Oath.Module) (ps : List Terms) : ByteArray × ByteArray := Id.run do
-  let mut b := uint (ByteArray.mk #[79,67,83,1]) m.length
-  for d in m do
-    b := pack (uint b d.name.utf8ByteSize ++ d.name.toUTF8) d.statement
-    b := match d.definition with
-      | none => b.push 0
-      | some t => pack (b.push 1) t
-  return (b,frame b (ps.foldl pack (uint ByteArray.empty ps.length)))
-
-private structure Runner where
-  dir : System.FilePath
-  blood : Option String
-
-private def Runner.check (r : Runner) (label : String) (expected : Bool)
-    (pair : ByteArray × ByteArray) (badFrame := false) : IO Unit := do
-  match Frame.decode pair.1 pair.2 with
-  | .error msg => require s!"{label}, unexpected frame rejection: {msg}" (badFrame && !expected)
-  | .ok (m,ps) =>
-    require s!"{label}, frame accepted" (!badFrame)
-    require s!"{label}, Lean verdict" (checkModule 2000000 m ps == expected)
-    require s!"{label}, zero fuel" (!checkModule 0 m ps)
-  if let some cmd := r.blood then
-    let s := r.dir / "test.ocs"
-    let p := r.dir / "test.ocp"
-    IO.FS.writeBinFile s pair.1
-    IO.FS.writeBinFile p pair.2
-    let out ← IO.Process.output { cmd, args := #["proof","replay",s.toString,p.toString] }
-    let code := if expected then 0 else 1
-    let verdict := if expected then "REPLAYED" else "REJECTED"
-    require s!"{label}, Blood exit {out.exitCode}: {out.stdout} {out.stderr}"
-      (out.exitCode == code && out.stdout.startsWith verdict)
-
-private def Runner.raw (r : Runner) (name : String) (expected : Bool)
-    (m : Oath.Module) (ps : List Terms) (badFrame := false) : IO Unit :=
-  r.check name expected (encode m ps) badFrame
-
-private def emit : Term → Array Node → Array Node
-  | .var i, a => a.push (.var i)
-  | .con c, a => a.push (.con c)
-  | .univ i, a => a.push (.univ i)
-  | .glob i, a => a.push (.glob i)
-  | .pi A B, a =>
-    let l := emit A a
-    let b := emit B l
-    b.push (.pi (l.size-1) (b.size-1))
-  | .lam A B, a =>
-    let l := emit A a
-    let b := emit B l
-    b.push (.lam (l.size-1) (b.size-1))
-  | .app A B, a =>
-    let l := emit A a
-    let b := emit B l
-    b.push (.app (l.size-1) (b.size-1))
-
-private def Runner.term (r : Runner) (name : String) (ok : Bool) (A t : Term) : IO Unit :=
-  r.raw name ok [⟨"law",(emit A #[]).toList,none⟩] [(emit t #[]).toList]
+open Oath Oath.Term Checks
 
 private def rawTests (r : Runner) : IO Unit := do
   let n := con .nat
@@ -97,8 +18,27 @@ private def rawTests (r : Runner) : IO Unit := do
   r.raw "definition and opaque reuse" true Examples.spec Examples.evidence
   r.raw "opaque delta" false (Examples.spec ++ [Examples.unfoldOpaque])
     (Examples.evidence ++ [Examples.evidence[2]!])
+  let ty : Declaration := ⟨"Alias",[.univ 0],none⟩
+  let elem : Declaration := ⟨"elem",[.glob 0],none⟩
+  let ident : Declaration := ⟨"ident",[.glob 0,.pi 0 0],none⟩
+  let fnProof : Terms := [.glob 0,.var 0,.lam 0 1]
+  r.raw "opaque type used abstractly" true [ty,ident] [[.con .nat],fnProof]
+  r.raw "opaque type cannot reveal Nat" false [ty,ident,elem] [[.con .nat],fnProof,[.con .zero]]
+    false "term does not inhabit the declared type"
+  r.raw "transparent type reveals Nat" true [{ty with definition := some [.con .nat]},ident,elem]
+    [fnProof,[.con .zero]]
   r.raw "missing proof" false Examples.spec Examples.evidence.tail
   r.raw "surplus proof" false Examples.spec (Examples.evidence ++ [[.con .zero]])
+  r.raw "surplus tables" false Examples.natGoal [[.con .zero],[.con .zero]]
+  r.raw "ignored Boolean branch" false Examples.natGoal [Examples.badBranch]
+  r.raw "vector of the wrong length" false Examples.oneVector [[.con .nil,.con .nat,.app 0 1]]
+  r.raw "empty module" false [] [] true
+  for i in [1,2,0xffffffff] do
+    r.raw "self or forward global" false Examples.spec ([.glob i] :: Examples.evidence.tail)
+  r.raw "self in definition" false [⟨"bad",[.con .nat],some [.glob 0]⟩] []
+  r.raw "forward reference in statement" false [⟨"bad",[.glob 1],some [.con .zero]⟩] []
+  r.term "small Nat" true u n
+  r.term "closed numeral" true n z
   r.term "noncumulative" false (univ 1) n
   r.term "not a type" false z z
   r.term "free variable" false n (var 0)
@@ -106,7 +46,10 @@ private def rawTests (r : Runner) : IO Unit := do
   r.term "contradiction" false (con .id ⋆ b ⋆ t ⋆ con .no) (con .refl ⋆ b ⋆ t)
   r.term "Π maximum" true (univ 1) (u ⇒' ♯0)
   r.term "predicative Π" false u (u ⇒' ♯0)
+  r.term "Π maximum on right" true (univ 1) (n ⇒' u)
+  r.term "large Π range" false u (n ⇒' u)
   r.term "predicative Σ" false u (con .sigma ⋆ u ⋆ lam u ♯0)
+  r.term "large Σ range" false u (con .sigma ⋆ n ⋆ lam n u)
   r.term "predicative Id" false u (con .id ⋆ u ⋆ n ⋆ n)
   r.term "capture avoidance" true (u ⇒' ♯0 ⇒' n ⇒' ♯2) (lam u (lam ♯0 (lam n ♯1)))
   r.term "captured argument" false (u ⇒' ♯0 ⇒' n ⇒' ♯2) (lam u (lam ♯0 (lam n ♯0)))
@@ -124,6 +67,7 @@ private def rawTests (r : Runner) : IO Unit := do
     let step := fun x => lam n (lam list (lam u x))
     r.term "list motive level" (c == .listElim1) u (recursor ⋆ step n ⋆ empty)
     r.term "bad ignored list step" false u (recursor ⋆ step z ⋆ empty)
+    r.term "bad list base" false u (con c ⋆ n ⋆ lam list u ⋆ z ⋆ step n ⋆ empty)
     r.term "wrong list parameter" false u (recursor ⋆ step n ⋆ (con .empty ⋆ b))
   let j := con .idElim ⋆ n ⋆ z
   r.term "based J" true n (j ⋆ lam n (lam (id ⋆ ♯0) n) ⋆ z ⋆ z ⋆ refl)
@@ -144,7 +88,10 @@ private def rawTests (r : Runner) : IO Unit := do
   r.term "wrong projection family" false b (con .second ⋆ n ⋆ lam n b ⋆ pair)
   r.term "wrong projection type" false b (con .first ⋆ b ⋆ lam b n ⋆ pair)
   let claim : Oath.Module := [⟨"n",[.con .nat],none⟩]
-  for bad in [Node.glob 0,.glob 0xffffffff,.app 0 0,.pi 0 1,.lam 1 0,.univ 32,.var 0xffffffff] do
+  -- The root is closed. Inaccessible nodes still have structural bounds,
+  -- but do not have a binder context in which to synthesize a type.
+  r.raw "unused boundary indices" true claim [[.var 127,.univ 31,.con .zero]]
+  for bad in [Node.glob 0,.glob 0xffffffff,.app 0 0,.pi 0 1,.lam 1 0,.univ 32,.var 128,.var 0xffffffff] do
     r.raw "ignored invalid proof edge" false claim [[bad,.con .zero]]
     r.raw "ignored invalid statement edge" false [⟨"n",[bad,.con .nat],none⟩] [[.con .zero]]
     r.raw "ignored invalid definition edge" false [⟨"n",[.con .nat],some [bad,.con .zero]⟩] []
@@ -152,44 +99,25 @@ private def rawTests (r : Runner) : IO Unit := do
   let shared : Terms := [.con .nat,.con .bool,.con .zero,.con .succ,.var 0,
     .app 3 4,.lam 0 5,.lam 1 5,.pi 0 0,.pi 1 0,.lam 9 2,.lam 8 10,.app 11 6,.app 12 7]
   r.raw "shared syntax under different domains" false claim [shared]
+  let identities : Terms := [.con .nat,.con .bool,.con .zero,.var 0,.pi 0 0,.pi 1 1,
+    .lam 5 2,.lam 4 6,.lam 0 3,.lam 1 3,.app 7 8,.app 10 9]
+  r.raw "shared identity variable in two domains" true claim [identities]
+  let escapes : Terms := [.con .nat,.con .zero,.var 1,.pi 0 0,.pi 0 3,.lam 3 1,.lam 4 5,
+    .lam 0 2,.lam 0 7,.app 6 8,.app 9 7]
+  r.raw "shared variable escapes at smaller depth" false claim [escapes] false "unbound variable"
+  r.raw "omega" false claim [[.con .nat,.var 0,.app 1 1,.lam 0 2,.app 3 3]]
+  r.raw "out of range domain" false [⟨"bad",[.con .nat,.pi 0 0xffffffff],none⟩] [[.con .nat]]
   let deep := (List.range 128).foldl (fun a i => a ++ [Node.app i i]) [.con .zero]
-  r.raw "shared DAG depth" false claim [deep]
+  r.raw "shared DAG depth" false claim [deep] false "checking resource limit"
+  r.term "deep successor" false n ((List.range 128).foldl (fun x _ => con .succ ⋆ x) z)
+  -- A shallow, well-typed DAG with two references to the preceding root
+  -- at each step. Synthesis must meter visits even to already seen nodes.
+  let first : Array Node := #[.con .nat,.var 1,.lam 0 1,.lam 0 2,.con .zero]
+  let tree := fun depth => (List.range depth).foldl (fun (a : Array Node) _ =>
+    (a.push (.app 3 (a.size-1))).push (.app a.size (a.size-1))) first
+  r.raw "small shared term" true claim [(tree 8).toList]
+  r.raw "work limit on shallow sharing" false claim [(tree 19).toList] false "checking resource limit"
   IO.println "Checked raw syntax, universe, computation, scope and opacity cases"
-
-private def framing (r : Runner) : IO Unit := do
-  let ocs := ByteArray.mk #[79,67,83,1,1,1,110,1,5,0,0]
-  let body := ByteArray.mk #[1,1,5,1]
-  let ocp := frame ocs body
-  r.check "minimal file" true (ocs,ocp)
-  for i in [:ocs.size] do
-    let s := ocs.extract 0 i
-    require "truncated statements" (Frame.decode s (frame s body)).toOption.isNone
-  for i in [:ocp.size] do
-    require "truncated proofs" (Frame.decode ocs (ocp.extract 0 i)).toOption.isNone
-  let overlong := fun (a : ByteArray) (i : Nat) =>
-    ((a.extract 0 i).push (a[i]! + 128)).push 0 ++ a.extract (i+1) a.size
-  for i in [4,5,7,8,9] do
-    let s := overlong ocs i
-    r.check "overlong OCS" false (s,frame s body) true
-  for i in [:body.size] do
-    r.check "overlong OCP" false (ocs,frame ocs (overlong body i)) true
-  for x in [body.push 0,ByteArray.mk #[1,1,5,25],ByteArray.mk #[1,1,7,0],
-      ByteArray.mk #[1,0],ByteArray.mk #[1,129,64],ByteArray.mk #[1,1,0,128,128,128,128,16]] do
-    r.check "reframed malformed proof" false (ocs,frame ocs x) true
-  for s in [ocs.push 0,ocs.set! 6 127,ocs.set! 6 255,ocs.set! 6 48,ocs.set! 10 2] do
-    r.check "reframed malformed statement" false (s,frame s body) true
-  r.check "wrong subject" false (ocs.set! 6 109,ocp) true
-  r.check "bad checksum" false (ocs,ocp.set! 39 2) true
-  let duplicate : Declaration := ⟨"n",[.con .nat],none⟩
-  r.raw "duplicate names" false [duplicate,duplicate] [[.con .zero],[.con .zero]] true
-  let full := (List.range 512).map fun i => {duplicate with name := s!"n{i}"}
-  r.raw "last declaration" true full (List.replicate 512 [.con .zero])
-  r.raw "declaration overflow" false (duplicate :: full) [] true
-  let four := full.take 4
-  let proof := List.replicate 8191 (Node.con .zero)
-  r.raw "last aggregate node" true four (List.replicate 4 proof)
-  r.raw "aggregate overflow" false four ((.con .zero :: proof) :: List.replicate 3 proof) true
-  IO.println "Checked framing, canonical integers, digests and size limits"
 
 private def forgeries : List (String × List String) := [
   ("counter_sorts",["multiplicity","insertion_ties","injected","merge_length","merge_ties"]),
@@ -199,33 +127,62 @@ private def forgeries : List (String × List String) := [
 
 private def corpus (r : Runner) (dir : System.FilePath) : IO Unit := do
   for name in ["paths","foundations","sorting","search","index","access","ties","probes",
-      "examples","counter_sorts","counter_search","counter_index"] do
+      "examples","counter_sorts","counter_search","counter_index","flags","halves",
+      "unsigned","execution","bridge","midpoint","midpoint_u32"] do
     let s ← Frame.readFile (dir / s!"{name}.ocs")
     let p ← Frame.readFile (dir / s!"{name}.ocp")
     r.check name true (s,p)
     let .ok (m,ps) := Frame.decode s p | throw (IO.userError name)
-    let (a,b) := encode m ps
-    require s!"{name}: byte-for-byte round trip" (a == s && b == p)
-    IO.println s!"Checked {name}: {m.length} declarations / {ps.length} proofs"
+    let some (⟨E,valid⟩,left) := (checkDecls [] .start m ps).run 2000000
+      | throw (IO.userError s!"{name}: prefix check failed")
+    let cost := 2000000-left
+    require s!"{name}: exact fuel" (checkModule cost m ps && !checkModule (cost-1) m ps)
+    if let some (lean,_) := r.executables then
+      for (fuel,code) in [(cost,0),(cost-1,1)] do
+        let out ← IO.Process.output {cmd := lean, args := #[(dir / s!"{name}.ocs").toString,
+          (dir / s!"{name}.ocp").toString,"--fuel",toString fuel]}
+        require s!"{name}: CLI fuel {fuel}" (out.exitCode == code &&
+          (if code == 0 then out.stdout.startsWith "CHECKED" else out.stderr.startsWith "REJECTED (checker)"))
+    IO.println s!"Checked {name}: {m.length} declarations / {ps.length} proofs / {cost} Lean fuel"
+    if name == "midpoint" || name == "midpoint_u32" then
+      require name (m.length == 128 && ps.length == 83 && m[125]?.any (·.name == "all_widths"))
+      for i in [0,79,80,81,82] do
+        r.raw s!"{name}: invalid proof {i}" false m (ps.set i [.con .zero]) false
+          "term does not inhabit the declared type"
+      r.raw s!"{name}: missing witness" false m ps.dropLast
     for (root,claims) in forgeries do
       if root != name then continue
-      let some (⟨E,valid⟩,left) := (checkDecls [] .start m ps).run 2000000
-        | throw (IO.userError "prefix check failed")
       for claim in claims do
         let goal := m.findIdx (·.name == claim)
         let actual := m.findIdx (·.name == "actual_" ++ claim)
-        let some d := E[actual]? | throw (IO.userError claim)
-        require claim (goal < m.length && m.any (·.name == "refute_" ++ claim))
-        -- Insist on a genuine mismatch with enough gas, even for counter_index.
-        let some (.miss,_) := (equal E (valid.valid .start) maxDepth d.ty (glob goal)).run left
+        require claim (goal < m.length && actual < m.length && m.any (·.name == "refute_" ++ claim))
+        -- Reproduce the final declaration's check with the exact remaining
+        -- gas. A valid statement and a well-typed citation must disagree at
+        -- the final comparison, even for the expensive counter_index prefix.
+        let v := valid.valid .start
+        let compare := do
+          tick
+          let _ ← sort E v (← infer E v maxDepth [] (glob goal))
+          let d ← infer E v maxDepth [] (glob actual)
+          return match ← equal E v maxDepth d.val (glob goal) with
+            | .miss => true
+            | .yes _ => false
+        let some (true,gas) := compare.run left
           | throw (IO.userError s!"expected a conversion mismatch: {claim}")
+        require s!"{claim}: remaining fuel" (gas > 0)
         r.raw claim false (m ++ [⟨"mistaken",[.glob goal],none⟩]) (ps ++ [[.glob actual]])
+          false "term does not inhabit the declared type"
   IO.println "Rejected 13 mistaken claims with matching subject and checksum"
 
 def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
   if args.length > 2 then throw (IO.userError "usage: oath-tests [PROOFS_DIR [BLOOD_OATH]]")
-  let r : Runner := ⟨dir,args[1]?⟩
+  let bin := (← IO.appPath).parent.getD "." / "oath-replay"
+  let r : Runner := ⟨dir,args[1]?.map fun cmd => (bin.toString,cmd),← IO.mkRef 0⟩
   rawTests r
+  computation r
+  conversion r
   framing r
   if let some path := args.head? then corpus r path
-  if r.blood.isSome then IO.println "Lean and Blood verdicts agree"
+  let count ← r.count.get
+  if r.executables.isSome then IO.println s!"Lean and Blood CLI verdicts agree on {count} pairs"
+  else IO.println s!"Lean checked {count} pairs"
