@@ -1,6 +1,10 @@
 name = "oath"
 version = "0.1.0"
-defaultTargets = ["Oath", "Oath.Examples"]
+defaultTargets = ["Oath", "Oath.Examples", "oath-replay"]
 
 [[lean_lib]]
 name = "Oath"
+
+[[lean_exe]]
+name = "oath-replay"
+root = "Main"
