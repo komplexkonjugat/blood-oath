@@ -23,16 +23,24 @@ fn run(program: str, move args: Vec<str>, dir: str = "") -> str needs { std.sys.
     out.stdout
 }
 
+/// An existing checkout can contain edits outside the two patched files.
+/// Preserve local edits, but never label that build as the pinned compiler.
+fn require_same_package(path: str, expected: str) needs { std.sys.Process } fails { Error } {
+    try {
+        let _ = run("git", ["diff", "--no-index", "--name-status", "--no-ext-diff", "--no-textconv", "--", expected.clone(), path.clone()])?
+    } catch {
+        Error { message } => fail Error {
+            message: "cannot confirm $path matches Blood $RELEASE with the Oath patch; check for local changes or use a clean checkout\n$message"
+        }
+    }
+}
+
 fn prepare(stage: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Error, std.sys.IoError } {
     let packages = ["std", "compiler", "pkg/core", "pkg/binfmt", "pkg/diff", "pkg/verify"]
     let existing = 0u64
     for path in packages { if std.sys.Fs.exists(path)? { existing += 1 } }
-    if existing > 0 {
-        if existing != packages.len() || !std.sys.Fs.exists("compiler/BLOOD-LICENSE")? {
-            fail Error { message: "found an existing or incomplete Blood source tree; use a clean checkout" }
-        }
-        let _ = run("git", ["apply", "--reverse", "--check", PATCH])?
-        return
+    if existing > 0 && (existing != packages.len() || !std.sys.Fs.exists("compiler/BLOOD-LICENSE")?) {
+        fail Error { message: "found an existing or incomplete Blood source tree; use a clean checkout" }
     }
 
     let tarball = "$stage/blood.tar.gz"
@@ -54,8 +62,12 @@ fn prepare(stage: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fail
     let _ = run("tar", move args)?
     let _ = run("git", ["apply", "--directory=$stage", PATCH])?
     for path in notices { std.sys.Fs.rename("$stage/$path", "$stage/compiler/BLOOD-$path")? }
-    std.sys.Fs.make_dir_all("pkg")?
-    for path in packages { std.sys.Fs.rename("$stage/$path", path)? }
+    if existing == 0 {
+        std.sys.Fs.make_dir_all("pkg")?
+        for path in packages { std.sys.Fs.rename("$stage/$path", path)? }
+    } else {
+        for path in packages { require_same_package(path, "$stage/$path")? }
+    }
     if path == tarball { std.sys.Fs.rename(tarball, ARCHIVE)? }
 }
 

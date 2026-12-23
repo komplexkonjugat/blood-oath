@@ -1,0 +1,21 @@
+namespace bootstrap
+
+test "a reused Blood package must still match its pinned sources" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-bootstrap")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let original = "${temp.path()}/reference"
+    let local = "${temp.path()}/installed"
+    for path in [original.clone(), local.clone()] {
+        std.sys.Fs.make_dir_all("$path/sub")?
+        std.sys.Fs.write_atomic("$path/sub/lib.blood", "fn value() -> u8 { 1 }")?
+    }
+    require_same_package(local, original)?
+    let edit = "fn value() -> u8 { 2 }"
+    std.sys.Fs.write_atomic("$local/sub/lib.blood", edit)?
+    assert (try require_same_package(local, original)) is .Err(_)
+    assert std.sys.Fs.read_text("$local/sub/lib.blood")? == edit
+    std.sys.Fs.write_atomic("$local/sub/lib.blood", std.sys.Fs.read_text("$original/sub/lib.blood")?)?
+    std.sys.Fs.write_atomic("$local/extra.blood", "fn extra() {}")?
+    assert (try require_same_package(local, original)) is .Err(_)
+    assert (try require_same_package(original, local)) is .Err(_)
+}

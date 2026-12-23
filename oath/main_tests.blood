@@ -7,6 +7,7 @@ test "all packages share one SemVer release and the workspace pins its compiler"
     for package in ["oath", "kernel", "prover", "examples", "integration"] {
         let manifest = blood.drive_core.pkg_decode(std.sys.Fs.read_text("$package/package.blood")?)?
         assert manifest.version == VERSION
+        if package == "examples" { assert manifest.toolchain == workspace.toolchain }
     }
 }
 
