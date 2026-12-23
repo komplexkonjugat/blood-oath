@@ -167,19 +167,20 @@ priv struct Export {
     interned: Map<oath.core.Node, u32> = Map.new<oath.core.Node, u32>()
 }
 
-priv fn Export.visit(mut out: Export, k: oath.core.Kernel, id: u32, depth: u64) -> u32 fails { oath.core.Refusal } {
+priv fn Export.visit(mut out: Export, g: oath.core.Terms, id: u32, depth: u64) -> u32 fails { oath.core.Refusal } {
     if depth >= oath.core.MAX_DEPTH { fail oath.core.Refusal.Limit }
     if out.ids.get_cloned(id) is .Some(slot) { return slot }
-    let node = k.at(id)
+    if id.to_u64() >= g.nodes.len() { fail oath.core.Refusal.Malformed }
+    let node = g.nodes[id.to_u64()]
     let translated: oath.core.Node = match node {
         .App { callee, argument } => {
-            let f = out.visit(k, callee, depth + 1)?
-            let x = out.visit(k, argument, depth + 1)?
+            let f = out.visit(g, callee, depth + 1)?
+            let x = out.visit(g, argument, depth + 1)?
             .App { callee: f, argument: x }
         }
         .Pi { domain, body } | .Lam { domain, body } => {
-            let a = out.visit(k, domain, depth + 1)?
-            let b = out.visit(k, body, depth + 1)?
+            let a = out.visit(g, domain, depth + 1)?
+            let b = out.visit(g, body, depth + 1)?
             if node is .Pi { .. } { oath.core.Node.Pi { domain: a, body: b } }
             else { oath.core.Node.Lam { domain: a, body: b } }
         }
@@ -196,8 +197,14 @@ priv fn Export.visit(mut out: Export, k: oath.core.Kernel, id: u32, depth: u64) 
     here
 }
 
-fn Elab.export(e: Elab, id: u32) -> oath.core.Terms fails { oath.core.Refusal } {
+/// Share the same syntax compactor with other untrusted term producers.
+/// The returned terms still need a fresh kernel check.
+fn compact(g: oath.core.Terms, id: u32) -> oath.core.Terms fails { oath.core.Refusal } {
     let out = Export {}
-    let _ = out.visit(e.k, id, 0)?
+    let _ = out.visit(g, id, 0)?
     move out.table
+}
+
+fn Elab.export(e: Elab, id: u32) -> oath.core.Terms fails { oath.core.Refusal } {
+    compact(e.k.sig.terms,id)?
 }

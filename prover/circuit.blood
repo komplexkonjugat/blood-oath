@@ -51,3 +51,34 @@ pub fn Goal.evaluate(goal: Goal, input: u64) -> Option<Vec<bool>> {
     }
     .Some(move values)
 }
+
+// Keep all diagram indexing in the untrusted automation bounded. A well
+// ordered graph alone establishes no fact about a circuit.
+fn level(forks: Vec<Fork>, id: u32, inputs: u32) -> u32 {
+    if id < 2 { inputs } else { forks[id.to_u64() - 2].bit }
+}
+
+fn ordered(forks: Vec<Fork>, inputs: u32) -> bool {
+    if forks.len() < inputs.to_u64() || forks.len() > MAX_ROWS { return false }
+    for i in 0..forks.len() {
+        let f = forks[i]
+        if i < inputs.to_u64() && (f.bit != i.to_u32() || f.zero != 0 || f.one != 1) { return false }
+        if f.bit >= inputs || f.zero.to_u64() >= i + 2 || f.one.to_u64() >= i + 2 { return false }
+        if level(forks, f.zero, inputs) <= f.bit || level(forks, f.one, inputs) <= f.bit { return false }
+    }
+    true
+}
+
+priv fn restrict(forks: Vec<Fork>, id: u32, bit: u32, one: bool) -> u32 {
+    if id < 2 { return id }
+    let f = forks[id.to_u64() - 2]
+    if f.bit != bit { id } else if one { f.one } else { f.zero }
+}
+
+fn premise(forks: Vec<Fork>, g: Ite, bit: u32, one: bool) -> Ite {
+    Ite {
+        cond: restrict(forks, g.cond, bit, one)
+        yes: restrict(forks, g.yes, bit, one)
+        no: restrict(forks, g.no, bit, one)
+    }
+}

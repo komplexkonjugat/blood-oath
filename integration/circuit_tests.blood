@@ -1,0 +1,77 @@
+/// Large proof checks exceed the Blood VM's cumulative allocation limit.
+/// Run these examples in the native integration suite.
+namespace integration
+
+test "OBDD consumer checks the truth table of every two-input gate and assignment" {
+    for i in 0..64 {
+        let gate = oath.prover.Ite { cond: (i/16).to_u32(), yes: ((i/4)%4).to_u32(), no: (i%4).to_u32() }
+        let goal = oath.prover.Goal { circuit: oath.prover.Circuit { inputs: 2, gates: [gate] }, safe: 1, normal: 1 }
+        // Obtain Apply steps even for non-tautologies and unsatisfiable
+        // expressions. Now change the actual consumer obligations.
+        let .Positive(d) = oath.prover.search(goal,100) else { assert false; return }
+        goal.normal = 4
+        let live = goal.statements()?
+        let all = true
+        for assignment in 0..4 {
+            let .Some(bits) = goal.evaluate(assignment) else { assert false; return }
+            all = all && bits[4]
+            d.witness = assignment
+            let p = goal.compile(d)?
+            let verdict = try oath.core.check_module(live,p)
+            if bits[4] { assert verdict is .Ok(_) }
+            else { assert verdict is .Err(oath.core.Rejection { slot: 6, reason: .TypeMismatch }) }
+        }
+        goal.normal = 1
+        goal.safe = 4
+        let m = goal.statements()?
+        let ps = goal.compile(d)?
+        let verdict = try oath.core.check_module(m,ps)
+        if all { assert verdict is .Ok(_) }
+        else { assert verdict is .Err(oath.core.Rejection { slot: 5, reason: .TypeMismatch }) }
+    }
+}
+
+// Columns: forks, Apply steps, total nodes, OCS and OCP bytes, fuel and
+// peak live terms. Zero fuel denotes an expected limit at the safety slot.
+priv fn measure(goal: oath.prover.Goal, row: [u64; 7])
+    fails { oath.prover.CompileError, oath.core.BadFrame, oath.core.Rejection }
+{
+    let m = goal.statements()?
+    let .Positive(d) = oath.prover.search(goal,oath.prover.MAX_ROWS) else { assert false; return }
+    assert d.forks.len() == row[0] && d.steps.len() == row[1]
+    let p = goal.compile(d)?
+    let size = 0u64
+    for item in m.entries {
+        size += item.statement.nodes.len()
+        if item.definition is .Some(defn) { size += defn.nodes.len() }
+    }
+    for q in p { size += q.nodes.len() }
+    let bytes = m.certificate(p)?
+    let ocs = m.encode()?
+    assert size == row[2] && ocs.len() == row[3] && bytes.len() == row[4]
+    let fresh = oath.core.decode_module(ocs.view_of())?
+    if row[5] == 0 {
+        let ps = oath.core.decode_proofs(fresh,bytes.view_of())?
+        assert (try oath.core.check_module(fresh,ps)) is .Err(oath.core.Rejection { slot: 5, reason: .Limit })
+    } else {
+        let cost = oath.core.replay_module(fresh,bytes.view_of())?
+        assert cost.fuel == row[5] && cost.peak_nodes == row[6]
+    }
+}
+
+test "OBDD parity costs through the first core refusal" {
+    measure(oath.prover.implies_self(1),[1,3,353,431,646,6146,714])?
+    measure(oath.prover.implies_self(2),[4,10,461,479,916,19850,1788])?
+    measure(oath.prover.implies_self(3),[9,18,574,527,1278,53159,3243])?
+    measure(oath.prover.implies_self(4),[16,28,719,575,1828,139400,5525])?
+    measure(oath.prover.implies_self(5),[25,40,896,623,2546,361731,9363])?
+    measure(oath.prover.implies_self(6),[36,54,1105,671,3505,928798,16475])?
+    measure(oath.prover.implies_self(7),[49,70,1346,719,4531,0,0])?
+}
+
+test "OBDD addition costs through the first core refusal" {
+    measure(oath.prover.commutes(1)?,[7,24,657,695,1390,46285,4859])?
+    measure(oath.prover.commutes(2)?,[22,64,1129,971,3073,278225,14846])?
+    measure(oath.prover.commutes(3)?,[49,119,1835,1307,5872,1244383,31429])?
+    measure(oath.prover.commutes(4)?,[88,192,2758,1687,9679,0,0])?
+}
