@@ -1,0 +1,119 @@
+namespace oath
+
+@derive(std.Json)
+struct Binding { name: str, value: u64 }
+@derive(std.Json)
+struct Location { function: str, file: str, line: u32 = 0, column: u32 = 0, expression: str = "" }
+@derive(std.Json)
+struct Violation {
+    input: Vec<Binding>
+    trap: str
+    at: Location
+    requires_at: Option<Location> = .None
+}
+
+enum Verdict {
+    Proved { admitted: u64, total: u64, steps: u64 }
+    Refuted(Violation)
+}
+
+fn locate(p: Program, site: Site) -> Location {
+    let src = p.sources[site.function.to_u64()]
+    let at = Location { function: src.name.clone(), file: src.file.clone() }
+    let id = (site.origin ?? return at).to_u64()
+    if src.locations.get_cloned(id) is .Some(loc) {
+        at.line = loc.line
+        at.column = loc.col
+    }
+    if src.spans.get_cloned(id) is .Some(span) {
+        let lo = span.rel_lo.to_u64()
+        let hi = lo + span.len.to_u64()
+        if hi <= src.text.len { at.expression = src.text[lo..hi].clone() }
+    }
+    at
+}
+
+fn argument(word: Word, bits: u64) -> blood.eval.Val {
+    match word.bits.len() {
+        0 => .Unit
+        1 => .Bool { b: bits == 1 }
+        _ => .Bits { bits }
+    }
+}
+
+priv fn execute(p: Program, m: Model, values: Vec<bool>) -> blood.eval.Val fails { blood.eval.Trap, blood.eval.Gap } {
+    let args: Vec<blood.eval.Val> = [argument(w, w.value(values)) for w in m.inputs]
+    let heap = blood.eval.heap_new()
+    let how = blood.eval.EvalRun { budget: blood.eval.Budget { max_steps: 100000 } }
+    blood.eval.eval_run(p.module, 0, args, mut heap, move how)?.value
+}
+
+/// The kernel checks non-vacuity against the circuit. Independently run
+/// that same witness in Blood and check the modeled result bits as well.
+priv fn confirm_return(p: Program, m: Model, input: u64) fails { Problem } {
+    let values = m.goal.evaluate(input) ?? fail Problem { why: "invalid normal-return witness" }
+    let expected = argument(m.output, m.output.value(values))
+    let actual = try { execute(p, m, values)? } catch {
+        blood.eval.Trap { .. } => fail Problem { why: "the normal-return witness trapped in Blood" }
+        blood.eval.Gap { what } => fail Problem { why: "Blood could not replay the normal-return witness: $what" }
+    }
+    let same = match (expected, actual) {
+        (.Unit, .Unit) => true
+        (.Bool { b: x }, .Bool { b: y }) => x == y
+        (.Bits { bits: x }, .Bits { bits: y }) => x == y
+        _ => false
+    }
+    if !same { fail Problem { why: "Blood's return value disagrees with the model" } }
+}
+
+/// Replay in Blood's own evaluator. A requires_violation in a callee is
+/// blamed on its caller, so retain the callee's failed clause separately.
+priv fn confirm(p: Program, m: Model, input: u64) -> Violation fails { Problem } {
+    let values = m.goal.evaluate(input) ?? fail Problem { why: "invalid counterexample input" }
+    if values[m.goal.safe.to_u64()] {
+        fail Problem { why: "counterexample returns normally or fails the entry precondition" }
+    }
+    let fault = for f in m.failures {
+        if values[f.path.to_u64()] { break f }
+    } else { fail Problem { why: "no modeled violation at this input" } }
+    let kind = fault.kind ?? fail Problem { why: "compiler-inferred arithmetic guard is false", site: .Some(fault.site) }
+    let bindings: Vec<Binding> = []
+    for i in 0..m.inputs.len() {
+        let value = m.inputs[i].value(values)
+        bindings.push(Binding { name: p.sources[0].params[i].clone(), value })
+    }
+    let expected = fault.site
+    let requires_at: Option<Location> = .None
+    if kind is .RequiresViolation {
+        expected = fault.caller ?? fail Problem { why: "entry precondition excluded the counterexample" }
+        requires_at = .Some(locate(p, fault.site))
+    }
+    try {
+        let _ = execute(p, m, values)?
+    } catch {
+        blood.eval.Trap { kind: observed, func, site, .. } => {
+            if kind != observed || expected.function != func || expected.origin != site {
+                fail Problem { why: "Blood's trap or source location disagrees with the model" }
+            }
+            return Violation { input: bindings, trap: compiler.trap_name(kind), at: locate(p, expected), requires_at }
+        }
+        blood.eval.Gap { what } => fail Problem { why: "Blood could not replay the counterexample: $what" }
+    }
+    fail Problem { why: "Blood returned normally on the proposed counterexample" }
+}
+
+/// Rebuild the goal even for a freshly generated certificate. A rejected
+/// proof is never interpreted as a refutation.
+fn replay(p: Program, bytes: [u8]) -> Verdict fails { Problem } {
+    let claim = decode(p.key, bytes)?
+    let m = model(p.module)?
+    match claim {
+        .Total(proof) => {
+            let admitted = oath.kernel.check(m.goal, proof) ?? fail Problem { why: "kernel rejected proof" }
+            confirm_return(p, m, proof.witness)?
+            let total = 1u64 << m.goal.circuit.inputs.to_u64()
+            .Proved { admitted, total, steps: proof.steps.len() }
+        }
+        .Violation(input) => .Refuted(confirm(p, m, input)?)
+    }
+}

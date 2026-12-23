@@ -1,0 +1,127 @@
+namespace oath
+
+/// Native test runners are separate binaries with no sysroot of their own.
+/// Load the seed compiler's library for these fixtures only.
+fn test_compiler(db: str) -> Compiler needs { std.os.Libc, std.sys.Env, std.sys.Fs } fails { Problem } {
+    let exe = std.sys.which("blood", .BinaryOnly)
+    let id = blood.emit.resolve_image_identity_cached() ?? fail Problem { why: "cannot identify test executable" }
+    let disk = blood.drive_core.system_disk()
+    let env = std.sys.Env.var("BLOOD_STD_STORE")
+    let found = blood.drive.resolve_std_store_with(mut disk, db, env, exe) ?? fail Problem { why: "cannot open BLOOD_STD_STORE" }
+    let dir = found ?? fail Problem { why: "cannot find the seed compiler's std-store" }
+    let lib = try {
+        let manifest = blood.drive.k2_std_manifest(mut disk, dir)? ?? fail Problem { why: "missing standard library manifest in $dir" }
+        blood.drive.query_std(mut disk, dir, manifest.image)?
+    } catch { _ => fail Problem { why: "invalid standard library store: $dir" } }
+    Compiler { id, lib }
+}
+
+fn Compiler.checkout(mut tool: Compiler, input: Capture, db: str, target: str) -> Program
+    needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let read = tool.prepare(input, db, [Target { name: target.clone(), file: "" }])?
+    defer read.cs.close()
+    tool.link(mut read, target, input.single_file)?
+}
+
+fn compile(source: str, target: str) -> Program
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let dir = blood.drive_core.scratch_work_dir("oath-test") ?? fail Problem { why: "cannot create scratch directory" }
+    defer { std.os.remove_all(dir) ?? () }
+    let tool = test_compiler(dir)?
+    tool.checkout(standalone(source, dir)?, "$dir/db", target)?
+}
+
+test "named entry, linked callees and original clauses" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let src = "namespace p;\nfn decoy(x: u8) -> u8 { x }\nfn inc(x: u8) -> u8 requires x < 255 ensures { r => r > x } { x + 1 }\nfn call(x: u8) -> u8 { inc(x) }\n"
+    let p = compile(src, "p.call")?
+    assert p.sources.len() == 2
+    assert p.sources[0].name == "p.call"
+    assert p.sources[1].name == "p.inc"
+    assert p.sources[1].clauses[0] == "requires x < 255"
+    assert p.sources[1].clauses[1] == "ensures { r => r > x }"
+    assert (try compile(src, "p.missing")) is .Err(_)
+}
+
+test "unrelated declarations do not change the subject" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let src = "namespace p;\nfn f(x: u8) -> u8 requires x > 0 { x - 1 }\n"
+    let before = compile(src, "p.f")?
+    let after = compile("${src}fn other() -> u8 { 0 }\n", "p.f")?
+    assert before.key == after.key
+}
+
+test "the marker preserves linked BIR and ordinary caller traps" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let tail = "fn midpoint(lo: u8, hi: u8) -> u8 requires lo < hi { lo + (hi - lo) / 2 }\nfn call() -> u8 { midpoint(250, 200) }\n"
+    let plain = compile("namespace p\n$tail", "p.call")?
+    let marked = compile("namespace p\n@oath\n$tail", "p.call")?
+    assert plain.bir == marked.bir
+    for p in [plain, marked] {
+        let v = refutation(p)?
+        assert v.trap == "requires_violation" && v.at.expression == "midpoint(250, 200)"
+        assert v.requires_at is .Some(Location { function: "p.midpoint", expression: "lo < hi", .. })
+    }
+}
+
+test "only unambiguous function attributes select targets" {
+    let input = Capture { root: "." }
+    let source = "namespace p\n// @oath\nfn oath() -> str { \"@oath\" }\n@oath @overflow(wrap) fn f() -> u8 { 1 }\nnamespace q\n@oath pub fn g() -> u8 { 2 }"
+    input.include("a.blood", source)?
+    assert input.marked.len() == 2
+    assert input.marked[0].name == "p.f" && input.marked[1].name == "q.g"
+    assert input.marked[0].file == "a.blood"
+    let other = Capture { root: "." }
+    other.include("a.blood", source)?
+    assert input.matches(other.held)
+    other.include("a.blood", "fn oath() {}")?
+    assert !input.matches(other.held)
+    assert (try input.include("b.blood", "@oath @oath fn f() {}")) is .Err(_)
+    assert (try input.include("b.blood", "@oath(false) fn f() {}")) is .Err(_)
+    assert (try input.include("b.blood", "@oath() fn f() {}")) is .Err(_)
+    let metadata = Capture { root: "." }
+    metadata.include("c.blood", "@oath struct UserData { oath: u8 }")?
+    assert metadata.marked.len() == 0
+}
+
+test "an unchanged package can use the std library outside the proof closure" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let dir = blood.drive_core.scratch_work_dir("oath-pkg")?
+    defer { std.os.remove_all(dir) ?? () }
+    std.sys.Fs.write_atomic("$dir/package.blood", "Package { name: \"ordinary\" }")?
+    let body = "namespace p\nfn oath() -> u64 { let xs: Vec<str> = [\"any\"]; xs.len() }\nfn call(x: u8) -> u8 { id(x) }\n"
+    std.sys.Fs.write_atomic("$dir/main.blood", body)?
+    std.sys.Fs.write_atomic("$dir/other.blood", "namespace p\nfn id(x: u8) -> u8 { x }")?
+    let input = capture_path(dir, dir)?
+    assert input.marked.len() == 0
+    let tool = test_compiler(dir)?
+    let p = tool.checkout(input, "$dir/db", "p.call")?
+    assert p.sources[0].file == "main.blood" && p.sources[1].file == "other.blood"
+    assert verified(p)? is .Proved { admitted: 256, .. }
+    assert std.sys.Fs.read_text("$dir/main.blood")? == body
+}
+
+test "a workspace resolves imported predicates and invalidates their clients" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let dir = blood.drive_core.scratch_work_dir("oath-workspace")?
+    defer { std.os.remove_all(dir) ?? () }
+    std.sys.Fs.make_dir_all("$dir/app")?
+    std.sys.Fs.make_dir_all("$dir/lib")?
+    std.sys.Fs.write_atomic("$dir/workspace.blood", "Workspace { members: [\"app\", \"lib\"] }")?
+    std.sys.Fs.write_atomic("$dir/app/package.blood", "Package { name: \"app\", deps: [Dep { name: \"lib\" }] }")?
+    std.sys.Fs.write_atomic("$dir/lib/package.blood", "Package { name: \"lib\" }")?
+    let client = "namespace app\n@oath fn next(x: u8) -> u8 requires lib.valid(x) { x + 1 }\n"
+    std.sys.Fs.write_atomic("$dir/app/main.blood", client)?
+    let predicate = "namespace lib\npub fn valid(x: u8) -> bool { x < 255 }"
+    std.sys.Fs.write_atomic("$dir/lib/check.blood", predicate)?
+    let tool = test_compiler(dir)?
+    let src = capture_path(dir, dir)?
+    assert src.marked.len() == 1 && src.marked[0].file == "app/main.blood"
+    let good = tool.checkout(src, "$dir/one", "app.next")?
+    let bytes = generate(good, oath.kernel.MAX_ROWS)?
+    assert replay(good, bytes.view_of())? is .Proved { admitted: 255, .. }
+    std.sys.Fs.write_atomic("$dir/lib/check.blood", "namespace lib\npub fn valid(x: u8) -> bool { x > 0 }")?
+    let .Err(problem) = (try tool.checkout(src, "$dir/stale", "app.next")) else { assert false; return }
+    assert problem.why.contains("source changed")
+    let now = tool.checkout(capture_path(dir, dir)?, "$dir/two", "app.next")?
+    assert now.key != good.key && (try replay(now, bytes.view_of())) is .Err(_)
+    let v = refutation(now)?
+    assert v.input[0].value == 255 && v.trap == "integer_overflow"
+}

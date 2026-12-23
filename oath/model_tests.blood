@@ -1,0 +1,140 @@
+namespace oath
+
+fn midpoint_source(body: str, pre: str, extra: str) -> str {
+    let range = "ensures { result => lo <= result && result < hi }"
+    "namespace demo;\nfn midpoint(lo: u8, hi: u8) -> u8\n    requires $pre\n    $range\n    $extra\n{\n    $body\n}\n"
+}
+
+const EXACT: str = "ensures { result => result.to_u16() == (lo.to_u16() + hi.to_u16()) / 2 }"
+const SAFE: str = "lo + (hi - lo) / 2"
+
+test "prove exact midpoint over the linked arithmetic and both postconditions" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let p = compile(midpoint_source(SAFE, "lo < hi", EXACT), "demo.midpoint")?
+    let m = model(p.module)?
+    let .Positive(proof) = oath.prover.search(m.goal, oath.kernel.MAX_ROWS) else { assert false; return }
+    assert oath.kernel.check(m.goal, proof) == .Some(32640u64)
+}
+
+test "a helper's false precondition cannot exclude the caller's input" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let src = "namespace p;\nfn inc(x: u8) -> u8 requires x < 255 { x + 1 }\nfn call(x: u8) -> u8 requires inc(x) > 0 { x }\n"
+    let p = compile(src, "p.call")?
+    let m = model(p.module)?
+    assert oath.prover.search(m.goal, oath.kernel.MAX_ROWS) is .Negative(255)
+    let v = refutation(p)?
+    assert v.trap == "requires_violation" && v.at.expression == "inc(x)"
+}
+
+test "preconditions are checked in order and short-circuit" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let p = compile("fn f(x: u8) -> u8 requires x > 0 && 1 / x <= 1 { x }", "f")?
+    let .Proved { admitted, .. } = verified(p)? else { assert false; return }
+    assert admitted == 255
+    let q = compile("fn f(x: u8) -> u8 requires x > 0 requires 1 / x <= 1 { x }", "f")?
+    let .Proved { admitted: n, .. } = verified(q)? else { assert false; return }
+    assert n == 255
+    let reversed = compile("fn f(x: u8) -> u8 requires 1 / x <= 1 && x > 0 { x }", "f")?
+    let v = refutation(reversed)?
+    assert v.trap == "division_by_zero" && v.input[0].value == 0
+}
+
+test "wrapping arithmetic in the body keeps checked arithmetic in a contract" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let p = compile("@overflow(wrap) fn f(x: u8) -> u8 ensures { r => x < 255 || r == 0 } { x + 1 }", "f")?
+    let .Proved { admitted, .. } = verified(p)? else { assert false; return }
+    assert admitted == 256
+    let q = compile("@overflow(wrap) fn f(x: u8) -> u8 ensures { r => r == x + 1 } { x + 1 }", "f")?
+    let v = refutation(q)?
+    assert v.input[0].value == 255 && v.trap == "integer_overflow"
+}
+
+test "vacuity, unsupported operations and exhausted budgets yield no certificate" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let empty = compile(midpoint_source("lo", "lo < hi && hi <= lo", ""), "demo.midpoint")?
+    let .Err(problem) = (try generate(empty, oath.kernel.MAX_ROWS)) else { assert false; return }
+    assert problem.why.contains("vacuous")
+    let unsupported = compile("fn f(x: u8) -> u8 { x * x }", "f")?
+    assert (try generate(unsupported, oath.kernel.MAX_ROWS)) is .Err(_)
+    let p = compile(midpoint_source(SAFE, "lo < hi", EXACT), "demo.midpoint")?
+    assert (try generate(p, 1)) is .Err(_)
+}
+
+test "proved arithmetic instructions still impose guards" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let p = compile(midpoint_source("(lo + hi) / 2", "lo < hi", ""), "demo.midpoint")?
+    let m = p.module
+    let edited = false
+    for block in mut m.functions[0].function.blocks {
+        for inst in mut block.insts {
+            if inst.op is .Binary { op: .IntAddChecked, dst, lhs, rhs, operand_ty } {
+                inst.op = .Binary { op: .IntAddNoWrap, dst, lhs, rhs, operand_ty }
+                edited = true
+            }
+        }
+    }
+    assert edited
+    let goal = model(m)?.goal
+    let .Negative(input) = oath.prover.search(goal, oath.kernel.MAX_ROWS) else { assert false; return }
+    let claim = encode(p.key, move Claim.Violation(input))
+    let invalid = Program { module: m.clone(), ..p }
+    let .Err(problem) = (try replay(invalid, claim.view_of())) else { assert false; return }
+    assert problem.why.contains("guard is false")
+    let args: Vec<blood.eval.Val> = [.Bits { bits: 200 }, .Bits { bits: 250 }]
+    let heap = blood.eval.heap_new()
+    let how = blood.eval.EvalRun { budget: blood.eval.Budget { max_steps: 300 } }
+    let gap = try {
+        let _ = blood.eval.eval_run(m, 0, args, mut heap, move how)?
+        false
+    } catch {
+        blood.eval.Gap { what } => what == "unsound proved arithmetic"
+        blood.eval.Trap { .. } => false
+    }
+    assert gap
+}
+
+test "boolean branch with a normal direct call" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let src = "namespace p;\nfn id(x: u8) -> u8 { x }\nfn choose(b: bool, x: u8) -> u8 ensures { r => r == x } { if b { id(x) } else { x } }"
+    let p = compile(src, "p.choose")?
+    let .Proved { admitted, .. } = verified(p)? else { assert false; return }
+    assert admitted == 512
+}
+
+test "linked callee changes invalidate the caller's evidence" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let lead = "namespace p;\nfn call(x: u8) -> u8 ensures { r => r == x } { id(x) }\n"
+    let p = compile("${lead}fn id(x: u8) -> u8 { x }", "p.call")?
+    let q = compile("${lead}fn id(x: u8) -> u8 { 0 }", "p.call")?
+    assert p.key != q.key
+    let bytes = generate(p, oath.kernel.MAX_ROWS)?
+    assert (try replay(q, bytes.view_of())) is .Err(_)
+    assert refutation(q)?.trap == "ensures_violation"
+}
+
+test "loops and recursive calls never produce evidence by unrolling" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let looped = compile("fn f(x: u8) -> u8 { let y = x; while y > 0 { y -= 1 }; y }", "f")?
+    let .Err(loop_error) = (try verified(looped)) else { assert false; return }
+    assert loop_error.why.contains("loops")
+    let recursive = compile("fn f(x: u8) -> u8 { if x == 0 { return 0 }; f(x - 1) }", "f")?
+    let .Err(rec_error) = (try verified(recursive)) else { assert false; return }
+    assert rec_error.why.contains("recursive")
+}
+
+test "both arms and early returns pass through the postcondition" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let src = "fn f(x: u8) -> u8 ensures { r => r == x } { if x == 99 { return 98 }; x }"
+    let v = refutation(compile(src, "f")?)?
+    assert v.trap == "ensures_violation" && v.input[0].value == 99
+    let good = compile("fn f(x: u8) -> u8 ensures { r => r == x } { if x == 99 { return 99 }; x }", "f")?
+    assert verified(good)? is .Proved { admitted: 256, .. }
+}
+
+test "unit and the full 32-bit input domain have exact cardinalities" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let unit = compile("fn f() {}", "f")?
+    assert verified(unit)? is .Proved { admitted: 1, total: 1, .. }
+    let both = compile("fn f(x: u16, y: u16) -> u16 ensures { r => r <= x && r <= y } { if x < y { x } else { y } }", "f")?
+    assert verified(both)? is .Proved { admitted: 4294967296, total: 4294967296, .. }
+    let over = compile("fn f(x: u16, y: u16, b: bool) -> u16 { if b { x } else { y } }", "f")?
+    let .Err(problem) = (try verified(over)) else { assert false; return }
+    assert problem.why.contains("32 input bits")
+}
+
+test "guarded division and remainder reach the right fault" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let q = compile("fn f(x: u8, d: u8) -> u8 requires d > 0 ensures { r => r < d } { x % d }", "f")?
+    assert verified(q)? is .Proved { admitted: 65280, .. }
+    let bad = compile("fn f(x: u8) -> u8 requires x > 0 { x % (x - 1) }", "f")?
+    let v = refutation(bad)?
+    assert v.trap == "division_by_zero" && v.input[0].value == 1
+}

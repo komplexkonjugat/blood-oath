@@ -1,0 +1,48 @@
+/// A certificate never supplies its own circuit, assumptions or verdict.
+/// The subject is recomputed by linking the requested function again.
+namespace oath
+
+const MAX_FILE: u64 = 8388608
+const FORMAT: str = "OATH1"
+
+@derive(bind.Pack)
+enum Claim { Total(oath.kernel.Proof), Violation(u64) }
+
+@derive(bind.Pack)
+priv struct Evidence { format: str = FORMAT, subject: blood.Hash, claim: Claim }
+
+fn encode(subject: blood.Hash, move claim: Claim) -> Vec<u8> {
+    let bytes = blood.codec.pack(Evidence { subject, claim })
+    let sum = blood.digest("oath.evidence.v1", bytes.view_of())
+    for byte in blood.hash_to_bytes(sum) { bytes.push(byte) }
+    bytes
+}
+
+fn decode(subject: blood.Hash, bytes: [u8]) -> Claim fails { Problem } {
+    if bytes.len < 32 || bytes.len > MAX_FILE { fail Problem { why: "invalid evidence size" } }
+    let end = bytes.len - 32
+    let payload = bytes[0..end]
+    let sum = blood.digest("oath.evidence.v1", payload)
+    if !std.bytes.eq(blood.hash_to_bytes(sum), bytes[end..bytes.len]) {
+        fail Problem { why: "evidence checksum mismatch" }
+    }
+    let cert = try { blood.codec.unpack_bytes<Evidence>(payload)? }
+        catch { _ => fail Problem { why: "malformed evidence" } }
+    if cert.format != FORMAT { fail Problem { why: "unrecognized evidence format" } }
+    if cert.subject != subject {
+        fail Problem { why: "evidence does not match the selected program, contract or verification settings" }
+    }
+    cert.claim
+}
+
+/// Only this step needs the search package. The returned bytes still need
+/// to be checked, just like evidence read from a file or a cache.
+fn generate(p: Program, limit: u64) -> Vec<u8> fails { Problem } {
+    let m = model(p.module)?
+    match oath.prover.search(m.goal, limit) {
+        .Positive(proof) => encode(p.key, move Claim.Total(move proof))
+        .Negative(input) => encode(p.key, move Claim.Violation(input))
+        .Vacuous => fail Problem { why: "vacuous contract: no input satisfies the preconditions" }
+        .Exhausted => fail Problem { why: "proof search budget exhausted" }
+    }
+}
