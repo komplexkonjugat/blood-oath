@@ -13,7 +13,6 @@ pub struct Fork { bit: u32, zero: u32, one: u32 }
 /// has the same value as `result`. Premises must precede their conclusion.
 @derive(Copy, bind.Pack)
 pub struct Step { lhs: Ite, result: u32 }
-@derive(bind.Pack)
 pub struct Proof { forks: Vec<Fork>, steps: Vec<Step>, witness: u64 }
 
 priv fn level(forks: Vec<Fork>, id: u32, inputs: u32) -> u32 {

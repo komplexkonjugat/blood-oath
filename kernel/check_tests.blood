@@ -71,3 +71,20 @@ test "counts include unconstrained bits and the unique empty assignment" {
     p.witness = 256
     assert check(g, p) == .Some(2147483648u64)
 }
+
+test "both proof tables reject excessive counts at their length prefix" {
+    for preceding in 0..2 {
+        let bytes = Vec.filled(preceding, 0u8)
+        bind.Pack.pack(MAX_ROWS + 1, mut bytes.items)
+        let r = bind.reader(bytes.view_of())?
+        let .Err(std.Malformed { at }) = (try bind.Pack.unpack<Proof>(bytes.view_of(), mut r)) else { assert false; return }
+        assert at == preceding
+    }
+    let (goal, proof) = example()
+    let bytes: Vec<u8> = []
+    bind.Pack.pack(proof, mut bytes.items)
+    let r = bind.reader(bytes.view_of())?
+    let loaded = bind.Pack.unpack<Proof>(bytes.view_of(), mut r)?
+    bind.finished(bytes.view_of(), r)?
+    assert check(goal, loaded) == .Some(1u64)
+}

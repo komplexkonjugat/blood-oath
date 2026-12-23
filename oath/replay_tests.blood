@@ -11,6 +11,36 @@ fn refutation(p: Program) -> Violation fails { Problem } {
     v
 }
 
+test "only one complete claim for the selected subject fits an evidence file" {
+    let subject = blood.zero_hash()
+    let bytes = encode(subject, move Claim.Violation(7))
+    assert std.bytes.eq(bytes.view_of()[0..FORMAT.len], FORMAT)
+    assert decode(subject, bytes.view_of())? is .Violation(7)
+    for n in 0..bytes.len() {
+        assert (try decode(subject, bytes.view_of()[0..n])) is .Err(_)
+    }
+    bytes[0] = 0
+    let .Err(format) = (try decode(subject, bytes.view_of())) else { assert false; return }
+    assert format.why.contains("format")
+
+    // Checksums only catch damage. Even correctly checksummed claims must
+    // respect the subject, discriminants, row limits and end of the record.
+    let wrong = blood.digest("oath.test.v1", "another subject")
+    let claims: Vec<Vec<u8>> = [[2], [1], [1, 7, 0], [1, 7, 1, 8], [0]]
+    bind.Pack.pack(oath.kernel.MAX_ROWS + 1, mut claims[4].items)
+    for claim in claims {
+        let file = std.bytes.of_str(FORMAT)
+        for byte in blood.hash_to_bytes(subject) { file.push(byte) }
+        for byte in claim { file.push(byte) }
+        let sum = blood.digest("oath.evidence.v1", file.view_of())
+        for byte in blood.hash_to_bytes(sum) { file.push(byte) }
+        let .Err(mismatch) = (try decode(wrong, file.view_of())) else { assert false; return }
+        assert mismatch.why.contains("does not match")
+        let .Err(problem) = (try decode(subject, file.view_of())) else { assert false; return }
+        assert problem.why.contains("malformed evidence")
+    }
+}
+
 test "a witness identifies the overflowing expression" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let p = compile(midpoint_source("(lo + hi) / 2", "lo < hi", ""), "demo.midpoint")?
     let v = refutation(p)?

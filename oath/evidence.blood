@@ -8,31 +8,32 @@ const FORMAT: str = "OATH1"
 @derive(bind.Pack)
 enum Claim { Total(oath.kernel.Proof), Violation(u64) }
 
-@derive(bind.Pack)
-priv struct Evidence { format: str = FORMAT, subject: blood.Hash, claim: Claim }
-
+/// Fixed header, 32-byte subject, one packed claim, 32-byte checksum.
+/// Check the subject before reading any variable-sized proof table.
 fn encode(subject: blood.Hash, move claim: Claim) -> Vec<u8> {
-    let bytes = blood.codec.pack(Evidence { subject, claim })
+    let bytes = std.bytes.of_str(FORMAT)
+    for byte in blood.hash_to_bytes(subject) { bytes.push(byte) }
+    bind.Pack.pack(claim, mut bytes.items)
     let sum = blood.digest("oath.evidence.v1", bytes.view_of())
     for byte in blood.hash_to_bytes(sum) { bytes.push(byte) }
     bytes
 }
 
 fn decode(subject: blood.Hash, bytes: [u8]) -> Claim fails { Problem } {
-    if bytes.len < 32 || bytes.len > MAX_FILE { fail Problem { why: "invalid evidence size" } }
+    let start = FORMAT.len + 32
+    if bytes.len <= start + 32 || bytes.len > MAX_FILE { fail Problem { why: "invalid evidence size" } }
+    if !std.bytes.eq(bytes[0..FORMAT.len], FORMAT) { fail Problem { why: "unrecognized evidence format" } }
     let end = bytes.len - 32
     let payload = bytes[0..end]
     let sum = blood.digest("oath.evidence.v1", payload)
     if !std.bytes.eq(blood.hash_to_bytes(sum), bytes[end..bytes.len]) {
         fail Problem { why: "evidence checksum mismatch" }
     }
-    let cert = try { blood.codec.unpack_bytes<Evidence>(payload)? }
-        catch { _ => fail Problem { why: "malformed evidence" } }
-    if cert.format != FORMAT { fail Problem { why: "unrecognized evidence format" } }
-    if cert.subject != subject {
+    if !std.bytes.eq(bytes[FORMAT.len..start], blood.hash_to_bytes(subject)) {
         fail Problem { why: "evidence does not match the selected program, contract or verification settings" }
     }
-    cert.claim
+    try { blood.codec.unpack_bytes<Claim>(bytes[start..end])? }
+        catch { _ => fail Problem { why: "malformed evidence" } }
 }
 
 /// Only this step needs the search package. The returned bytes still need

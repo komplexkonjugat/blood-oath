@@ -1,0 +1,26 @@
+/// Retain Blood's canonical vector codec, including its work and allocation
+/// limits, but reject excessive row counts before it constructs either table.
+namespace oath.kernel
+
+priv fn rows<T: bind.Pack>(bytes: [u8], mut r: bind.Reader) -> Vec<T> fails { std.Malformed } {
+    let peek = r
+    if bind.Pack.unpack<u64>(bytes, mut peek)? > MAX_ROWS { fail std.Malformed { at: r.at } }
+    bind.Pack.unpack<Vec<T>>(bytes, mut r)?
+}
+
+impl bind.Pack for Proof {
+    fn pack(x: Self, mut out: buf<u8>) {
+        bind.Pack.pack(x.forks, mut out)
+        bind.Pack.pack(x.steps, mut out)
+        bind.Pack.pack(x.witness, mut out)
+    }
+
+    fn unpack(bytes: [u8], mut r: bind.Reader) -> Proof fails { std.Malformed } {
+        bind.enter(mut r)?
+        defer bind.leave(mut r)
+        let forks = rows<Fork>(bytes, mut r)?
+        let steps = rows<Step>(bytes, mut r)?
+        let witness = bind.Pack.unpack<u64>(bytes, mut r)?
+        Proof { forks, steps, witness }
+    }
+}
