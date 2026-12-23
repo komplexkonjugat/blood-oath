@@ -104,6 +104,28 @@ test "an ordinary project runs unchanged with either compiler" provide { std.sys
 }
 
 @timeout(secs: 120)
+test "both compilers pass Blood's unmodified core package suite" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    // Give each compiler a fresh project so no previous compiler state or
+    // cached test verdicts can substitute for running the upstream package.
+    for compiler in ["blood", exe.clone()] {
+        let temp = std.r#test.TempDir.with_prefix("oath-upstream")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let dir = temp.path()
+        for file in std.sys.Fs.list("pkg/core")? {
+            if file.name.ends_with(".blood") {
+                std.sys.Fs.write("$dir/${file.name}", std.sys.Fs.read("pkg/core/${file.name}")?)?
+            }
+        }
+        let _ = invoke(compiler, dir, ["check", "--all-errors"], 0)?
+        let result = report(compiler, dir, ["test", "--engine", "native"], 0)?
+        assert result.get("picked")?.as_u64() == .Some(26u64)
+        assert result.get("executed")?.as_u64() == .Some(26u64)
+        assert result.get("passed")?.as_u64() == .Some(26u64)
+    }
+}
+
+@timeout(secs: 120)
 test "the compiler and verifier reject malformed markers at the same location" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
     let temp = std.r#test.TempDir.with_prefix("oath-markers")?
