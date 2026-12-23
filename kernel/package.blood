@@ -1,0 +1,5 @@
+Package {
+    name: "oath_kernel"
+    version: "0.1.0-alpha.1"
+    caps: []
+}

@@ -1,0 +1,113 @@
+/// Type synthesis for the dependent core. The supplied statement and proof
+/// have disjoint node tables, and both start in the empty context.
+namespace oath.core
+
+@derive(Copy)
+pub enum Refusal { Malformed, Unbound, ExpectedType, ExpectedFunction, TypeMismatch, Limit }
+
+const MAX_SOURCE: u64 = 8192
+const MAX_NODES: u64 = 65536
+const MAX_DEPTH: u64 = 128
+
+struct Kernel {
+    sig: Signature
+    context: Vec<u32> = []
+    fuel: u64 = 250000
+}
+
+fn Kernel.tick(mut k: Kernel, depth: u64) fails { Refusal } {
+    if k.fuel == 0 || depth >= MAX_DEPTH { fail Refusal.Limit }
+    k.fuel -= 1
+}
+
+fn Kernel.emit(mut k: Kernel, node: Node) -> u32 fails { Refusal } {
+    if k.sig.terms.nodes.len() >= MAX_NODES { fail Refusal.Limit }
+    k.sig.terms.add(node)
+}
+
+fn Kernel.at(k: Kernel, id: u32) -> Node { k.sig.terms.nodes[id.to_u64()] }
+
+priv fn Kernel.load(mut k: Kernel, terms: Terms) -> u32 fails { Refusal } {
+    if terms.nodes.len() == 0 { fail Refusal.Malformed }
+    if terms.nodes.len() > MAX_SOURCE { fail Refusal.Limit }
+    let offset = k.sig.terms.nodes.len().to_u32()
+    for i in 0..terms.nodes.len() {
+        let node: Node = match terms.nodes[i] {
+            .Var(index) => {
+                if index.to_u64() >= MAX_DEPTH { fail Refusal.Unbound }
+                .Var(index)
+            }
+            .Universe(level) => {
+                if level >= 32 { fail Refusal.Limit }
+                .Universe(level)
+            }
+            .Const(symbol) => .Const(symbol)
+            .App { callee, argument } => {
+                if callee.to_u64() >= i || argument.to_u64() >= i { fail Refusal.Malformed }
+                .App { callee: offset + callee, argument: offset + argument }
+            }
+            .Pi { domain, body } | .Lam { domain, body } => {
+                if domain.to_u64() >= i || body.to_u64() >= i { fail Refusal.Malformed }
+                if terms.nodes[i] is .Pi { .. } { Node.Pi { domain: offset + domain, body: offset + body } }
+                else { Node.Lam { domain: offset + domain, body: offset + body } }
+            }
+        }
+        let _ = k.emit(node)?
+    }
+    offset + terms.nodes.len().to_u32() - 1
+}
+
+fn Kernel.sort(mut k: Kernel, expr: u32, depth: u64) -> u32 fails { Refusal } {
+    let ty = k.infer(expr, depth + 1)?
+    let wh = k.weak(ty, depth + 1)?
+    let .Universe(level) = k.at(wh) else { fail Refusal.ExpectedType }
+    level
+}
+
+priv fn Kernel.infer(mut k: Kernel, expr: u32, depth: u64) -> u32 fails { Refusal } {
+    k.tick(depth)?
+    let term = k.at(expr)
+    match term {
+        .Const(symbol) => k.sig.types.get_cloned(symbol) ?? fail Refusal.Malformed
+        .Var(index) => {
+            let skip = index.to_u64() + 1
+            if skip > k.context.len() { fail Refusal.Unbound }
+            // A binder's domain was written outside that binder.
+            let domain = k.context[k.context.len() - skip]
+            k.rewrite(domain, .Lift(index + 1), 0, depth + 1)?
+        }
+        .Universe(level) => k.emit(.Universe(level + 1))?
+        .Pi { domain, body } | .Lam { domain, body } => {
+            let level = k.sort(domain, depth + 1)?
+            let size = k.context.len()
+            k.context.push(domain)
+            defer k.context.truncate(size)
+            if term is .Pi { .. } {
+                let result = k.sort(body, depth + 1)?
+                k.emit(.Universe(if result > level { result } else { level }))?
+            } else {
+                let ty = k.infer(body, depth + 1)?
+                k.emit(.Pi { domain, body: ty })?
+            }
+        }
+        .App { callee, argument } => {
+            let ty = k.infer(callee, depth + 1)?
+            let wh = k.weak(ty, depth + 1)?
+            let .Pi { domain, body } = k.at(wh) else { fail Refusal.ExpectedFunction }
+            let actual = k.infer(argument, depth + 1)?
+            k.equal(actual, domain, depth + 1)?
+            k.rewrite(body, .Substitute(argument), 0, depth + 1)?
+        }
+    }
+}
+
+/// Successful return means `statement` is a type and `proof` inhabits it.
+/// Resource exhaustion always refuses, including during conversion.
+pub fn check(statement: Terms, proof: Terms) fails { Refusal } {
+    let k = Kernel { sig: signature() }
+    let expected = k.load(statement)?
+    let term = k.load(proof)?
+    let _ = k.sort(expected, 0)?
+    let actual = k.infer(term, 0)?
+    k.equal(actual, expected, 0)?
+}

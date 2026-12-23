@@ -1,0 +1,14 @@
+Package {
+    name: "oath"
+    version: "0.1.0-alpha.1"
+    entry: "oath.main"
+    caps: [.Env, .Fs, .Stdio, .Net, .Process]
+    // The compiler driver needs std.os.Libc. Oath declares no foreign symbols.
+    ffi: .Some { value: Ffi { symbols: [] } }
+    deps: [
+        Dep { name: "blood", caps: [.Net] }
+        Dep { name: "blood_core" }
+        Dep { name: "oath_kernel" }
+        Dep { name: "oath_prover" }
+    ]
+}

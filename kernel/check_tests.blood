@@ -1,0 +1,90 @@
+namespace oath.kernel
+
+// forall x. if x then x else true; witness x = true.
+priv fn example() -> (Goal, Proof) {
+    let c = Circuit { inputs: 1, gates: [Ite { cond: 2, yes: 2, no: 1 }] }
+    let p = Proof {
+        witness: 1
+        forks: [Fork { bit: 0, zero: 0, one: 1 }]
+        steps: [
+            Step { lhs: Ite { cond: 0, yes: 0, no: 1 }, result: 1 }
+            Step { lhs: Ite { cond: 1, yes: 1, no: 1 }, result: 1 }
+            Step { lhs: Ite { cond: 2, yes: 2, no: 1 }, result: 1 }
+        ]
+    }
+    (Goal { circuit: c, safe: 3, normal: 2 }, p)
+}
+
+test "both branches and an admitted witness prove the goal" {
+    let (goal, proof) = example()
+    assert check(goal, proof) == .Some(1u64)
+    proof.witness = 0
+    assert check(goal, proof) is .None
+    proof.witness = 3
+    assert check(goal, proof) is .None
+}
+
+test "no conclusion without both premises" {
+    let (goal, proof) = example()
+    let first = proof.steps[0]
+    let last = proof.steps[2]
+    proof.steps = [first, last]
+    assert check(goal, proof) is .None
+    proof.steps = [first]
+    assert check(goal, proof) is .None
+}
+
+test "reject forged constants, projections and cyclic nodes" {
+    let (goal, proof) = example()
+    proof.steps[0] = Step { lhs: Ite { cond: 0, yes: 0, no: 1 }, result: 0 }
+    assert check(goal, proof) is .None
+    let (g, p) = example()
+    p.forks[0] = Fork { bit: 0, zero: 1, one: 1 }
+    assert check(g, p) is .None
+    p.forks[0] = Fork { bit: 0, zero: 0, one: 1 }
+    p.forks.push(Fork { bit: 0, zero: 3, one: 1 })
+    assert check(g, p) is .None
+}
+
+test "invalid references and different claims fail closed" {
+    let (goal, proof) = example()
+    goal.safe = 2
+    assert check(goal, proof) is .None
+    goal.safe = std.u32.MAX
+    assert check(goal, proof) is .None
+    goal.safe = 3
+    goal.circuit.gates[0] = Ite { cond: 3, yes: 1, no: 0 }
+    assert check(goal, proof) is .None
+    let (g, p) = example()
+    p.steps.push(Step { lhs: Ite { cond: 0, yes: std.u32.MAX, no: 0 }, result: 0 })
+    assert check(g, p) is .None
+}
+
+test "counts include unconstrained bits and the unique empty assignment" {
+    let g = Goal { circuit: Circuit { inputs: 0 }, safe: 1, normal: 1 }
+    let p = Proof { forks: [], steps: [], witness: 0 }
+    assert check(g, p) == .Some(1u64)
+    g.circuit.inputs = MAX_INPUTS
+    for i in 0..MAX_INPUTS.to_u64() { p.forks.push(Fork { bit: i.to_u32(), zero: 0, one: 1 }) }
+    assert check(g, p) == .Some(4294967296u64)
+    g.normal = 10
+    p.witness = 256
+    assert check(g, p) == .Some(2147483648u64)
+}
+
+test "both proof tables reject excessive counts at their length prefix" {
+    for preceding in 0..2 {
+        let bytes = Vec.filled(preceding, 0u8)
+        bind.Pack.pack(MAX_ROWS + 1, mut bytes.items)
+        let r = bind.reader(bytes.view_of())?
+        let .Err(std.Malformed { at }) = (try bind.Pack.unpack<Proof>(bytes.view_of(), mut r)) else { assert false; return }
+        assert at == preceding
+    }
+    let (goal, proof) = example()
+    let bytes: Vec<u8> = []
+    bind.Pack.pack(proof, mut bytes.items)
+    let r = bind.reader(bytes.view_of())?
+    let loaded = bind.Pack.unpack<Proof>(bytes.view_of(), mut r)?
+    bind.finished(bytes.view_of(), r)?
+    assert check(goal, loaded) == .Some(1u64)
+}

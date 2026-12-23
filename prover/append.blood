@@ -1,0 +1,46 @@
+/// An example proof producer. All recursion in the produced term is through
+/// the kernel's eliminators. Neither addition nor append is a kernel axiom.
+namespace oath.prover
+
+fn plus(mut g: oath.core.Terms, n: u32, m: u32) -> u32 {
+    let nat = g.add(.Const(.Nat))
+    let succ = g.add(.Const(.Succ))
+    let elim = g.add(.Const(.NatElim))
+    let ih = g.add(.Var(0))
+    let family = g.lam([nat], nat)
+    let next = g.apply(succ, [ih])
+    let step = g.lam([nat, nat], next)
+    g.apply(elim, [family, m, step, n])
+}
+
+/// λ A n m xs ys. VecElim A (λ k _. Vector A (k + m)) ys
+///                         (λ k x _ ih. Cons A (k + m) x ih) n xs
+pub fn append_term() -> oath.core.Terms {
+    let g = oath.core.Terms {}
+    let u = g.add(.Universe(0))
+    let nat = g.add(.Const(.Nat))
+    let vec = g.add(.Const(.Vector))
+    let cons = g.add(.Const(.Cons))
+    let elim = g.add(.Const(.VecElim))
+    let v: Vec<u32> = []
+    for i in 0..9 { v.push(g.add(.Var(i.to_u32()))) }
+    let left = g.apply(vec, [v[2], v[1]])
+    let right = g.apply(vec, [v[3], v[1]])
+
+    // Under A n m xs ys, bind the motive's k and its vector.
+    let input = g.apply(vec, [v[5], v[0]])
+    let length = plus(mut g, v[1], v[4])
+    let output = g.apply(vec, [v[6], length])
+    let motive = g.lam([nat, input], output)
+
+    // Under A n m xs ys, bind k, the head, the tail and the recursive result.
+    let tail = g.apply(vec, [v[6], v[1]])
+    let before = plus(mut g, v[2], v[5])
+    let ih = g.apply(vec, [v[7], before])
+    let after = plus(mut g, v[3], v[6])
+    let extended = g.apply(cons, [v[8], after, v[2], v[0]])
+    let step = g.lam([nat, v[5], tail, ih], extended)
+    let body = g.apply(elim, [v[4], motive, v[0], step, v[3], v[1]])
+    let _ = g.lam([u, nat, nat, left, right], body)
+    g
+}

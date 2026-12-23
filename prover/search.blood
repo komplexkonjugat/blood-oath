@@ -1,0 +1,99 @@
+/// Untrusted proof search. Apply each Boolean gate to reduced, ordered binary
+/// decision diagrams, memoizing subproblems and recording the derivation.
+namespace oath.prover
+
+pub enum Candidate {
+    Positive(oath.kernel.Proof)
+    Negative(u64)
+    Vacuous
+    Exhausted
+}
+
+priv struct Search {
+    limit: u64
+    forks: Vec<oath.kernel.Fork> = []
+    unique: Map<oath.kernel.Fork, u32> = Map.new()
+    steps: Vec<oath.kernel.Step> = []
+    memo: Map<oath.kernel.Ite, u32> = Map.new()
+}
+
+@derive(Copy)
+priv struct Limit {}
+
+priv fn Search.fork(mut s: Search, bit: u32, zero: u32, one: u32) -> u32 fails { Limit } {
+    if zero == one { return zero }
+    let key = oath.kernel.Fork { bit, zero, one }
+    if s.unique.get_cloned(key) is .Some(id) { return id }
+    if s.forks.len() >= s.limit { fail Limit {} }
+    let id = s.forks.len().to_u32() + 2
+    s.forks.push(key)
+    s.unique.insert(key, id)
+    id
+}
+
+priv fn Search.branches(s: Search, id: u32, bit: u32) -> (u32, u32) {
+    if id >= 2 {
+        let node = s.forks[id.to_u64() - 2]
+        if node.bit == bit { return (node.zero, node.one) }
+    }
+    (id, id)
+}
+
+priv fn Search.apply(mut s: Search, cond: u32, yes: u32, no: u32) -> u32 fails { Limit } {
+    let lhs = oath.kernel.Ite { cond, yes, no }
+    if s.memo.get_cloned(lhs) is .Some(id) { return id }
+    let result = if cond == 0 { no }
+        else if cond == 1 || yes == no { yes }
+        else if yes == 1 && no == 0 { cond }
+        else {
+            let bit = s.forks[cond.to_u64() - 2].bit
+            for id in [yes, no] {
+                if id >= 2 && s.forks[id.to_u64() - 2].bit < bit { bit = s.forks[id.to_u64() - 2].bit }
+            }
+            let (c0, c1) = s.branches(cond, bit)
+            let (y0, y1) = s.branches(yes, bit)
+            let (n0, n1) = s.branches(no, bit)
+            let zero = s.apply(c0, y0, n0)?
+            let one = s.apply(c1, y1, n1)?
+            s.fork(bit, zero, one)?
+        }
+    if s.steps.len() >= s.limit { fail Limit {} }
+    s.steps.push(oath.kernel.Step { lhs, result })
+    s.memo.insert(lhs, result)
+    result
+}
+
+/// A reduced nonterminal contains assignments for both truth values.
+priv fn Search.pick(s: Search, root: u32, avoid: u32) -> u64 {
+    let id = root
+    let input = 0u64
+    while id >= 2 {
+        let f = s.forks[id.to_u64() - 2]
+        if f.zero == avoid {
+            input = input | (1u64 << f.bit.to_u64())
+            id = f.one
+        } else { id = f.zero }
+    }
+    input
+}
+
+priv fn derive(goal: oath.kernel.Goal, limit: u64) -> Candidate fails { Limit } {
+    let s = Search { limit }
+    let wires: Vec<u32> = [0, 1]
+    for i in 0..goal.circuit.inputs.to_u64() { wires.push(s.fork(i.to_u32(), 0, 1)?) }
+    for g in goal.circuit.gates {
+        let result = s.apply(wires[g.cond.to_u64()], wires[g.yes.to_u64()], wires[g.no.to_u64()])?
+        wires.push(result)
+    }
+    let safe = wires[goal.safe.to_u64()]
+    if safe != 1 { return .Negative(s.pick(safe, 1)) }
+    let normal = wires[goal.normal.to_u64()]
+    if normal == 0 { return .Vacuous }
+    let witness = s.pick(normal, 0)
+    .Positive(oath.kernel.Proof { forks: move s.forks, steps: move s.steps, witness })
+}
+
+pub fn search(goal: oath.kernel.Goal, limit: u64) -> Candidate {
+    if !goal.valid() || limit > oath.kernel.MAX_ROWS { return .Exhausted }
+    try { derive(goal, limit)? } catch { Limit {} => Candidate.Exhausted }
+}

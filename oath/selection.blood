@@ -1,0 +1,112 @@
+/// Select functions with the same rule the compiler applies at resolution.
+/// The compiler always receives the original source.
+namespace oath
+
+struct Target { name: str, file: str }
+struct Capture {
+    root: str
+    single_file: bool = false
+    marked: Vec<Target> = []
+    refusal: str = ""
+    held: Map<str, blood_core.ContentDigest> = Map.new()
+}
+
+priv fn rejected(path: str, source: str, diags: Vec<blood.Diag>) -> str {
+    let fault = blood.drive_core.Fault.rejected(.Load, path, diags)
+    let ctx = blood.diag.DiagSpanContext.Text { path: path.clone(), source: source.clone() }
+    blood.diag.render_fault_with_context(fault, .Some(move ctx), .Compact)
+}
+
+fn Capture.include(mut capture: Capture, path: str, source: str, display: str = "") fails { Problem } {
+    capture.held.insert(path.clone(), blood.query.as_digest(blood.ingest.source_digest(source)))
+    if !source.contains("@") || !source.contains("oath") { return }
+    let label = if display == "" { path } else { display }
+    let tree = try { blood.parse(source)? } catch {
+        blood.Rejected { diags } => fail Problem { why: rejected(label, source, diags) }
+    }
+    for item in tree.items {
+        let marked = try { blood.resolve.oath_marked(item)? } catch {
+            blood.Rejected { diags } => {
+                // This is a load error for the whole checkout. Keep collecting
+                // the requested names so their checks remain visible.
+                if capture.refusal == "" { capture.refusal = rejected(label, source, diags) }
+                true
+            }
+        }
+        if marked {
+            let file = if capture.single_file { "" } else { path.clone() }
+            capture.marked.push(Target { name: blood.surface_binding(tree, item), file })
+        }
+    }
+}
+
+/// Do not select targets from one revision and prove another.
+fn Capture.matches(capture: Capture, observed: Map<str, blood_core.ContentDigest>) -> bool {
+    if capture.held.len() != observed.len() { return false }
+    for path in capture.held.keys_view() {
+        if capture.held.get_cloned(path) != observed.get_cloned(path) { return false }
+    }
+    true
+}
+
+/// A standalone file receives a private one-file package. Use the same
+/// compiler path as a workspace, with no synthetic caller.
+fn standalone(source: str, dir: str, display: str = "") -> Capture needs { std.sys.Fs } fails { Problem } {
+    let input = Capture { root: "$dir/input", single_file: true }
+    input.include("main.blood", source, display)?
+    try {
+        std.sys.Fs.make_dir_all(input.root)?
+        std.sys.Fs.write_atomic("${input.root}/package.blood", "Package { name: \"oath_input\" }\n")?
+        std.sys.Fs.write_atomic("${input.root}/main.blood", source)?
+    } catch { _ => fail Problem { why: "cannot create the temporary Blood package" } }
+    input
+}
+
+priv fn read_source(path: str) -> str needs { std.sys.Fs } fails { Problem } {
+    try { std.sys.Fs.read_text(path)? }
+    catch { _ => fail Problem { why: "cannot read UTF-8 source at $path" } }
+}
+
+/// Ordinary commands can dispatch to another installed Blood. A proof
+/// command must have the verifier built for the target project's compiler.
+fn Capture.check_toolchain(input: Capture) needs { std.os.Libc, std.sys.Fs } fails { Problem } {
+    if input.single_file { return }
+    let workspace = "${input.root}/workspace.blood"
+    let has_workspace = std.sys.Fs.exists(workspace) ?? fail Problem { why: "cannot inspect $workspace" }
+    let path = if has_workspace { workspace } else { "${input.root}/package.blood" }
+    let disk = blood.drive_core.system_disk()
+    let pin = try {
+        let text = blood.drive_core.pkg_file_text(mut disk, path)?
+        blood.drive_core.pkg_toolchain_extract_pin(text)?
+    } catch { _ => fail Problem { why: "cannot read toolchain pin in $path" } }
+    if pin is .Some(v) && v != blood.BLOOD_VERSION {
+        fail Problem { why: "$path pins Blood $v; Blood Oath $VERSION verifies Blood ${blood.BLOOD_VERSION}" }
+    }
+}
+
+fn capture_path(path: str, dir: str) -> Capture needs { std.os.Libc, std.sys.Fs } fails { Problem } {
+    let root = std.sys.Fs.resolve(path) ?? fail Problem { why: "cannot resolve $path" }
+    let info = std.sys.Fs.stat(root) ?? fail Problem { why: "cannot read $path" }
+    if info.kind is .File { return standalone(read_source(root)?, dir, path)? }
+    if !(info.kind is .Dir) { fail Problem { why: "expected a file or directory at $path" } }
+    let disk = blood.drive_core.system_disk()
+    let program = try { blood.drive_core.pkg_discover(mut disk, root)? }
+        catch {
+            blood.drive_core.WorkspaceFault.Malformed { path: file, at } => fail Problem { why: "$file: $at" }
+            blood.drive_core.WorkspaceFault.Missing { path: file } => fail Problem { why: "missing workspace file: $file" }
+            blood.drive_core.WorkspaceFault.Unreadable { path: file } => fail Problem { why: "cannot read workspace file: $file" }
+            _ => fail Problem { why: "cannot discover a Blood package or workspace at $path" }
+        }
+    let input = Capture { root }
+    for file in program.files {
+        // A broken file blocks verification of this snapshot. Continue
+        // discovery so callers see the names in every readable sibling.
+        try {
+            input.include(file.path, read_source("${input.root}/${file.path}")?)?
+        } catch {
+            Problem { why } => if input.refusal == "" { input.refusal = why }
+        }
+    }
+    if input.refusal != "" && input.marked.len() == 0 { fail Problem { why: input.refusal } }
+    input
+}

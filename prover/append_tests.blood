@@ -1,0 +1,63 @@
+namespace oath.prover
+
+/// Independently state the type of append. No proof gets to pick its goal.
+priv fn length_claim(off_by_one: bool) -> oath.core.Terms {
+    let g = oath.core.Terms {}
+    let u = g.add(.Universe(0))
+    let nat = g.add(.Const(.Nat))
+    let vec = g.add(.Const(.Vector))
+    let one = g.add(.Var(1))
+    let two = g.add(.Var(2))
+    let three = g.add(.Var(3))
+    let four = g.add(.Var(4))
+    let left = g.apply(vec, [two, one])
+    let right = g.apply(vec, [three, one])
+    let length = plus(mut g, three, two)
+    if off_by_one {
+        let succ = g.add(.Const(.Succ))
+        length = g.apply(succ, [length])
+    }
+    let result = g.apply(vec, [four, length])
+    let _ = g.pi([u, nat, nat, left, right], result)
+    g
+}
+
+test "append has length n + m for arbitrary lengths, never n + m + 1" {
+    let proof = append_term().encode()
+    oath.core.replay(length_claim(false), proof.view_of())?
+    assert (try oath.core.replay(length_claim(true), proof.view_of())) is .Err(.TypeMismatch)
+}
+
+priv fn numbers(mut g: oath.core.Terms, nat: u32, ns: Vec<u32>, items: Vec<u32>) -> u32 {
+    let nil = g.add(.Const(.Nil))
+    let cons = g.add(.Const(.Cons))
+    let tail = g.apply(nil, [nat])
+    for k in 0..items.len() { tail = g.apply(cons, [nat, ns[k], items[items.len() - 1 - k], tail]) }
+    tail
+}
+
+test "append computes [1,2] ++ [3,4,5] in order" {
+    let g = append_term()
+    let append = g.nodes.len().to_u32() - 1
+    let nat = g.add(.Const(.Nat))
+    let zero = g.add(.Const(.Zero))
+    let succ = g.add(.Const(.Succ))
+    let ns: Vec<u32> = [zero]
+    for i in 0..5 { ns.push(g.apply(succ, [ns[i]])) }
+    let left = numbers(mut g, nat, ns, [ns[1], ns[2]])
+    let right = numbers(mut g, nat, ns, [ns[3], ns[4], ns[5]])
+    let actual = g.apply(append, [nat, ns[2], ns[3], left, right])
+    let vec = g.add(.Const(.Vector))
+    let ty = g.apply(vec, [nat, ns[5]])
+    let eq = g.add(.Const(.Id))
+    let refl = g.add(.Const(.Refl))
+    let expected = numbers(mut g, nat, ns, [ns[1], ns[2], ns[3], ns[4], ns[5]])
+    let wrong = numbers(mut g, nat, ns, [ns[2], ns[1], ns[3], ns[4], ns[5]])
+    let claim = g.clone()
+    let swapped = g.clone()
+    let _ = claim.apply(eq, [ty, actual, expected])
+    let _ = swapped.apply(eq, [ty, actual, wrong])
+    let _ = g.apply(refl, [ty, expected])
+    oath.core.check(claim, g)?
+    assert (try oath.core.check(swapped, g)) is .Err(.TypeMismatch)
+}

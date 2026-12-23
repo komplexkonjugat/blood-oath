@@ -1,0 +1,194 @@
+/// Run from the repository root with Blood 0.0.19. Only the initial source
+/// download needs a network connection. The executable and optional
+/// distribution archive go in build/.
+namespace bootstrap
+
+const RELEASE: str = "0.0.19"
+const SOURCE: str = "https://codeload.github.com/anomalyco/blood/tar.gz/refs/tags/v$RELEASE"
+const SHA256: str = "3e63ea13f5e72df13263e733975a7276aa9685b774a0806da41d4df758cc7859"
+const PATCH: str = "integration/blood-$RELEASE.patch"
+const ARCHIVE: str = "build/blood-$RELEASE.tar.gz"
+const OUTPUT: str = "build/bin"
+
+struct Error { message: str }
+
+fn checked(cmd: std.sys.Command) -> str needs { std.sys.Process } fails { Error } {
+    let out = std.sys.Process.run_status(cmd) ?? fail Error { message: "could not run ${cmd.program}" }
+    if !(out.status is .Code { code: 0 }) {
+        fail Error { message: "${cmd.program} failed:\n${out.stderr}${out.stdout}" }
+    }
+    out.stdout
+}
+
+fn run(program: str, move args: Vec<str>) -> str needs { std.sys.Process } fails { Error } {
+    let cmd = std.sys.command(program)
+    cmd.args = move args
+    checked(cmd)?
+}
+
+/// An existing checkout can contain edits outside the two patched files.
+/// Preserve local edits, but never label that build as the pinned compiler.
+fn require_same_package(path: str, expected: str) needs { std.sys.Process } fails { Error } {
+    try {
+        let _ = run("git", ["diff", "--no-index", "--name-status", "--no-ext-diff", "--no-textconv", "--", expected.clone(), path.clone()])?
+    } catch {
+        Error { message } => fail Error {
+            message: "cannot confirm $path matches Blood $RELEASE with the Oath patch; check for local changes or use a clean checkout\n$message"
+        }
+    }
+}
+
+fn prepare(stage: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    let packages = ["std", "compiler", "pkg/core", "pkg/binfmt", "pkg/diff", "pkg/verify"]
+    let existing = 0u64
+    for path in packages { if std.sys.Fs.exists(path)? { existing += 1 } }
+    if existing > 0 && (existing != packages.len() || !std.sys.Fs.exists("compiler/BLOOD-LICENSE")?) {
+        fail Error { message: "found an existing or incomplete Blood source tree; use a clean checkout" }
+    }
+
+    let tarball = "$stage/blood.tar.gz"
+    if !std.sys.Fs.exists(ARCHIVE)? {
+        std.sys.Stdio.write_out("Downloading Blood $RELEASE source…\n")?
+        let _ = run("curl", ["-fsSL", "--output", tarball.clone(), SOURCE])?
+    }
+    let path = if std.sys.Fs.exists(ARCHIVE)? { ARCHIVE } else { tarball.clone() }
+    let bytes = std.sys.Fs.read_regular_bounded(path, 64 * 1024 * 1024)?
+    if std.enc.hex_str(std.crypto.sha256(bytes.view_of())) != SHA256 {
+        fail Error { message: "unexpected SHA-256 for $path; expected $SHA256" }
+    }
+    // Extract the bytes we checked, without asking tar to reread a user path.
+    std.sys.Fs.write_atomic(tarball, bytes.view_of())?
+    let args: Vec<str> = ["-xzf", tarball.clone(), "-C", stage.clone(), "--strip-components=1"]
+    for path in packages { args.push("blood-$RELEASE/$path") }
+    let notices = ["LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"]
+    for path in notices { args.push("blood-$RELEASE/$path") }
+    let _ = run("tar", move args)?
+    let _ = run("git", ["apply", "--directory=$stage", PATCH])?
+    for path in notices { std.sys.Fs.rename("$stage/$path", "$stage/compiler/BLOOD-$path")? }
+    if existing == 0 {
+        std.sys.Fs.make_dir_all("pkg")?
+        for path in packages { std.sys.Fs.rename("$stage/$path", path)? }
+    } else {
+        for path in packages { require_same_package(path, "$stage/$path")? }
+    }
+    if path == tarball { std.sys.Fs.rename(tarball, ARCHIVE)? }
+}
+
+/// Use the versions and target reported by the binary that proved the example.
+fn archive_name(json: str) -> str fails { Error } {
+    try {
+        let report = std.json.Value.parse(json)?
+        let version = report.get("oath_version")?.as_str() ?? ""
+        let platform = report.get("platform")?.as_str() ?? ""
+        let name = "blood-oath-$version-blood-$RELEASE-$platform.tar.gz"
+        if report.get("verdict")?.as_str() != .Some("PROVED") ||
+           report.get("target")?.as_str() != .Some("example.midpoint") ||
+           report.get("blood_version")?.as_str() != .Some(RELEASE) ||
+           report.get("proof")?.get("admitted")?.as_u64() != .Some(32640u64) ||
+           report.get("proof")?.get("total")?.as_u64() != .Some(65536u64) ||
+           version == "" || platform == "" || name.contains("/") || name.contains("\\") {
+            fail Error { message: "unexpected midpoint verification report" }
+        }
+        name
+    } catch { _ => fail Error { message: "unexpected midpoint verification report" } }
+}
+
+/// Exercise the store beside this copy of the verifier. An empty override
+/// disables discovery, so omit the key entirely. Keep Blood's profiling
+/// channel private to the parent as with the default child environment.
+fn bundled_command(root: str, move args: Vec<str>) -> std.sys.Command
+    needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError }
+{
+    let cmd = std.sys.command(std.sys.Fs.resolve("$root/bin/blood-oath")?)
+    std.sys.in_dir(mut cmd, root)
+    cmd.args = move args
+    cmd.env = .Some(["$key=$value" for (key, value) in std.sys.Env.vars()
+        if !std.text.eq_ignore_ascii_case(key, "BLOOD_STD_STORE") && !key.starts_with("BLOOD_PROFILE_")])
+    cmd
+}
+
+/// Ship the source and a proof that a recipient can check offline. Replay
+/// from the extracted archive to catch missing files and location dependence.
+fn bundle(stage: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
+    let root = "$stage/blood-oath"
+    std.sys.Fs.make_dir_all("$root/examples")?
+    for file in ["package.blood", "midpoint.blood", "midpoint_tests.blood"] {
+        std.sys.Fs.write("$root/examples/$file", std.sys.Fs.read("examples/$file")?)?
+    }
+    let prove = bundled_command(root, ["prove", "examples", "example.midpoint", "--out", "midpoint.oath", "--json"])?
+    let report = checked(prove)?
+    let name = archive_name(report)?
+    std.sys.Fs.write_atomic("$root/midpoint.json", report)?
+    let path = "$stage/$name"
+    let _ = run("tar", ["-czf", path.clone(), "-C", stage.clone(), "blood-oath"])?
+    let copy = "$stage/unpacked"
+    std.sys.Fs.make_dir_all(copy)?
+    let _ = run("tar", ["-xzf", path.clone(), "-C", copy.clone()])?
+    let replay = bundled_command("$copy/blood-oath", ["replay", "examples", "example.midpoint", "midpoint.oath", "--json"])?
+    let replayed = checked(replay)?
+    if replayed != report { fail Error { message: "the unpacked verifier disagrees with the original proof report" } }
+    let bytes = std.sys.Fs.read_regular_bounded(path, 512 * 1024 * 1024)?
+    let sum = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
+    std.sys.Fs.write_atomic("$path.sha256", "$sum  $name\n")?
+    name
+}
+
+fn build(profile: str, dist: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Error, std.sys.IoError } {
+    if !std.sys.Fs.exists(PATCH)? || !std.sys.Fs.exists("workspace.blood")? {
+        fail Error { message: "run this script from the Blood Oath repository root" }
+    }
+    if !run("blood", ["--version"])?.starts_with("blood $RELEASE ") {
+        fail Error { message: "put Blood $RELEASE on PATH first" }
+    }
+    std.sys.Fs.make_dir_all("build")?
+    let stage = "build/.stage-${std.sys.Process.pid()}"
+    std.sys.Fs.create_dir_mode(stage, 448)?
+    defer { std.sys.Fs.remove_tree(stage) ?? () }
+    let replacing = std.sys.Fs.exists(OUTPUT)?
+    if replacing && !std.sys.Fs.exists("$OUTPUT/.oath-build")? {
+        fail Error { message: "refusing to replace an unmanaged $OUTPUT" }
+    }
+    prepare(stage)?
+    let dest = "$stage/blood-oath/bin"
+    std.sys.Fs.make_dir_all(dest)?
+    let exe = "$dest/blood-oath"
+    std.sys.Stdio.write_out("Building blood-oath $profile…\n")?
+    let _ = run("blood", ["build", profile.clone(), "oath.main", "-o", exe.clone(), "--all-errors"])?
+    std.sys.Stdio.write_out("Sealing the standard library…\n")?
+    let _ = run(exe, ["build", "--std-store", "$dest/std-store-oath"])?
+    for file in ["BLOOD-LICENSE", "BLOOD-THIRD-PARTY-NOTICES.md", "BLOOD-UNICODE-LICENSE.txt"] {
+        std.sys.Fs.write("$dest/$file", std.sys.Fs.read("compiler/$file")?)?
+    }
+    std.sys.Fs.write("$dest/LICENSE", std.sys.Fs.read("LICENSE")?)?
+    let archive = if dist {
+        std.sys.Stdio.write_out("Packaging and replaying the midpoint proof…\n")?
+        bundle(stage)?
+    } else { "" }
+    std.sys.Fs.write_atomic("$dest/.oath-build", RELEASE)?
+    // A sysroot is sealed to one compiler image. Publish the pair together.
+    if replacing { std.sys.Fs.exchange(dest, OUTPUT)? } else { std.sys.Fs.rename(dest, OUTPUT)? }
+    std.sys.Stdio.write_out("Built $OUTPUT/blood-oath\n")?
+    if dist {
+        std.sys.Fs.rename("$stage/$archive", "build/$archive")?
+        std.sys.Fs.rename("$stage/$archive.sha256", "build/$archive.sha256")?
+        std.sys.Stdio.write_out("Verified build/$archive\n")?
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let args = std.os.args()
+    let dist = args.len() == 1 && args[0] == "--dist"
+    if args.len() > 1 || (args.len() == 1 && args[0] != "--release" && !dist) {
+        std.sys.Stdio.write_err_bytes("usage: blood run integration/build.blood [-- --release|--dist]\n") ?? ()
+        return 2
+    }
+    let message = try {
+        build(if args.len() == 0 { "--dev" } else { "--release" }, dist)?
+        return 0
+    } catch {
+        Error { message } => message
+        std.sys.IoError { path, kind } => "$path: ${kind.message()}"
+    }
+    std.sys.Stdio.write_err_bytes("build: $message\n") ?? ()
+    1
+}

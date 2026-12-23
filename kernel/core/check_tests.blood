@@ -1,0 +1,125 @@
+namespace oath.core
+
+test "each primitive has a closed, well-formed type" {
+    let k = Kernel { sig: signature() }
+    let types = k.sig.types.values_view().clone()
+    assert types.len() == 15
+    for ty in types { let _ = k.sort(ty, 0)? }
+    assert k.context.len() == 0
+}
+
+test "predicative universes and independent statements" {
+    let u0 = Terms { nodes: [.Universe(0)] }
+    let u1 = Terms { nodes: [.Universe(1)] }
+    let nat = Terms { nodes: [.Const(.Nat)] }
+    let zero = Terms { nodes: [.Const(.Zero)] }
+    check(u1, u0)?
+    check(u0, nat)?
+    check(nat, zero)?
+    assert (try check(u0, u0)) is .Err(.TypeMismatch)
+    assert (try check(u1, nat)) is .Err(.TypeMismatch)
+    assert (try check(zero, zero)) is .Err(.ExpectedType)
+    assert (try check(nat, Terms { nodes: [.Var(0)] })) is .Err(.Unbound)
+}
+
+test "a proof file cannot introduce constants, holes or trailing declarations" {
+    let nat = Terms { nodes: [.Const(.Nat)] }
+    let zero = Terms { nodes: [.Const(.Zero)] }
+    let bytes = zero.encode()
+    replay(nat, bytes.view_of())?
+    for n in 0..bytes.len() {
+        assert (try replay(nat, bytes.view_of()[0..n])) is .Err(.Malformed)
+    }
+    bytes.push(0)
+    assert (try replay(nat, bytes.view_of())) is .Err(.Malformed)
+    let invalid = zero.encode()
+    invalid[invalid.len() - 1] = 15 // one past the last built-in primitive
+    assert (try replay(nat, invalid.view_of())) is .Err(.Malformed)
+    let blank = Terms {}.encode()
+    assert (try replay(nat, blank.view_of())) is .Err(.Malformed)
+    let huge: Vec<u8> = [79, 67, 84, 1]
+    bind.Pack.pack(MAX_SOURCE + 1, mut huge.items)
+    assert (try replay(nat, huge.view_of())) is .Err(.Limit)
+}
+
+test "type checking refuses to guess when conversion fuel runs out" {
+    let k = Kernel { sig: signature(), fuel: 1 }
+    let x = k.emit(.Const(.Zero))?
+    let y = k.emit(.Const(.Zero))?
+    assert (try k.equal(x, y, 0)) is .Err(.Limit)
+}
+
+test "substitution under binders avoids capture" {
+    // (A : U0) -> (x : A) -> Nat -> A
+    let s = Terms {}
+    let u = s.add(.Universe(0))
+    let x = s.add(.Var(0))
+    let a = s.add(.Var(2))
+    let nat = s.add(.Const(.Nat))
+    let t = s.clone()
+    let _ = s.pi([u, x, nat], a)
+    let value = t.add(.Var(1))
+    let _ = t.lam([u, x, nat], value)
+    check(s, t)?
+    let last = t.nodes.len() - 3
+    t.nodes[last] = .Lam { domain: nat, body: x }
+    assert (try check(s, t)) is .Err(.TypeMismatch)
+
+    // Substituting x for the outer variable of (λy. #1) leaves (λy. #1).
+    let k = Kernel { sig: signature() }
+    let free = k.emit(.Var(0))?
+    let under = k.emit(.Var(1))?
+    let d = k.emit(.Const(.Nat))?
+    let lam = k.emit(.Lam { domain: d, body: under })?
+    let result = k.rewrite(lam, .Substitute(free), 0, 0)?
+    k.equal(result, lam, 0)?
+}
+
+test "reject cycles, out-of-range references, self-application and deep input" {
+    let nat = Terms { nodes: [.Const(.Nat)] }
+    let cycle = Terms { nodes: [.App { callee: 0, argument: 0 }] }
+    assert (try check(nat, cycle)) is .Err(.Malformed)
+    let invalid = Terms { nodes: [.Const(.Nat), .Pi { domain: 0, body: std.u32.MAX }] }
+    assert (try check(invalid, nat)) is .Err(.Malformed)
+    let empty = Terms {}
+    assert (try check(nat, empty)) is .Err(.Malformed)
+    let omega = Terms { nodes: [.Const(.Nat), .Var(0), .App { callee: 1, argument: 1 }, .Lam { domain: 0, body: 2 }, .App { callee: 3, argument: 3 }] }
+    assert (try check(nat, omega)) is .Err(.ExpectedFunction)
+    let deep = Terms { nodes: [.Const(.Zero), .Const(.Succ)] }
+    let id = 0u32
+    for _i in 0..MAX_DEPTH { id = deep.apply(1, [id]) }
+    assert (try check(nat, deep)) is .Err(.Limit)
+}
+
+test "dependent projections and path induction compute" {
+    let g = Terms {}
+    let nat = g.add(.Const(.Nat))
+    let zero = g.add(.Const(.Zero))
+    let v = g.add(.Var(0))
+    let vec = g.add(.Const(.Vector))
+    let nil = g.add(.Const(.Nil))
+    let family_body = g.apply(vec, [nat, v])
+    let family = g.lam([nat], family_body)
+    let pair = g.add(.Const(.Pair))
+    let second = g.add(.Const(.Second))
+    let empty = g.apply(nil, [nat])
+    let package = g.apply(pair, [nat, family, zero, empty])
+    let projected = g.apply(second, [nat, family, package])
+    let empty_ty = g.apply(vec, [nat, zero])
+    let id = g.add(.Const(.Id))
+    let refl = g.add(.Const(.Refl))
+    let claim = g.clone()
+    let _ = claim.apply(id, [empty_ty, projected, empty])
+    let _ = g.apply(refl, [empty_ty, empty])
+    check(claim, g)?
+
+    let j = g.add(.Const(.IdElim))
+    let path = g.apply(id, [nat, zero, v])
+    let motive = g.lam([nat, path], nat)
+    let r = g.apply(refl, [nat, zero])
+    let result = g.apply(j, [nat, zero, motive, zero, zero, r])
+    let same = g.clone()
+    let _ = same.apply(id, [nat, result, zero])
+    let _ = g.apply(refl, [nat, zero])
+    check(same, g)?
+}

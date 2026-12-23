@@ -1,0 +1,108 @@
+/// Use the same read-only K2 checkout and selected-root queries as Blood's
+/// own tools. All temporary state belongs to this invocation.
+namespace oath
+
+struct Problem { why: str, site: Option<Site> = .None }
+pub struct Source {
+    name: str
+    file: str
+    params: Vec<str>
+    clauses: Vec<str>
+    text: str
+    spans: Vec<blood.ingest.ExprSpan>
+    locations: Vec<compiler.SourceLineCol>
+}
+
+pub struct Program {
+    target: str
+    platform: str
+    image: blood.Hash
+    library: blood.Hash
+    bir: blood.Hash
+    key: blood.Hash
+    module: compiler.BirModule
+    // Same order as module.functions, with the selected entry first.
+    sources: Vec<Source>
+}
+
+struct Compiler {
+    id: blood.emit.BinaryIdentity
+    lib: blood.drive.QueryStd
+}
+
+/// A batch can include the same dotted name from several packages. Keep
+/// only unique products eligible for linking, independently of load order.
+struct Checkout {
+    read: blood.drive.Qv2Read
+    products: Map<str, Option<blood_core.Product>>
+}
+
+fn Checkout.entry(batch: Checkout, name: str) -> Option<blood_core.Product> {
+    batch.products.get_cloned(name) ?? .None
+}
+
+/// Read the same sysroot as ordinary commands, sealed by this executable.
+/// The working directory may be the compiler checkout even when the proof
+/// target is another project, so resolve relative to the image explicitly.
+fn Compiler.open(db: str) -> Compiler needs { std.os.Libc, std.sys.Env } fails { Problem }
+{
+    let exe = blood.drive_core.self_image_path()
+    let id = blood.emit.resolve_image_identity_cached() ?? fail Problem { why: "cannot identify checker executable" }
+    let disk = blood.drive_core.system_disk()
+    let env = std.sys.Env.var("BLOOD_STD_STORE")
+    let found = try { blood.drive.resolve_std_store_with(mut disk, db, env, exe)? }
+        catch { _ => fail Problem { why: "cannot open BLOOD_STD_STORE" } }
+    let dir = found ?? fail Problem { why: "missing std-store; run blood-oath build --std-store from the source checkout" }
+    let lib = try { blood.drive.query_std(mut disk, dir, id.image)? }
+        catch { _ => fail Problem { why: "invalid or mismatched std-store at $dir; rebuild it with this blood-oath binary" } }
+    Compiler { id, lib }
+}
+
+/// Resolve the marked definitions together so they share a single source
+/// snapshot, standard library mount and compiler query graph.
+fn Compiler.prepare(mut tool: Compiler, input: Capture, db: str, targets: Vec<Target>) -> Checkout
+    needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    if targets.len() == 0 { fail Problem { why: "no @oath functions found" } }
+    if input.refusal != "" { fail Problem { why: input.refusal.clone() } }
+    input.check_toolchain()?
+    let target = targets[0].name
+    let inv = blood.drive.parse_args(["build", target.clone()], db, .Compact)
+        ?? fail Problem { why: "invalid target: $target" }
+    let prof = blood.drive_core.RunProfile.off()
+    let roots = if targets.len() == 1 {
+        blood.drive.Qv2Roots.Entry { name: target.clone(), verb: "blood-oath" }
+    } else {
+        blood.drive.Qv2Roots.Named([t.name.clone() for t in targets])
+    }
+    let attempt = try {
+        blood.drive.qv2_b2b_prepare_at(inv, input.root, mut tool.lib, tool.id, inv.cmd, roots, .None, [], mut prof)?
+    } catch { _ => fail Problem { why: "Blood could not load the checkout or standard library" } }
+    let read = match attempt {
+        .Ok(v) => v
+        .Err(e) => fail Problem { why: e.text }
+    }
+    errdefer read.cs.close()
+    if !input.matches(read.observed) { fail Problem { why: "source changed during verification" } }
+    if !read.cs.is_clean() {
+        let error = blood.drive.qv2_b2b_verdict(mut read, .Compact, "blood-oath")
+        fail Problem { why: error.text }
+    }
+    let products = Map.new<str, Option<blood_core.Product>>()
+    for r in read.roots {
+        let entry: Option<blood_core.Product> = if products.contains(r.name) { .None } else { .Some(r.product) }
+        products.insert(r.name.clone(), entry)
+    }
+    Checkout { read: move read, products }
+}
+
+fn Compiler.link(tool: Compiler, mut batch: Checkout, target: str, single_file: bool) -> Program
+    needs { std.sys.Fs } fails { Problem }
+{
+    let root = batch.entry(target) ?? fail Problem { why: "expected a single definition: $target" }
+    let link = batch.read.cs.selected_link(root) ?? fail Problem { why: "cannot read the selected link inputs" }
+    let prog = batch.read.cs.closed(root) ?? fail Problem { why: "Blood could not close the selected definition" }
+    let key = tool.lib.key
+    let library = blood.Hash { a: key.a, b: key.b, c: key.c, d: key.d }
+    link_program(prog, link, batch.read.sites, target, tool.id.image, library, single_file)?
+}

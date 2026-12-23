@@ -1,0 +1,216 @@
+/// Run against the installed pair in build/bin. Each project is outside
+/// the development workspace and starts without compiler state or evidence.
+namespace integration
+
+priv fn invoke(exe: str, dir: str, move args: Vec<str>, code: u8) -> std.sys.Output
+    needs { std.sys.Process } fails { std.sys.IoError }
+{
+    let cmd = std.sys.command(exe)
+    std.sys.in_dir(mut cmd, dir)
+    cmd.args = move args
+    let out = std.sys.Process.run_status(cmd)?
+    if out.status != (std.sys.Exit.Code { code }) {
+        let _ = dbg(cmd.args)
+        let _ = dbg(out)
+        assert false
+    }
+    out
+}
+
+priv fn report(exe: str, dir: str, move args: Vec<str>, code: u8) -> std.json.Value
+    needs { std.sys.Process } fails { std.sys.IoError, std.json.Bad }
+{
+    args.push("--json")
+    let out = invoke(exe, dir, move args, code)?
+    std.json.Value.parse(out.stdout)?
+}
+
+@timeout(secs: 120)
+test "prove and replay the example in independent processes" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-proof")?
+    let dir = temp.path()
+    defer std.r#test.TempDir.close_quiet(move temp)
+    for file in ["package.blood", "midpoint.blood", "midpoint_tests.blood"] {
+        std.sys.Fs.write("$dir/$file", std.sys.Fs.read("examples/$file")?)?
+    }
+    let _ = invoke(exe, dir, ["check"], 0)?
+    let _ = invoke(exe, dir, ["test", "--engine", "vm"], 0)?
+    let _ = invoke(exe, dir, ["test", "--engine", "native"], 0)?
+    let info = report(exe, dir, ["--version"], 0)?
+    let .Some(release) = info.get("version")?.as_str() else { assert false; return }
+    assert info.get("blood_version")?.as_str() == .Some("0.0.19")
+    assert invoke(exe, dir, ["-V"], 0)?.stdout.starts_with("blood-oath $release ")
+    let batch = report(exe, dir, ["prove", "--cache", "cache"], 0)?
+    assert batch.len() == 2
+    let mid = batch.at(0)?
+    assert mid.get("oath_version")?.as_str() == .Some(release)
+    for field in ["blood_version", "blood_revision", "compiler_image", "model", "checker", "evidence_format", "bir_version"] {
+        assert mid.get(field)? == info.get(field)?
+    }
+    assert mid.get("target")?.as_str() == .Some("example.midpoint")
+    assert mid.get("proof")?.get("admitted")?.as_u64() == .Some(32640u64)
+    assert mid.get("proof")?.get("total")?.as_u64() == .Some(65536u64)
+    assert mid.get("contracts")?.at(0)?.get("clauses")?.len() == 3
+    assert mid.get("axioms")?.len() == 0
+    assert batch.at(1)?.get("proof")?.get("admitted")?.as_u64() == .Some(255u64)
+    let hit = report(exe, dir, ["prove", ".", "example.midpoint", "--budget", "0", "--cache", "cache", "--out", "mid.oath"], 0)?
+    assert hit.get("cached")?.as_bool() == .Some(true)
+    let checked = report(exe, dir, ["replay", ".", "example.midpoint", "mid.oath"], 0)?
+    assert checked.get("verdict")?.as_str() == .Some("PROVED")
+    for field in ["subject", "bir", "std_store", "compiler_image"] {
+        assert mid.get(field)?.len() == 64 && checked.get(field)? == mid.get(field)?
+    }
+    let wrong = report(exe, dir, ["replay", ".", "example.singleton", "mid.oath"], 2)?
+    assert wrong.get("verdict")?.as_str() == .Some("UNKNOWN")
+    let bad = report(exe, dir, ["prove", ".", "example.naive", "--out", "bad.oath"], 1)?
+    let replayed = report(exe, dir, ["replay", ".", "example.naive", "bad.oath"], 1)?
+    let example = bad.get("counterexample")?
+    assert bad.get("verdict")?.as_str() == .Some("REFUTED")
+    assert replayed.get("counterexample")? == example
+    assert example.get("trap")?.as_str() == .Some("integer_overflow")
+    assert example.get("at")?.get("expression")?.as_str() == .Some("(lo + hi)")
+    let caller = invoke(exe, dir, ["prove", "midpoint.blood", "example.caller"], 1)?
+    assert caller.stdout.contains("singleton(200u8, 250u8)") && caller.stdout.contains("lo < hi && hi - lo == 1")
+    let exhausted = report(exe, dir, ["prove", ".", "example.naive", "--budget", "0", "--out", "missing.oath"], 2)?
+    assert exhausted.get("reason")?.as_str() == .Some("proof search budget exhausted")
+    assert !std.sys.Fs.exists("$dir/missing.oath")?
+    for file in ["midpoint.blood", "package.blood", "midpoint_tests.blood"] {
+        let refusal = invoke(exe, dir, ["prove", ".", "example.midpoint", "--out", file.clone()], 2)?
+        assert refusal.stdout.contains("refusing to overwrite")
+        assert std.sys.Fs.read_text("$dir/$file")? == std.sys.Fs.read_text("examples/$file")?
+    }
+}
+
+@timeout(secs: 120)
+test "fresh and cached evidence cannot replace package.lock" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-lock")?
+    let dir = temp.path()
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let lock = "Lock { deps: [] }\n"
+    std.sys.Fs.write_atomic("$dir/package.blood", "Package { name: \"app\" }\n")?
+    std.sys.Fs.write_atomic("$dir/main.blood", "namespace app\nfn main() -> u8 { 0 }\n")?
+    std.sys.Fs.write_atomic("$dir/package.lock", lock)?
+
+    let fresh = invoke(exe, dir, ["prove", ".", "app.main", "--out", "package.lock"], 2)?
+    assert fresh.stdout.contains("refusing to overwrite") && fresh.stdout.contains("package.lock")
+    assert std.sys.Fs.read_text("$dir/package.lock")? == lock
+
+    // Similar filenames are valid outputs. Reuse this proof with no search budget.
+    let _ = invoke(exe, dir, ["prove", ".", "app.main", "--cache", "cache", "--out", "my-package.lock"], 0)?
+    let cached = invoke(exe, dir, ["prove", ".", "app.main", "--cache", "cache", "--budget", "0", "--out", "$dir/package.lock"], 2)?
+    assert cached.stdout.contains("refusing to overwrite") && cached.stdout.contains("package.lock")
+    assert std.sys.Fs.read_text("$dir/package.lock")? == lock
+}
+
+@timeout(secs: 120)
+test "an ordinary project runs unchanged with either compiler" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-ordinary")?
+    let dir = temp.path()
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let source = "namespace demo\nfn oath() -> u64 { let xs: Vec<str> = [\"@oath\"]; xs.len() }\nfn main() -> u8 { if oath() == 1 { 0 } else { 1 } }\n"
+    std.sys.Fs.write_atomic("$dir/package.blood", "Package { name: \"ordinary\" }\n")?
+    std.sys.Fs.write_atomic("$dir/main.blood", source)?
+    std.sys.Fs.write_atomic("$dir/demo_tests.blood", "namespace demo\ntest \"ordinary\" { assert oath() == 1 }")?
+    for compiler in ["blood", exe.clone()] {
+        let _ = invoke(compiler, dir, ["check"], 0)?
+        let _ = invoke(compiler, dir, ["run", "demo.main"], 0)?
+        let _ = invoke(compiler, dir, ["test", "--engine", "vm"], 0)?
+        let _ = invoke(compiler, dir, ["test", "--engine", "native"], 0)?
+    }
+    let empty = invoke(exe, dir, ["prove"], 2)?
+    assert empty.stdout.contains("no @oath functions found")
+    assert std.sys.Fs.read_text("$dir/main.blood")? == source
+}
+
+@timeout(secs: 120)
+test "both compilers pass Blood's unmodified core package suite" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    // Give each compiler a fresh project so no previous compiler state or
+    // cached test verdicts can substitute for running the upstream package.
+    for compiler in ["blood", exe.clone()] {
+        let temp = std.r#test.TempDir.with_prefix("oath-upstream")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let dir = temp.path()
+        for file in std.sys.Fs.list("pkg/core")? {
+            if file.name.ends_with(".blood") {
+                std.sys.Fs.write("$dir/${file.name}", std.sys.Fs.read("pkg/core/${file.name}")?)?
+            }
+        }
+        let _ = invoke(compiler, dir, ["check", "--all-errors"], 0)?
+        let result = report(compiler, dir, ["test", "--engine", "native"], 0)?
+        assert result.get("picked")?.as_u64() == .Some(26u64)
+        assert result.get("executed")?.as_u64() == .Some(26u64)
+        assert result.get("passed")?.as_u64() == .Some(26u64)
+    }
+}
+
+@timeout(secs: 120)
+test "the compiler and verifier reject malformed markers at the same location" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-markers")?
+    let dir = temp.path()
+    defer std.r#test.TempDir.close_quiet(move temp)
+    std.sys.Fs.write_atomic("$dir/package.blood", "Package { name: \"markers\" }")?
+    for marker in ["@oath @oath", "@oath()", "@oath(false)"] {
+        let text = "namespace p\n$marker fn bad() {}\n@oath fn good() {}\n"
+        std.sys.Fs.write_atomic("$dir/lib.blood", text)?
+        let checked = invoke(exe, dir, ["check", "--all-errors"], 1)?
+        let where_at = if marker == "@oath @oath" { "lib.blood:2:7" } else { "lib.blood:2:1" }
+        assert checked.stdout.contains(where_at) || checked.stderr.contains(where_at)
+        let batch = report(exe, dir, ["prove", "lib.blood"], 2)?
+        assert batch.len() == 2
+        assert batch.at(0)?.get("target")?.as_str() == .Some("p.bad")
+        assert batch.at(1)?.get("target")?.as_str() == .Some("p.good")
+        for i in 0..2 {
+            assert batch.at(i)?.get("verdict")?.as_str() == .Some("UNKNOWN")
+            let .Some(reason) = batch.at(i)?.get("reason")?.as_str() else { assert false; return }
+            assert reason.contains(where_at) && reason.contains("@oath")
+        }
+        assert std.sys.Fs.read_text("$dir/lib.blood")? == text
+    }
+
+    // A parse error has no reliable target name. Keep the error and the
+    // obligations on either side of the bad file in the project listing.
+    let broken = "namespace p\n@oath fn bad( {"
+    std.sys.Fs.write_atomic("$dir/lib.blood", broken)?
+    let alone = report(exe, dir, ["prove"], 2)?
+    let .Some(reason) = alone.at(0)?.get("reason")?.as_str() else { assert false; return }
+    assert reason.contains("lib.blood:2:")
+    for name in ["before", "next"] {
+        std.sys.Fs.write_atomic("$dir/$name.blood", "namespace p\n@oath fn $name() {}")?
+    }
+    let siblings = report(exe, dir, ["prove"], 2)?
+    assert siblings.len() == 2
+    assert siblings.at(0)?.get("target")?.as_str() == .Some("p.before")
+    assert siblings.at(1)?.get("target")?.as_str() == .Some("p.next")
+    for i in 0..2 {
+        assert siblings.at(i)?.get("verdict")?.as_str() == .Some("UNKNOWN")
+        assert siblings.at(i)?.get("reason")?.as_str() == .Some(reason.clone())
+    }
+}
+
+@timeout(secs: 120)
+test "marking a callee preserves the runtime check in both build profiles" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-runtime")?
+    let dir = temp.path()
+    defer std.r#test.TempDir.close_quiet(move temp)
+    std.sys.Fs.write_atomic("$dir/package.blood", "Package { name: \"runtime_demo\" }\n")?
+    let midpoint = "fn midpoint(x: u8, y: u8) -> u8 requires x < y { x + (y - x) / 2 }"
+    let source = "namespace demo\n@oath\n$midpoint\nfn main() -> u8 { midpoint(250, 200) }\n"
+    std.sys.Fs.write_atomic("$dir/main.blood", source)?
+    let _ = invoke(exe, dir, ["check"], 0)?
+    let _ = invoke(exe, dir, ["prove"], 0)?
+    let bad = report(exe, dir, ["prove", ".", "demo.main"], 1)?.get("counterexample")?
+    assert bad.get("at")?.get("expression")?.as_str() == .Some("midpoint(250, 200)")
+    assert bad.get("requires_at")?.get("expression")?.as_str() == .Some("x < y")
+    for profile in ["--dev", "--release"] {
+        let _ = invoke(exe, dir, ["build", profile.clone(), "demo.main", "-o", "app"], 0)?
+        let out = invoke("$dir/app", dir, [], 101)?
+        assert out.stderr.contains("requires_violation") && out.stderr.contains("demo.midpoint")
+    }
+    assert std.sys.Fs.read_text("$dir/main.blood")? == source
+}

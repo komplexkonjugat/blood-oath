@@ -1,0 +1,49 @@
+diff --git a/compiler/drive/cli.blood b/compiler/drive/cli.blood
+--- a/compiler/drive/cli.blood
++++ b/compiler/drive/cli.blood
+@@ -891,7 +891,13 @@
+ /// Process entrypoint for the new driver CLI.
+ pub fn main() -> u8 {
++    provide { std.os.Libc, std.sys.SystemEnv } {
++        cli_entry(std.os.args())
++    }
++}
++
++/// Shared with the Oath driver, which handles only its own proof commands.
++pub fn cli_entry(fast_args: Vec<str>) -> u8 needs { std.os.Libc } {
+     // Zero-store fast path: internal worker, daemon, and toolchain dispatch skip $BLOOD_DB, telemetry and color streams.
+-    let fast_args = provide { std.sys.SystemEnv } { std.os.args() }
+     if std.os.linux() && fast_args.len() > 0 {
+         if fast_args[0] == blood.dev_x64.WORKER_FLAG { return blood.dev_x64.worker_main(fast_args) }
+         if fast_args[0] == blood.dev_x64.RUN_FLAG { return blood.dev_x64.run_main(fast_args) }
+diff --git a/compiler/resolve/items.blood b/compiler/resolve/items.blood
+--- a/compiler/resolve/items.blood
++++ b/compiler/resolve/items.blood
+@@ -26,9 +26,26 @@
+     item_kind_after(mut c, copy_at, move schema)?
+ }
+-
++
++/// Verification policy is a surface property, never an executable flag.
++/// The verifier and the resolver recognize the same top-level declarations.
++pub fn oath_marked(it: blood.SurfaceItem) -> bool fails { blood.Rejected } {
++    if !(it.kind is blood.SurfaceItemKind.Fn) { return false }
++    let first: Option<blood.TextSpan> = .None
++    for a in it.attrs {
++        if a.path != "oath" { continue }
++        if first is .Some(prev) { fail dup_reject_at(a.span, prev, "duplicate @oath attribute") }
++        if a.args.len() != 0 || a.span.hi - a.span.lo != 5 {
++            fail word_reject(blood.Code.Syntax, a.span, "write @oath without arguments")
++        }
++        first = .Some(a.span)
++    }
++    first is .Some
++}
++
+ priv fn item_kind_after(mut c: Ctx, copy_at: Option<blood.TextSpan>, move schema: blood.SurfaceItem) -> blood.DefKind fails { blood.Rejected, blood.Unsupported } {
+     self_identity(mut c, schema)
+     let it: blood.SurfaceItem = item_take_lang(mut c, move schema)?
++    if oath_marked(it)? { it.attrs = [a.clone() for a in it.attrs if a.path != "oath"] }
+     if !c.priv_self_ready {
+         let priv_self: bool = for i: u64 in 0..c.s.items.len() {
+             if c.s.items[i].private_item && c.s.items[i].name == c.name {

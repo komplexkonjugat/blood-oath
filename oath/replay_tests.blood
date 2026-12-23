@@ -1,0 +1,105 @@
+namespace oath
+
+fn verified(p: Program) -> Verdict fails { Problem } {
+    let bytes = generate(p, oath.kernel.MAX_ROWS)?
+    replay(p, bytes.view_of())?
+}
+
+fn refutation(p: Program) -> Violation fails { Problem } {
+    let verdict = verified(p)?
+    let .Refuted(v) = verdict else { fail Problem { why: "expected a refutation" } }
+    v
+}
+
+test "only one complete claim for the selected subject fits an evidence file" {
+    let subject = blood.zero_hash()
+    let bytes = encode(subject, move Claim.Violation(7))
+    assert std.bytes.eq(bytes.view_of()[0..FORMAT.len], FORMAT)
+    assert decode(subject, bytes.view_of())? is .Violation(7)
+    for n in 0..bytes.len() {
+        assert (try decode(subject, bytes.view_of()[0..n])) is .Err(_)
+    }
+    bytes[0] = 0
+    let .Err(format) = (try decode(subject, bytes.view_of())) else { assert false; return }
+    assert format.why.contains("format")
+
+    // Checksums only catch damage. Even correctly checksummed claims must
+    // respect the subject, discriminants, row limits and end of the record.
+    let wrong = blood.digest("oath.test.v1", "another subject")
+    let claims: Vec<Vec<u8>> = [[2], [1], [1, 7, 0], [1, 7, 1, 8], [0]]
+    bind.Pack.pack(oath.kernel.MAX_ROWS + 1, mut claims[4].items)
+    for claim in claims {
+        let file = std.bytes.of_str(FORMAT)
+        for byte in blood.hash_to_bytes(subject) { file.push(byte) }
+        for byte in claim { file.push(byte) }
+        let sum = blood.digest("oath.evidence.v1", file.view_of())
+        for byte in blood.hash_to_bytes(sum) { file.push(byte) }
+        let .Err(mismatch) = (try decode(wrong, file.view_of())) else { assert false; return }
+        assert mismatch.why.contains("does not match")
+        let .Err(problem) = (try decode(subject, file.view_of())) else { assert false; return }
+        assert problem.why.contains("malformed evidence")
+    }
+}
+
+test "a witness identifies the overflowing expression" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let p = compile(midpoint_source("(lo + hi) / 2", "lo < hi", ""), "demo.midpoint")?
+    let v = refutation(p)?
+    let x = v.input[0].value
+    let y = v.input[1].value
+    assert v.input[0].name == "lo" && v.input[1].name == "hi"
+    assert x < y && x + y > 255
+    assert v.trap == "integer_overflow"
+    assert v.at.line == 7
+    assert v.at.expression.contains("lo + hi")
+}
+
+test "a precondition violation is blamed at the call site and names the clause" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let src = midpoint_source("lo", "lo < hi && hi - lo == 1", EXACT)
+    let p = compile("${src}fn call() -> u8 { midpoint(200u8, 250u8) }", "demo.call")?
+    let v = refutation(p)?
+    assert v.trap == "requires_violation" && v.input.len() == 0
+    assert v.at.function == "demo.call" && v.at.expression == "midpoint(200u8, 250u8)"
+    let .Some(loc) = v.requires_at else { assert false; return }
+    assert loc.function == "demo.midpoint" && loc.line == 3
+    assert loc.expression == "lo < hi && hi - lo == 1"
+}
+
+test "false postcondition with no normal return" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let p = compile("fn broken() -> u8 ensures { r => r == 42 } { 0 }", "broken")?
+    let v = refutation(p)?
+    assert v.trap == "ensures_violation"
+}
+
+test "damaged, incomplete and wrong-subject evidence is inconclusive" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let p = compile(midpoint_source("lo", "lo < hi", ""), "demo.midpoint")?
+    let bytes = generate(p, oath.kernel.MAX_ROWS)?
+    assert replay(p, bytes.view_of())? is .Proved { .. }
+    let changed = compile(midpoint_source("lo", "lo < hi", EXACT), "demo.midpoint")?
+    assert (try replay(changed, bytes.view_of())) is .Err(_)
+    let different = compile(midpoint_source(SAFE, "lo < hi", ""), "demo.midpoint")?
+    assert (try replay(different, bytes.view_of())) is .Err(_)
+    let .Total(proof) = decode(p.key, bytes.view_of())? else { assert false; return }
+    proof.steps = []
+    let forged = encode(p.key, move Claim.Total(move proof))
+    assert (try replay(p, forged.view_of())) is .Err(_)
+    let truncated = bytes.view_of()[0..bytes.len() - 1]
+    assert (try replay(p, truncated)) is .Err(_)
+    bytes[10] = bytes[10] ^ 1
+    assert (try replay(p, bytes.view_of())) is .Err(_)
+    let false_witness = encode(p.key, move Claim.Violation(0))
+    assert (try replay(p, false_witness.view_of())) is .Err(_)
+}
+
+test "a singleton proof cannot transfer to the original contract" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let p = compile(midpoint_source("lo", "lo < hi && hi - lo == 1", EXACT), "demo.midpoint")?
+    let bytes = generate(p, oath.kernel.MAX_ROWS)?
+    let .Proved { admitted, .. } = replay(p, bytes.view_of())? else { assert false; return }
+    assert admitted == 255
+    let wide = compile(midpoint_source("lo", "lo < hi", EXACT), "demo.midpoint")?
+    assert (try replay(wide, bytes.view_of())) is .Err(_)
+    // Even replacing the subject digest cannot change the goal the kernel sees.
+    let claim = decode(p.key, bytes.view_of())?
+    let forged = encode(wide.key, move claim)
+    assert (try replay(wide, forged.view_of())) is .Err(_)
+    assert refutation(wide)?.trap == "ensures_violation"
+}
