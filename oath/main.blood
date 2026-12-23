@@ -139,8 +139,10 @@ fn verify_batch(mut tool: Compiler, input: Capture, db: str, opt: Options, targe
     let reports: Vec<Report> = []
     let batch = try { tool.prepare(input, db, targets)? } catch {
         Problem { why } => {
+            if input.refusal != "" || targets.len() == 1 {
+                return [Report { file: opt.file.clone(), target: t.name.clone(), reason: why.clone() } for t in targets]
+            }
             // A compiler error in one closure must not hide sibling results.
-            if targets.len() == 1 { return [Report { file: opt.file.clone(), target: targets[0].name.clone(), reason: why }] }
             for i in 0..targets.len() {
                 reports.append_move(verify_batch(mut tool, input, "$db-$i", opt, [targets[i].clone()]))
             }

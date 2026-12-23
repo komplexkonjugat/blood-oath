@@ -149,6 +149,25 @@ test "the compiler and verifier reject malformed markers at the same location" p
         }
         assert std.sys.Fs.read_text("$dir/lib.blood")? == text
     }
+
+    // A parse error has no reliable target name. Keep the error and the
+    // obligations on either side of the bad file in the project listing.
+    let broken = "namespace p\n@oath fn bad( {"
+    std.sys.Fs.write_atomic("$dir/lib.blood", broken)?
+    let alone = report(exe, dir, ["prove"], 2)?
+    let .Some(reason) = alone.at(0)?.get("reason")?.as_str() else { assert false; return }
+    assert reason.contains("lib.blood:2:")
+    for name in ["before", "next"] {
+        std.sys.Fs.write_atomic("$dir/$name.blood", "namespace p\n@oath fn $name() {}")?
+    }
+    let siblings = report(exe, dir, ["prove"], 2)?
+    assert siblings.len() == 2
+    assert siblings.at(0)?.get("target")?.as_str() == .Some("p.before")
+    assert siblings.at(1)?.get("target")?.as_str() == .Some("p.next")
+    for i in 0..2 {
+        assert siblings.at(i)?.get("verdict")?.as_str() == .Some("UNKNOWN")
+        assert siblings.at(i)?.get("reason")?.as_str() == .Some(reason.clone())
+    }
 }
 
 @timeout(secs: 120)

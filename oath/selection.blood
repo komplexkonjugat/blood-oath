@@ -99,7 +99,14 @@ fn capture_path(path: str, dir: str) -> Capture needs { std.os.Libc, std.sys.Fs 
         }
     let input = Capture { root }
     for file in program.files {
-        input.include(file.path, read_source("${input.root}/${file.path}")?)?
+        // A broken file blocks verification of this snapshot. Continue
+        // discovery so callers see the names in every readable sibling.
+        try {
+            input.include(file.path, read_source("${input.root}/${file.path}")?)?
+        } catch {
+            Problem { why } => if input.refusal == "" { input.refusal = why }
+        }
     }
+    if input.refusal != "" && input.marked.len() == 0 { fail Problem { why: input.refusal } }
     input
 }
