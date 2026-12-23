@@ -1,0 +1,145 @@
+import sequences
+
+// An initial segment test: if y passes, anything below it also passes.
+def Down(T: Type, key: T -> Nat, p: T -> Bool) -> Type {
+    forall(x: T, y: T) -> Le(key(x),key(y)) -> Holds(p(y)) -> Holds(p(x))
+}
+theorem up_failure(T: Type, key: T -> Nat, p: T -> Bool, down: Down(T,key,p),
+                   x: T, y: T, xy: Le(key(x),key(y)), f: Fails(p(x))) -> Fails(p(y)) {
+    cases p(y) {
+        True(t) => void(Fails(p(y)),clash(p(x),down(x,y,xy,t),f))
+        False(g) => g
+    }
+}
+
+// Independent reference program: count consecutive passing heads. There
+// is no splitting, height, pivot, trace or call to a binary search here.
+def linear(T: Type, p: T -> Bool, xs: List<T>) -> Nat {
+    induction xs {
+        Empty => 0
+        Link(x,_,ih) => Choose(Nat,p(x),Succ(ih),0)
+    }
+}
+theorem linear_yes(T: Type, p: T -> Bool, x: T, xs: List<T>, h: Holds(p(x)))
+    -> linear(T,p,Link(T,x,xs)) == Succ(linear(T,p,xs)) {
+    choose_yes(Nat,p(x),Succ(linear(T,p,xs)),0,h)
+}
+theorem linear_no(T: Type, p: T -> Bool, x: T, xs: List<T>, h: Fails(p(x)))
+    -> linear(T,p,Link(T,x,xs)) == 0 {
+    choose_no(Nat,p(x),Succ(linear(T,p,xs)),0,h)
+}
+
+def take(T: Type, n: Nat) -> List<T> -> List<T> {
+    induction n {
+        Zero => fn(_) => Empty(T)
+        Succ(_, ih) => fn(xs) => induction xs {
+            Empty => Empty(T)
+            Link(x,ys,_) => Link(T,x,ih(ys))
+        }
+    }
+}
+def drop(T: Type, n: Nat) -> List<T> -> List<T> {
+    induction n {
+        Zero => fn(xs) => xs
+        Succ(_, ih) => fn(xs) => ih(tail(T,xs))
+    }
+}
+theorem drop_empty(T: Type, n: Nat) -> drop(T,n,Empty(T)) == Empty(T) {
+    induction n { Zero => refl Succ(_, ih) => ih }
+}
+theorem take_drop(T: Type, n: Nat) -> forall(xs: List<T>) ->
+    join(T,take(T,n,xs),drop(T,n,xs)) == xs {
+    induction n {
+        Zero => fn(_) => refl
+        Succ(k, ih) => fn(xs) => induction xs {
+            Empty => drop_empty(T,k)
+            Link(x,ys,_) => cong(Link(T,x),ih(ys))
+        }
+    }
+}
+theorem take_length(T: Type, n: Nat) -> forall(xs: List<T>) ->
+    Le(n,length(T,xs)) -> length(T,take(T,n,xs)) == n {
+    induction n {
+        Zero => fn(_,_) => refl
+        Succ(k, ih) => fn(xs) => induction xs {
+            Empty => fn(bad) => void(length(T,take(T,Succ(k),Empty(T))) == Succ(k),bad)
+            Link(_,ys,_) => fn(fit) => cong(Succ,ih(ys,fit))
+        }
+    }
+}
+
+// These obligations include the cases i=0 and i=length(xs).
+def Partition(T: Type, p: T -> Bool, xs: List<T>, i: Nat) -> Type {
+    And(Le(i,length(T,xs)),
+        And(All(T,fn(x) => Holds(p(x)),take(T,i,xs)),
+            All(T,fn(x) => Fails(p(x)),drop(T,i,xs))))
+}
+theorem fail_tail(T: Type, key: T -> Nat, p: T -> Bool, down: Down(T,key,p), xs: List<T>)
+    -> forall(x: T) -> Fails(p(x)) -> Chain(T,key,xs,key(x)) ->
+        All(T,fn(y) => Fails(p(y)),xs) {
+    induction xs {
+        Empty => fn(_,_,_) => refl
+        Link(z,_,ih) => fn(x,f,h) =>
+            let g = up_failure(T,key,p,down,x,z,fst(h),f);
+            pair(g,ih(z,g,snd(h)))
+    }
+}
+theorem extend_partition(T: Type, p: T -> Bool, x: T, xs: List<T>, i: Nat, t: Holds(p(x)),
+                         parts: Partition(T,p,xs,i)) -> Partition(T,p,Link(T,x,xs),Succ(i)) {
+    pair(fst(parts),pair(pair(t,fst(snd(parts))),snd(snd(parts))))
+}
+theorem linear_partition(T: Type, key: T -> Nat, p: T -> Bool, down: Down(T,key,p), xs: List<T>)
+    -> Sorted(T,key,xs) -> Partition(T,p,xs,linear(T,p,xs)) {
+    induction xs {
+        Empty => fn(_) => pair(refl,pair(refl,refl))
+        Link(x,ys,ih) => fn(h) => cases p(x) {
+            True(t) => rw(linear_yes(T,p,x,ys,t),
+                extend_partition(T,p,x,ys,linear(T,p,ys),t,ih(sorted_from(T,key,ys,key(x),snd(h)))))
+            False(f) => rw(linear_no(T,p,x,ys,f),
+                pair(refl,pair(refl,pair(f,fail_tail(T,key,p,down,ys,x,f,snd(h))))))
+        }
+    }
+}
+
+// Facts at an arbitrary decomposition into two lists and a pivot.
+theorem left_chain(T: Type, key: T -> Nat, l: List<T>, r: List<T>) ->
+    forall(t: Nat) -> Chain(T,key,join(T,l,r),t) -> Chain(T,key,l,t) {
+    induction l {
+        Empty => fn(_,_) => refl
+        Link(x,_,ih) => fn(_,h) => pair(fst(h),ih(key(x),snd(h)))
+    }
+}
+theorem right_sorted(T: Type, key: T -> Nat, l: List<T>, r: List<T>) ->
+    Sorted(T,key,join(T,l,r)) -> Sorted(T,key,r) {
+    induction l {
+        Empty => fn(h) => h
+        Link(x,ys,ih) => fn(h) => ih(sorted_from(T,key,join(T,ys,r),key(x),snd(h)))
+    }
+}
+theorem to_pivot(T: Type, key: T -> Nat, l: List<T>, x: T, r: List<T>) ->
+    forall(t: Nat) -> Chain(T,key,join(T,l,Link(T,x,r)),t) -> Le(t,key(x)) {
+    induction l {
+        Empty => fn(_,h) => fst(h)
+        Link(y,_,ih) => fn(t,h) => le_trans(t,key(y),key(x),fst(h),ih(key(y),snd(h)))
+    }
+}
+theorem linear_left(T: Type, p: T -> Bool, l: List<T>, x: T, r: List<T>, f: Fails(p(x))) ->
+    linear(T,p,join(T,l,Link(T,x,r))) == linear(T,p,l) {
+    induction l {
+        Empty => linear_no(T,p,x,r,f)
+        Link(y,_,ih) => cong(fn(i: Nat) => Choose(Nat,p(y),Succ(i),0),ih)
+    }
+}
+theorem linear_right(T: Type, key: T -> Nat, p: T -> Bool, down: Down(T,key,p),
+                     l: List<T>, x: T, r: List<T>, pass: Holds(p(x))) ->
+    Sorted(T,key,join(T,l,Link(T,x,r))) ->
+        linear(T,p,join(T,l,Link(T,x,r))) == Succ(length(T,l)) + linear(T,p,r) {
+    induction l {
+        Empty => fn(_) => linear_yes(T,p,x,r,pass)
+        Link(y,ys,ih) => fn(h) =>
+            let rest = join(T,ys,Link(T,x,r));
+            let yx = to_pivot(T,key,ys,x,r,key(y),snd(h));
+            trans(linear_yes(T,p,y,rest,down(y,x,yx,pass)),
+                  cong(Succ,ih(sorted_from(T,key,rest,key(y),snd(h)))))
+    }
+}

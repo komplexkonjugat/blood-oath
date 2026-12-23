@@ -1,0 +1,7 @@
+Package {
+    name: "oath_math"
+    version: "0.1.0-alpha.2"
+    entry: "oath.math.main"
+    caps: [.Env, .Fs, .Stdio]
+    deps: [Dep { name: "oath_kernel" }, Dep { name: "oath_proof" }]
+}

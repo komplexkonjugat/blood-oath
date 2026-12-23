@@ -1,6 +1,13 @@
 # Blood Oath design
 
-[Blood Oath](README.md) is a proposed agent-first extension of Blood with full dependent type theory and machine-checked proofs. This document describes the design, its assumptions, and the tests a first implementation should pass.
+[Blood Oath](README.md) adds two kinds of machine-checked evidence to Blood. This document distinguishes the [current implementation](docs/PROGRESS.md) from the long-term design for dependent types in Blood programs and verified compilation.
+
+| Commands | Consumer supplies | Current guarantee |
+|---|---|---|
+| `proof check`, `proof certify`, `proof replay` | Mathematical definitions and statements, from source or an exported specification on replay | `oath.core` checks every declaration of a pure dependent module. Universally quantified inputs have no machine-size bound. |
+| `prove`, `replay` | A Blood package, selected function and ordinary contracts | `oath.kernel` checks a Boolean goal. The finite verifier builds that goal from the supported acyclic BIR fragment with at most 32 input bits and confirms witnesses in Blood. |
+
+These are separate judgments. Neither establishes that executing a native binary implements a mathematical definition.
 
 ## Extending Blood
 
@@ -61,7 +68,39 @@ The core design needs to account for:
 - Structural and well-founded recursion for total logical computation.
 - Erasure of computationally irrelevant proofs, with a justification that erasure preserves observable behavior.
 
-The choice of calculus remains open. The [vector example](README.md#types-that-depend-on-values) gives a concrete test: check that appending vectors of lengths `n` and `m` produces a vector of length `n + m`, then separately prove that the elements appear in order.
+The [current rules](kernel/RULES.md#closed-dependent-terms) use a small intensional calculus. The [vector example](README.md#types-that-depend-on-values) checks that appending vectors of lengths `n` and `m` produces a vector of length `n + m`, then separately proves ordered traversal. The [source guide](docs/PROOFS.md) covers the pure mathematical language.
+
+### Mathematical source and evidence
+
+The separate `.proof` entry point preserves the ordinary Blood grammar. The
+[elaborator](proof/elaborate.blood) synthesizes types for uses of names,
+applications and projections. An expected type lets it check unannotated
+lambdas, pairs, `refl` and induction branches. Induction abstracts a motive
+from the expected type and uses the actual eliminator signature to determine
+the branch types. Rewriting produces ordinary path induction terms. None of
+these conveniences is a kernel rule.
+
+The consumer chooses the ordered declarations. Each transparent definition
+includes its value. Each theorem contributes its name and type, with an
+opaque value supplied separately as evidence. Later types and definitions
+may mention an earlier theorem, but conversion cannot inspect that theorem's
+body. A semicolon in a replay specification requires a proof in the matching
+slot; it cannot introduce an assumption. There is no axiom allowlist.
+
+Every `oath.core.check_module` starts over with the fixed signature and an
+empty prefix. Interning structurally equal syntax during export saves space.
+It confers no typing information: two uses of the same de Bruijn variable
+under different binders can have different types. The kernel checks each
+use in context. Conversion reduces weak heads and descends as required.
+Deterministic work limits can refuse a valid proof. A failed check is
+insufficient evidence for a claim or its negation.
+
+The library uses two explicit larger eliminators, `BoolElim1` and
+`ListElim1`, to construct small types and prove properties that quantify
+over small relations. The [fixed universe rules](kernel/RULES.md#intended-scope)
+avoid implicit level inference. Generalizing them requires reviewing the
+level syntax, conversion rules, evidence format and consistency argument
+together.
 
 ### Computation, ownership, and effects
 
@@ -106,13 +145,23 @@ A false precondition excludes an input. An error evaluating that precondition ca
 
 ## Trust boundaries
 
-The proof author and proof search tools are outside the trusted base. Users still need to review the contracts, the specifications they reference, and the build configuration. Malicious program source, dependencies, build scripts, and a compromised build machine are outside the threat model.
+The proof author and proof search tools are outside the trusted base. Users still need to review the contracts, the specifications they reference, and the build configuration. Both checks rely on correct execution of the checker itself, including the compiler, runtime and standard library it uses. There is no mechanized proof of this implementation's soundness or of the bootstrap toolchain.
 
-The initial checker must confirm that a certificate matches the function body, contract, compiler, model, and assumptions, then check every generated obligation. The resulting claim concerns the extracted BIR. It relies on faithful translation from source, correct interpretation of contracts, an accurate BIR model, a sound checker, and a build that acts on the checker's result.
+**Mathematical replay.** For an independently supplied `.ocs`, review the
+[fixed signature](kernel/core/signature.blood), [typing](kernel/core/check.blood),
+[conversion](kernel/core/convert.blood), [prefix management](kernel/core/module.blood)
+and [binary decoding](kernel/core/certificate.blood). The evidence producer
+can be wrong or malicious. A digest or cache entry never grants a judgment.
+When relying on a statement written in `.proof`, also check how imports,
+parsing and elaboration map the intended statement to its core representation.
+An error there could direct a correct proof to the wrong question. Standalone
+replay bypasses the mathematical frontend and the Blood compiler's BIR model.
 
-Initially we would also trust the proof obligation generator to cover every reachable path. If it skips a branch that traps, every proof it requests could still be valid.
+**Finite verification.** The checker must confirm that a certificate matches the function body, contract, compiler, model, and assumptions, then check every generated obligation. The resulting claim concerns the extracted BIR. It relies on faithful translation from source, correct interpretation of contracts, an accurate BIR model, a sound checker, and a build that acts on the checker's result.
 
-The goal is to remove that assumption. Given **both the original BIR and the certificate**, the checker should use the formal semantics of BIR to verify path coverage independently. [Rattle's MIR certificates](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/logic/checker/src/Function.antt#L248-L276) illustrate one approach.
+This includes trusting the proof obligation generator to cover every reachable path. If it skips a branch that traps, every proof it requests could still be valid. The verifier is not a sandbox for running hostile Blood packages or build scripts.
+
+The goal is to remove that assumption. Given **both the original BIR and the certificate**, the checker should use the formal semantics of BIR to verify path coverage independently. The [proposed refinement contract](docs/BRIDGE.md) gives a first target, required evidence and rejection criteria. This connection is future work.
 
 For `midpoint`, an agent could state a theorem in the dependent core about executing the exact BIR of the function. The agent can reason about the average using mathematical integers, but it must also prove that each intermediate result in the actual `u8` computation fits. The kernel checks the resulting proof.
 
@@ -161,9 +210,10 @@ The foundations and compiler experiments can proceed in parallel. The midpoint e
 
 ### Foundations
 
-- [ ] Specify typing, computation, and equality rules for a small dependent core.
-- [ ] Check a length-indexed `append` independently of the tool that generated its proof. Reject an incorrect length claim.
-- [ ] Demonstrate that replay needs no agent or proof search and that unrestricted Blood recursion cannot enter type checking as logical computation.
+- [x] Specify [typing, computation, and equality rules](kernel/RULES.md#closed-dependent-terms) for a small dependent core.
+- [x] Check a length-indexed `append` independently of the tool that generated its proof. Reject an incorrect length claim.
+- [x] Demonstrate that replay needs no agent or proof search and that unrestricted Blood recursion cannot enter type checking as logical computation.
+- [x] Check [stable sorting, binary search and indexed lookup](docs/PROOFS.md#following-the-sorting-proof) over arbitrary finite lists.
 
 ### Midpoint verification
 
@@ -177,25 +227,29 @@ The [README example](README.md#a-midpoint-for-binary-search) has **32,640** pair
 
 Returning `lo` gives the exact midpoint only for the 255 intervals containing a single index.
 
-- [ ] Prove termination, safe contract evaluation, absence of traps, and the stated postconditions for all three zero-failure cases.
-- [ ] Produce a replayable counterexample for each of the other three cases.
-- [ ] With `requires lo < hi && hi - lo == 1`, accept a valid proof that returning `lo` meets both postconditions. Reject that certificate for the original `lo < hi` contract.
-- [ ] Under the narrower contract, refute a caller that unconditionally evaluates `midpoint(200, 250)`. Identify the failed precondition at the call site.
-- [ ] Report the contract, assumptions, compiler version, and verification model used for each verdict.
+- [x] Prove termination, safe contract evaluation, absence of traps, and the stated postconditions for all three zero-failure cases.
+- [x] Produce a replayable counterexample for each of the other three cases.
+- [x] With `requires lo < hi && hi - lo == 1`, accept a valid proof that returning `lo` meets both postconditions. Reject that certificate for the original `lo < hi` contract.
+- [x] Under the narrower contract, refute a caller that unconditionally evaluates `midpoint(200, 250)`. Identify the failed precondition at the call site.
+- [x] Report the linked contracts, assumptions, compiler version, and verification model for each compiled target.
 
 ### Tests of the verifier
 
-- [ ] Compile existing Blood packages unchanged, including functions outside the verified subset.
-- [ ] Add `@oath` without changing execution. Check that `midpoint(250, 200)` still traps for an ordinary caller and refutes a caller that promises to avoid traps.
-- [ ] Refute `broken()` even though it has no successful returns.
-- [ ] Refute the safe midpoint implementation if its postcondition overflows while computing `(lo + hi) / 2` in `u8`.
-- [ ] Reject a certificate for a different function body or a weaker contract, such as a range-only proof when the exact midpoint is required.
-- [ ] Reject corrupted certificates and certificates missing a required proof.
-- [ ] Reject proofs with holes, locally declared axioms, or axioms outside the build's declared assumptions.
-- [ ] Require a package to opt into an axiom used by a dependency. Report it when allowed and reject the cached proof if the package later withdraws permission.
-- [ ] Reject a specification that reaches a proof-only definition through an imported module.
-- [ ] Detect contradictory preconditions such as `lo < hi && hi <= lo`. Flag the proof as vacuous and withhold `Proved`.
-- [ ] Return `Unknown` for unsupported operations and exhausted proof budgets. Keep all required targets in the report.
+- [x] Compile existing Blood packages unchanged, including functions outside the verified subset.
+- [x] Add `@oath` without changing execution. Check that `midpoint(250, 200)` still traps for an ordinary caller and refutes a caller that promises to avoid traps.
+- [x] Refute `broken()` even though it has no successful returns.
+- [x] Refute the safe midpoint implementation if its postcondition overflows while computing `(lo + hi) / 2` in `u8`.
+- [x] Reject a certificate for a different function body or a weaker contract, such as a range-only proof when the exact midpoint is required.
+- [x] Reject corrupted certificates and certificates missing a required proof.
+- [x] Reject proofs with holes and all attempts to introduce user axioms.
+- [x] Detect contradictory preconditions such as `lo < hi && hi <= lo`. Flag the proof as vacuous and withhold `Proved`.
+- [x] Return `Unknown` for unsupported operations and exhausted proof budgets. Keep all required targets in the report.
+
+If future releases allow external axioms, a dependency using one must require
+explicit package consent. Report every such assumption and invalidate cached
+evidence if consent is withdrawn. If ordinary Blood gains proof-only imports,
+reject contracts that reach hidden definitions through those imports. Today
+ordinary Blood contracts have no access to the `.proof` module system.
 
 ## Open research questions
 

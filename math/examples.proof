@@ -1,0 +1,23 @@
+import index
+
+// Two records share key 2 but have different payloads. The matching
+// subsequence must remain in input order across the intervening key.
+def Record -> Type { And(Nat,Nat) }
+def row(k: Nat, v: Nat) -> Record { pair(k,v) }
+def field(r: Record) -> Nat { fst(r) }
+def records -> List<Record> {
+    Link(Record,row(2,7),Link(Record,row(1,5),single(Record,row(2,8))))
+}
+def expected_rows -> List<Record> {
+    Link(Record,row(2,7),single(Record,row(2,8)))
+}
+theorem duplicates -> lookup(Record,build_index(Record,records,field),2) == expected_rows {
+    rw(lookup_build_index(Record,records,field,2),refl)
+}
+theorem duplicates_insertion -> lookup(Record,insertion_index(Record,records,field),2) == expected_rows {
+    trans(index_substitution(Record,records,field,2),duplicates)
+}
+theorem missing -> lookup(Record,build_index(Record,records,field),0) == Empty(Record) {
+    rw(lookup_build_index(Record,records,field,0),refl)
+}
+theorem empty_index -> lookup(Record,build_index(Record,Empty(Record),field),2) == Empty(Record) { refl }

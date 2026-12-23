@@ -1,0 +1,81 @@
+import ties
+
+// Each faulty definition is total. The observed result is a checked
+// computation; supplying the required result instead leads to Void.
+def value_key(x: Nat) -> Nat { x }
+def twins -> List<Nat> { Link(Nat,1,single(Nat,1)) }
+
+// 1. Set insertion silently coalesces equal keys.
+def set_insert(x: Nat, xs: List<Nat>) -> List<Nat> {
+    induction xs {
+        Empty => single(Nat,x)
+        Link(y,ys,ih) => Choose(List<Nat>,same(x,y),Link(Nat,y,ys),
+            Choose(List<Nat>,lt(x,y),Link(Nat,x,Link(Nat,y,ys)),Link(Nat,y,ih)))
+    }
+}
+def set_sort(xs: List<Nat>) -> List<Nat> {
+    induction xs { Empty => Empty(Nat) Link(x,_,ih) => set_insert(x,ih) }
+}
+def copies(xs: List<Nat>) -> Nat { count(Nat,same(1),xs) }
+def multiplicity -> Type { copies(set_sort(twins)) == copies(twins) }
+theorem actual_multiplicity -> copies(set_sort(twins)) == 1 { refl }
+theorem refute_multiplicity(h: multiplicity) -> Void { cong(le(2),h) }
+
+// 2. Inserting a record from the left with strict < reverses equal keys.
+def late_insert(T: Type, key: T -> Nat, x: T, xs: List<T>) -> List<T> {
+    induction xs {
+        Empty => single(T,x)
+        Link(y,ys,ih) =>
+            Choose(List<T>,lt(key(x),key(y)),Link(T,x,Link(T,y,ys)),Link(T,y,ih))
+    }
+}
+def late_sort(T: Type, key: T -> Nat, xs: List<T>) -> List<T> {
+    induction xs { Empty => Empty(T) Link(x,_,ih) => late_insert(T,key,x,ih) }
+}
+def reversed -> List<Nat> { Link(Nat,2,single(Nat,1)) }
+def late_bucket -> List<Nat> { bucket(Nat,flat_key,0,late_sort(Nat,flat_key,payloads)) }
+def insertion_ties -> Type { late_bucket == bucket(Nat,flat_key,0,payloads) }
+theorem actual_insertion_ties -> late_bucket == reversed { refl }
+theorem refute_insertion_ties(h: insertion_ties) -> Void {
+    cong(fn(xs: List<Nat>) => le(head_or(Nat,0,xs),1),h)
+}
+
+// 3. Sorted and of the right length, but fabricates a zero for each input.
+def fabricate(xs: List<Nat>) -> List<Nat> {
+    induction xs { Empty => Empty(Nat) Link(_,_,ih) => Link(Nat,0,ih) }
+}
+def injected -> Type { copies(fabricate(payloads)) == copies(payloads) }
+theorem actual_injected -> copies(fabricate(payloads)) == 0 { refl }
+theorem refute_injected(h: injected) -> Void { cong(le(1),h) }
+theorem fabrication_is_sorted -> Sorted(Nat,value_key,fabricate(payloads)) {
+    pair(refl,pair(refl,refl))
+}
+theorem fabrication_keeps_length -> length(Nat,fabricate(payloads)) == length(Nat,payloads) { refl }
+theorem fabrication_is_no_permutation(p: Permutation(Nat,payloads,fabricate(payloads))) -> Void {
+    refute_injected(symm(permutation_count(Nat,payloads,fabricate(payloads),p,same(1))))
+}
+
+// 4. Forget the unconsumed right run when the left run is empty.
+def lose_run(xs: List<Nat>) -> List<Nat> -> List<Nat> {
+    induction xs {
+        Empty => fn(_) => Empty(Nat)
+        Link(x,us,outer) => fn(ys) => induction ys {
+            Empty => Link(Nat,x,us)
+            Link(y,vs,inner) => Choose(List<Nat>,le(x,y),
+                Link(Nat,x,outer(Link(Nat,y,vs))),Link(Nat,y,inner))
+        }
+    }
+}
+def lost_length -> Nat { length(Nat,lose_run(single(Nat,1),single(Nat,2))) }
+def merge_length -> Type { lost_length == length(Nat,payloads) }
+theorem actual_merge_length -> lost_length == 1 { refl }
+theorem refute_merge_length(h: merge_length) -> Void { cong(le(2),h) }
+
+// Reversing the argument order of merge prefers the newer run on ties.
+def right_first(T: Type, key: T -> Nat, xs: List<T>, ys: List<T>) -> List<T> {
+    merge(T,key,ys,xs)
+}
+def wrong_run -> List<Nat> { right_first(Nat,flat_key,single(Nat,1),single(Nat,2)) }
+def merge_ties -> Type { bucket(Nat,flat_key,0,wrong_run) == bucket(Nat,flat_key,0,payloads) }
+theorem actual_merge_ties -> bucket(Nat,flat_key,0,wrong_run) == reversed { refl }
+theorem refute_merge_ties(h: merge_ties) -> Void { refute_insertion_ties(h) }

@@ -1,0 +1,122 @@
+/// Derived operations on identity types and dependent pairs. They emit
+/// ordinary terms of the fixed signature, with every motive explicit.
+namespace oath.proof
+
+@derive(Copy)
+struct Path { carrier: u32, left: u32, right: u32, proof: u32 }
+
+fn Elab.path(mut e: Elab, tree: Syntax, id: u64) -> Path fails { Diagnostic, oath.core.Refusal } {
+    let p = e.lower(tree, id, .None)?
+    let xs = e.family(tree.nodes[id].at, p.ty, .Id, 3)?
+    Path { carrier: xs[0], left: xs[1], right: xs[2], proof: p.term }
+}
+
+/// `fiber` is a type in the context extended with y:A. For p:x=y and
+/// base:fiber[x], use J with motive λ y. λ (_:x=y). fiber[y].
+fn Elab.transport(mut e: Elab, p: Path, fiber: u32, base: u32) -> Typed fails { oath.core.Refusal } {
+    let a = e.lift(p.carrier, 1)?
+    let x = e.lift(p.left, 1)?
+    let y = e.k.emit(.Var(0))?
+    let domain = e.builtin(.Id, [a, x, y])?
+    let body = e.lift(fiber, 1)?
+    let inner = e.k.emit(.Lam { domain, body })?
+    let motive = e.k.emit(.Lam { domain: p.carrier, body: inner })?
+    let term = e.builtin(.IdElim, [p.carrier, p.left, motive, base, p.right, p.proof])?
+    Typed { term, ty: e.subst(fiber, p.right)? }
+}
+
+fn Elab.symmetry(mut e: Elab, p: Path) -> Typed fails { oath.core.Refusal } {
+    let a = e.lift(p.carrier, 1)?
+    let x = e.lift(p.left, 1)?
+    let y = e.k.emit(.Var(0))?
+    let fiber = e.builtin(.Id, [a, y, x])?
+    let base = e.builtin(.Refl, [p.carrier, p.left])?
+    e.transport(p, fiber, base)?
+}
+
+priv fn Elab.congruence(mut e: Elab, at: Position, f: Typed, p: Path) -> Typed fails { Diagnostic, oath.core.Refusal } {
+    let pi = e.function(at, f.ty)?
+    e.convert(at, pi.domain, p.carrier)?
+    let output = e.subst(pi.body, p.left)?
+    e.small(at, output)?
+    let b = e.lift(output, 1)?
+    // For a dependent result, the two images need explicit transport.
+    try { e.k.equal(b, pi.body, 0)? } catch {
+        oath.core.Refusal.TypeMismatch => fail e.issue(at, "cong", "dependent codomain; use `rewrite` or `IdElim`", .None, .Some(f.ty))
+        _ => ?
+    }
+    let fx = e.call(f.term, p.left)?
+    let start = e.builtin(.Refl, [output, fx])?
+    let x = e.lift(fx, 1)?
+    let g = e.lift(f.term, 1)?
+    let y = e.k.emit(.Var(0))?
+    let fy = e.call(g, y)?
+    let fiber = e.builtin(.Id, [b, x, fy])?
+    e.transport(p, fiber, start)?
+}
+
+fn Elab.path_form(mut e: Elab, tree: Syntax, at: Position, name: str, args: Vec<u64>) -> Typed
+    fails { Diagnostic, oath.core.Refusal }
+{
+    let arity = if name == "symm" { 1u64 } else if name == "rewrite" { 3u64 } else { 2u64 }
+    if args.len() != arity && !(name == "trans" && args.len() > 2) {
+        fail e.issue(at, "arity", "`$name` expects $arity arguments", .None, .None)
+    }
+    if name == "cong" {
+        let f = e.lower(tree, args[0], .None)?
+        let p = e.path(tree, args[1])?
+        return e.congruence(at, f, p)?
+    }
+    let p = e.path(tree, args[0])?
+    if name == "symm" { return e.symmetry(p)? }
+    let y = e.k.emit(.Var(0))?
+    if name == "rewrite" {
+        let universe = e.k.emit(.Universe(0))?
+        let function = e.k.emit(.Pi { domain: p.carrier, body: universe })?
+        let family = e.lower(tree, args[1], .Some(function))?
+        let at_x = e.call(family.term, p.left)?
+        let ty = e.beta(at_x, 0)?
+        let base = e.lower(tree, args[2], .Some(ty))?
+        let f = e.lift(family.term, 1)?
+        let app = e.call(f, y)?
+        let fiber = e.beta(app, 0)?
+        return e.transport(p, fiber, base.term)?
+    }
+    let a = e.lift(p.carrier, 1)?
+    let x = e.lift(p.left, 1)?
+    let fiber = e.builtin(.Id, [a, x, y])?
+    let result = Typed { term: p.proof, ty: e.builtin(.Id, [p.carrier, p.left, p.right])? }
+    let endpoint = p.right
+    for i in 1..args.len() {
+        let q = e.path(tree, args[i])?
+        e.convert(at, q.carrier, p.carrier)?
+        e.convert(tree.nodes[args[i]].at, q.left, endpoint)?
+        result = e.transport(q, fiber, result.term)?
+        endpoint = q.right
+    }
+    result
+}
+
+fn Elab.pair_form(mut e: Elab, tree: Syntax, at: Position, name: str, args: Vec<u64>, goal: Option<u32>) -> Typed
+    fails { Diagnostic, oath.core.Refusal }
+{
+    let arity = if name == "pair" { 2u64 } else { 1u64 }
+    if args.len() != arity { fail e.issue(at, "arity", "`$name` expects $arity arguments", goal, .None) }
+    if name == "pair" {
+        let ty = goal ?? fail e.issue(at, "goal", "`pair` needs an expected Sigma type", .None, .None)
+        let args_ty = e.family(at, ty, .Sigma, 2)?
+        let x = e.lower(tree, args[0], .Some(args_ty[0]))?
+        let bx = e.call(args_ty[1], x.term)?
+        let required = e.beta(bx, 0)?
+        let y = e.lower(tree, args[1], .Some(required))?
+        let term = e.builtin(.Pair, [args_ty[0], args_ty[1], x.term, y.term])?
+        return Typed { term, ty }
+    }
+    let p = e.lower(tree, args[0], .None)?
+    let params = e.family(at, p.ty, .Sigma, 2)?
+    let first = e.builtin(.First, [params[0], params[1], p.term])?
+    if name == "fst" { return Typed { term: first, ty: params[0] } }
+    let term = e.builtin(.Second, [params[0], params[1], p.term])?
+    let ty = e.call(params[1], first)?
+    Typed { term, ty: e.beta(ty, 0)? }
+}

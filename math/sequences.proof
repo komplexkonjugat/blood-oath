@@ -1,0 +1,133 @@
+import order
+
+def single(T: Type, x: T) -> List<T> { Link(T,x,Empty(T)) }
+def length(T: Type, xs: List<T>) -> Nat {
+    induction xs { Empty => 0 Link(_, _, n) => Succ(n) }
+}
+def join(T: Type, xs: List<T>, ys: List<T>) -> List<T> {
+    induction xs { Empty => ys Link(x, _, zs) => Link(T,x,zs) }
+}
+def is_empty(T: Type, xs: List<T>) -> Bool {
+    induction xs { Empty => True Link(_, _, _) => False }
+}
+def head_or(T: Type, d: T, xs: List<T>) -> T {
+    induction xs { Empty => d Link(x, _, _) => x }
+}
+def tail(T: Type, xs: List<T>) -> List<T> {
+    induction xs { Empty => Empty(T) Link(_, ys, _) => ys }
+}
+theorem empty_yes(T: Type, xs: List<T>) -> Holds(is_empty(T,xs)) -> xs == Empty(T) {
+    induction xs {
+        Empty => fn(_) => refl
+        Link(x, ys, _) => fn(h) => void(Link(T,x,ys) == Empty(T), h)
+    }
+}
+theorem nonempty(T: Type, x: T, xs: List<T>, bad: Link(T,x,xs) == Empty(T)) -> Void {
+    cong(is_empty(T), bad)
+}
+theorem join_empty(T: Type, xs: List<T>) -> join(T,xs,Empty(T)) == xs {
+    induction xs { Empty => refl Link(x, _, ih) => cong(Link(T,x),ih) }
+}
+theorem join_assoc(T: Type, xs: List<T>, ys: List<T>, zs: List<T>)
+    -> join(T,join(T,xs,ys),zs) == join(T,xs,join(T,ys,zs)) {
+    induction xs { Empty => refl Link(x, _, ih) => cong(Link(T,x),ih) }
+}
+theorem length_join(T: Type, xs: List<T>, ys: List<T>)
+    -> length(T,join(T,xs,ys)) == length(T,xs) + length(T,ys) {
+    induction xs { Empty => refl Link(_, _, ih) => cong(Succ,ih) }
+}
+
+def filter(T: Type, p: T -> Bool, xs: List<T>) -> List<T> {
+    induction xs {
+        Empty => Empty(T)
+        Link(x, _, ys) => Choose(List<T>,p(x),Link(T,x,ys),ys)
+    }
+}
+theorem keep(T: Type, p: T -> Bool, x: T, xs: List<T>, h: Holds(p(x)))
+    -> filter(T,p,Link(T,x,xs)) == Link(T,x,filter(T,p,xs)) {
+    let ys = filter(T,p,xs);
+    choose_yes(List<T>,p(x),Link(T,x,ys),ys,h)
+}
+theorem skip(T: Type, p: T -> Bool, x: T, xs: List<T>, h: Fails(p(x)))
+    -> filter(T,p,Link(T,x,xs)) == filter(T,p,xs) {
+    let ys = filter(T,p,xs);
+    choose_no(List<T>,p(x),Link(T,x,ys),ys,h)
+}
+theorem filter_join(T: Type, p: T -> Bool, xs: List<T>, ys: List<T>)
+    -> filter(T,p,join(T,xs,ys)) == join(T,filter(T,p,xs),filter(T,p,ys)) {
+    induction xs {
+        Empty => refl
+        Link(x, zs, ih) => cases p(x) {
+            True(h) => rw(keep(T,p,x,zs,h), trans(keep(T,p,x,join(T,zs,ys),h), cong(Link(T,x),ih)))
+            False(h) => rw(skip(T,p,x,zs,h), trans(skip(T,p,x,join(T,zs,ys),h), ih))
+        }
+    }
+}
+
+// All is a type computed by list induction. Its witnesses contain one
+// proof per element, in input order. The empty case is inhabited by refl.
+def All(T: Type, P: T -> Type, xs: List<T>) -> Type {
+    induction xs { Empty => Unit Link(x, _, ih) => And(P(x),ih) }
+}
+theorem all_join(T: Type, P: T -> Type, xs: List<T>, ys: List<T>)
+    -> All(T,P,xs) -> All(T,P,ys) -> All(T,P,join(T,xs,ys)) {
+    induction xs {
+        Empty => fn(_, h) => h
+        Link(_, _, ih) => fn(a,b) => pair(fst(a), ih(snd(a),b))
+    }
+}
+
+// Chain(xs,t) starts with t <= key(head), then continues from that key.
+// Thus every adjacent pair is ordered; transitivity gives every later pair.
+def Chain(T: Type, key: T -> Nat, xs: List<T>) -> Nat -> Type {
+    induction xs {
+        Empty => fn(_) => Unit
+        Link(x, _, ih) => fn(t) => And(Le(t,key(x)),ih(key(x)))
+    }
+}
+def Sorted(T: Type, key: T -> Nat, xs: List<T>) -> Type { Chain(T,key,xs,0) }
+theorem lower_chain(T: Type, key: T -> Nat, xs: List<T>, a: Nat, b: Nat, ab: Le(a,b))
+    -> Chain(T,key,xs,b) -> Chain(T,key,xs,a) {
+    induction xs {
+        Empty => fn(_) => refl
+        Link(x, _, _) => fn(h) => pair(le_trans(a,b,key(x),ab,fst(h)),snd(h))
+    }
+}
+theorem sorted_from(T: Type, key: T -> Nat, xs: List<T>, t: Nat)
+    -> Chain(T,key,xs,t) -> Sorted(T,key,xs) { lower_chain(T,key,xs,0,t,refl) }
+
+theorem all_above(T: Type, key: T -> Nat, xs: List<T>)
+    -> forall(t: Nat) -> Chain(T,key,xs,t) -> All(T,fn(x) => Le(t,key(x)),xs) {
+    induction xs {
+        Empty => fn(_, _) => refl
+        Link(y, ys, ih) => fn(t, h) => pair(fst(h), ih(t,lower_chain(T,key,ys,t,key(y),fst(h),snd(h))))
+    }
+}
+
+def at_key(T: Type, key: T -> Nat, q: Nat, x: T) -> Bool { same(key(x),q) }
+def bucket(T: Type, key: T -> Nat, q: Nat, xs: List<T>) -> List<T> {
+    filter(T,at_key(T,key,q),xs)
+}
+def Stable(T: Type, key: T -> Nat, input: List<T>, output: List<T>) -> Type {
+    forall(q: Nat) -> bucket(T,key,q,output) == bucket(T,key,q,input)
+}
+theorem bucket_yes(T: Type, key: T -> Nat, q: Nat, x: T, xs: List<T>, h: Holds(same(key(x),q)))
+    -> bucket(T,key,q,Link(T,x,xs)) == Link(T,x,bucket(T,key,q,xs)) {
+    keep(T,at_key(T,key,q),x,xs,h)
+}
+theorem bucket_no(T: Type, key: T -> Nat, q: Nat, x: T, xs: List<T>, h: Fails(same(key(x),q)))
+    -> bucket(T,key,q,Link(T,x,xs)) == bucket(T,key,q,xs) {
+    skip(T,at_key(T,key,q),x,xs,h)
+}
+theorem no_same(a: Nat, b: Nat, h: Lt(b,a)) -> Fails(same(a,b)) {
+    cong(fn(t: Bool) => both(t,le(b,a)), fail_le(a,b,h))
+}
+theorem bucket_below(T: Type, key: T -> Nat, q: Nat, xs: List<T>)
+    -> forall(t: Nat) -> Lt(q,t) -> Chain(T,key,xs,t) -> bucket(T,key,q,xs) == Empty(T) {
+    induction xs {
+        Empty => fn(_, _, _) => refl
+        Link(x, ys, ih) => fn(t, qt, h) =>
+            let qx = le_trans(Succ(q),t,key(x),qt,fst(h));
+            trans(bucket_no(T,key,q,x,ys,no_same(key(x),q,qx)), ih(key(x),qx,snd(h)))
+    }
+}

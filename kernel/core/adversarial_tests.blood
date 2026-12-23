@@ -1,0 +1,180 @@
+/// Construct the raw graphs without using the mathematical front end.
+/// In particular, an unused branch must type-check even when the chosen
+/// branch would reduce to a perfectly good value of the claimed type.
+namespace oath.core
+
+test "universe levels cannot be hidden behind Pi, Sigma or identity formation" {
+    let small = Terms { nodes: [.Universe(0)] }
+    let large = Terms { nodes: [.Universe(1)] }
+    for level in [0u32,1u32,2u32,31u32] {
+        let u = Terms { nodes: [.Universe(level)] }
+        assert (try check(u,u)) is .Err(.TypeMismatch)
+    }
+    let g = Terms {}
+    let u = g.add(.Universe(0))
+    let n = g.add(.Const(.Nat))
+    let x = g.add(.Var(0))
+    let _ = g.pi([u],x)
+    check(large,g)?
+    assert (try check(small,g)) is .Err(.TypeMismatch)
+    let _ = g.pi([n],u)
+    check(large,g)?
+    assert (try check(small,g)) is .Err(.TypeMismatch)
+    let sigma = g.add(.Const(.Sigma))
+    let id = g.add(.Const(.Id))
+    let big_domain = g.lam([u],x)
+    let big_range = g.lam([n],u)
+    let _ = g.apply(sigma,[u,big_domain])
+    assert (try check(small,g)) is .Err(.TypeMismatch)
+    let _ = g.apply(sigma,[n,big_range])
+    assert (try check(small,g)) is .Err(.TypeMismatch)
+    let _ = g.apply(id,[u,n,n])
+    assert (try check(small,g)) is .Err(.TypeMismatch)
+}
+
+test "Boolean and list case rules check both branches and the motive level" {
+    let small = Terms { nodes: [.Universe(0)] }
+    let g = Terms {}
+    let u = g.add(.Universe(0))
+    let n = g.add(.Const(.Nat))
+    let z = g.add(.Const(.Zero))
+    let b = g.add(.Const(.Bool))
+    let t = g.add(.Const(.True))
+    let family = g.lam([b],u)
+    let big = g.add(.Const(.BoolElim1))
+    let basic = g.add(.Const(.BoolElim))
+    let _ = g.apply(big,[family,n,b,t])
+    check(small,g)?
+    let _ = g.apply(big,[family,n,z,t])
+    assert (try check(small,g)) is .Err(.TypeMismatch)
+    let _ = g.apply(basic,[family,n,b,t])
+    assert (try check(small,g)) is .Err(.TypeMismatch)
+    let list = g.add(.Const(.List))
+    let empty = g.add(.Const(.Empty))
+    let list_n = g.apply(list,[n])
+    let nil = g.apply(empty,[n])
+    let pred = g.lam([list_n],u)
+    let step = g.lam([n,list_n,u],n)
+    let invalid = g.lam([n,list_n,u],z)
+    let large_rec = g.add(.Const(.ListElim1))
+    let small_rec = g.add(.Const(.ListElim))
+    let _ = g.apply(large_rec,[n,pred,n,step,nil])
+    check(small,g)?
+    let _ = g.apply(large_rec,[n,pred,n,invalid,nil])
+    assert (try check(small,g)) is .Err(.TypeMismatch)
+    let _ = g.apply(large_rec,[n,pred,z,step,nil])
+    assert (try check(small,g)) is .Err(.TypeMismatch)
+    let _ = g.apply(small_rec,[n,pred,n,step,nil])
+    assert (try check(small,g)) is .Err(.TypeMismatch)
+}
+
+test "path induction rejects a fixed endpoint motive and a large motive even at refl" {
+    let g = Terms {}
+    let n = g.add(.Const(.Nat))
+    let z = g.add(.Const(.Zero))
+    let u = g.add(.Universe(0))
+    let y = g.add(.Var(0))
+    let eq = g.add(.Const(.Id))
+    let refl = g.add(.Const(.Refl))
+    let j = g.add(.Const(.IdElim))
+    let path = g.apply(eq,[n,z,y])
+    let loop_ty = g.apply(eq,[n,z,z])
+    let proof = g.apply(refl,[n,z])
+    let valid = g.lam([n,path],n)
+    let fixed = g.lam([n,loop_ty],n)
+    let big = g.lam([n,path],u)
+    let nat = Terms { nodes: [.Const(.Nat)] }
+    let _ = g.apply(j,[n,z,valid,z,z,proof])
+    check(nat,g)?
+    let _ = g.apply(j,[n,z,fixed,z,z,proof])
+    assert (try check(nat,g)) is .Err(.TypeMismatch)
+    let _ = g.apply(j,[n,z,big,n,z,proof])
+    assert (try check(Terms { nodes: [.Universe(0)] },g)) is .Err(.TypeMismatch)
+}
+
+test "NatElim and VecElim reject otherwise well formed level one motives" {
+    let g = Terms {}
+    let n = g.add(.Const(.Nat))
+    let z = g.add(.Const(.Zero))
+    let u = g.add(.Universe(0))
+    let i = g.add(.Var(0))
+    let j = g.add(.Var(1))
+    let nrec = g.add(.Const(.NatElim))
+    let pred = g.lam([n],u)
+    let step = g.lam([n,u],i)
+    let _ = g.apply(nrec,[pred,n,step,z])
+    let small = Terms { nodes: [.Universe(0)] }
+    assert (try check(small,g)) is .Err(.TypeMismatch)
+    let vrec = g.add(.Const(.VecElim))
+    let vector = g.add(.Const(.Vector))
+    let nil = g.add(.Const(.Nil))
+    let empty = g.apply(nil,[n])
+    let vi = g.apply(vector,[n,i])
+    let vj = g.apply(vector,[n,j])
+    let motive = g.lam([n,vi],u)
+    let cons = g.lam([n,n,vj,u],i)
+    let _ = g.apply(vrec,[n,motive,n,cons,z,empty])
+    assert (try check(small,g)) is .Err(.TypeMismatch)
+}
+
+test "shared syntax must be typed anew under different binder types and depths" {
+    let nat = Terms { nodes: [.Const(.Nat)] }
+    let g = Terms {}
+    let n = g.add(.Const(.Nat))
+    let b = g.add(.Const(.Bool))
+    let z = g.add(.Const(.Zero))
+    let succ = g.add(.Const(.Succ))
+    let var0 = g.add(.Var(0))
+    let var1 = g.add(.Var(1))
+    let nn = g.pi([n],n)
+    let bn = g.pi([b],n)
+    let bb = g.pi([b],b)
+    let test_both = g.lam([nn,bb],z)
+    let id_n = g.lam([n],var0)
+    let id_b = g.lam([b],var0)
+    let _ = g.apply(test_both,[id_n,id_b])
+    check(nat,g)?
+    // Both lambdas share the *same* Succ #0 node. Only the first is typed.
+    let applied = g.apply(succ,[var0])
+    let good = g.lam([n],applied)
+    let bad = g.lam([b],applied)
+    let ignore = g.lam([nn,bn],z)
+    let _ = g.apply(ignore,[good,bad])
+    assert (try check(nat,g)) is .Err(.TypeMismatch)
+    // #1 is bound in the first occurrence but escapes in the second.
+    let nnn = g.pi([n,n],n)
+    let deep = g.lam([n,n],var1)
+    let shallow = g.lam([n],var1)
+    let consume = g.lam([nnn,nn],z)
+    let _ = g.apply(consume,[deep,shallow])
+    assert (try check(nat,g)) is .Err(.Unbound)
+}
+
+priv fn rejected_after_decode(m: Module, bytes: [u8]) -> bool fails { BadFrame } {
+    try { let _ = replay_module(m,bytes)?; false } catch {
+        Rejection { .. } => true
+        _ => ?
+    }
+}
+
+test "recomputed matching digests cannot hide bad edges outside the root" {
+    let valid = Terms { nodes: [.Const(.Zero)] }
+    let statement = Terms { nodes: [.Const(.Nat)] }
+    for node in [Node.Global(0),Node.Global(std.u32.MAX),Node.App { callee: 0, argument: 0 },
+                 Node.Pi { domain: 0, body: 1 },Node.Lam { domain: 1, body: 0 },
+                 Node.Universe(32),Node.Var(std.u32.MAX)] {
+        let m = Module { entries: [Declaration { name: "test", statement: statement.clone() }] }
+        let invalid = Terms { nodes: [node,.Const(.Zero)] }
+        let bytes = m.certificate([invalid.clone()])?
+        assert rejected_after_decode(m,bytes.view_of())?
+        m.entries[0].statement.nodes = [node,.Const(.Nat)]
+        let spec = m.encode()?
+        let decoded = decode_module(spec.view_of())?
+        let matching = m.certificate([valid.clone()])?
+        assert rejected_after_decode(decoded,matching.view_of())?
+        m.entries[0].statement = statement.clone()
+        m.entries[0].definition = .Some(invalid)
+        let as_def = m.certificate([])?
+        assert rejected_after_decode(m,as_def.view_of())?
+    }
+}

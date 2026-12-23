@@ -1,0 +1,103 @@
+/// A checked prefix contains closed types and, for transparent definitions,
+/// closed values. Only check_module can establish a module judgment. It
+/// never takes an arena, a context, or a previously checked prefix as input.
+namespace oath.core
+
+pub const MAX_DECLARATIONS: u64 = 512
+pub const MAX_MODULE_NODES: u64 = 32768
+pub const MAX_LABEL: u64 = 64
+pub const MODULE_FUEL: u64 = 2000000
+
+@derive(Copy)
+struct Binding { ty: u32, value: Option<u32> = .None }
+
+/// A missing definition means exactly one proof is required from the
+/// separate evidence stream. It never authorizes an assumption.
+@derive(bind.Pack)
+pub struct Declaration {
+    name: str
+    statement: Terms
+    definition: Option<Terms> = .None
+}
+
+@derive(bind.Pack)
+pub struct Module { entries: Vec<Declaration> = [] }
+
+@derive(Copy)
+pub struct Rejection { slot: u64, reason: Refusal }
+
+/// Work actually charged and the maximum live term count. Neither field
+/// is an input to a checking judgment or part of the evidence format.
+@derive(Copy, Eq)
+pub struct Usage { fuel: u64 = 0, peak_nodes: u64 = 0 }
+
+// Labels appear verbatim in diagnostics. Match the source identifier
+// alphabet even for a specification provided only as an OCS file.
+priv fn valid_label(name: str) -> bool {
+    if name.len == 0 || name.len > MAX_LABEL || std.text.is_ascii_digit(name.byte(0)) { return false }
+    for i in 0..name.len {
+        let c = name.byte(i)
+        if c != '_' && !std.text.is_ascii_alnum(c) { return false }
+    }
+    true
+}
+
+/// Charge input before loading any terms. Names are labels, never used
+/// for kernel resolution. A slot identifies exactly one declaration.
+fn Module.size(m: Module) -> u64 fails { Refusal } {
+    if m.entries.len() == 0 { fail Refusal.Malformed }
+    if m.entries.len() > MAX_DECLARATIONS { fail Refusal.Limit }
+    let names = Map.new<str, bool>()
+    let total = 0u64
+    for d in m.entries {
+        if !valid_label(d.name) || names.contains(d.name) { fail Refusal.Malformed }
+        names.insert(d.name.clone(), true)
+        if d.statement.nodes.len() > MAX_SOURCE { fail Refusal.Limit }
+        total += d.statement.nodes.len()
+        if d.definition is .Some(body) {
+            if body.nodes.len() > MAX_SOURCE { fail Refusal.Limit }
+            total += body.nodes.len()
+        }
+        if total > MAX_MODULE_NODES { fail Refusal.Limit }
+    }
+    total
+}
+
+priv fn Kernel.declare(mut k: Kernel, statement: Terms, body: Terms, transparent: bool) fails { Refusal } {
+    let ty = k.load(statement)?
+    let end_type = k.sig.terms.nodes.len()
+    let term = k.load(body)?
+    let end_body = k.sig.terms.nodes.len()
+    let _ = k.sort(ty, 0)?
+    let actual = k.infer(term, 0)?
+    k.equal(actual, ty, 0)?
+    // Drop conversion scratch space and opaque proof bodies. Neither can
+    // occur in an earlier node. Only now is this slot visible to the next.
+    k.sig.terms.nodes.truncate(if transparent { end_body } else { end_type })
+    k.globals.push(Binding { ty, value: if transparent { .Some(term) } else { .None } })
+}
+
+pub fn check_module(m: Module, proofs: Vec<Terms>) -> Usage fails { Rejection } {
+    let slot = 0u64
+    try {
+        let total = m.size()?
+        if proofs.len() > m.entries.len() { fail Refusal.Malformed }
+        let k = Kernel { sig: signature(), fuel: MODULE_FUEL }
+        let next = 0u64
+        for d in m.entries {
+            if d.definition is .Some(body) {
+                k.declare(d.statement, body, true)?
+            } else {
+                if next >= proofs.len() { fail Refusal.Malformed }
+                let proof = proofs[next]
+                if proof.nodes.len() > MAX_MODULE_NODES - total { fail Refusal.Limit }
+                total += proof.nodes.len()
+                k.declare(d.statement, proof, false)?
+                next += 1
+            }
+            slot += 1
+        }
+        if next != proofs.len() { fail Refusal.Malformed }
+        Usage { fuel: MODULE_FUEL - k.fuel, peak_nodes: k.peak_nodes }
+    } catch { reason => fail Rejection { slot, reason } }
+}

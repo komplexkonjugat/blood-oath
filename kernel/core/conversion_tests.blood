@@ -1,0 +1,112 @@
+/// Test-only reference conversion. Reuse the reduction rules, but force
+/// both heads and descend through every matching constructor. No identity,
+/// common-callee or sharing shortcuts. A refusal aborts the test.
+namespace oath.core
+
+priv fn reference_equal(mut k: Kernel, a: u32, b: u32, depth: u64) -> bool fails { Refusal } {
+    k.tick(depth)?
+    let left = k.weak(a,depth + 1)?
+    let right = k.weak(b,depth + 1)?
+    let x = k.at(left)
+    let y = k.at(right)
+    match (x,y) {
+        (.App { callee: f, argument: p },.App { callee: g, argument: q })
+        | (.Pi { domain: f, body: p },.Pi { domain: g, body: q })
+        | (.Lam { domain: f, body: p },.Lam { domain: g, body: q }) =>
+            reference_equal(mut k,f,g,depth + 1)? && reference_equal(mut k,p,q,depth + 1)?
+        _ => x == y
+    }
+}
+
+/// Produce open natural expressions below `scope` lambdas. In applications
+/// of a freshly generated lambda the body may capture any outer binder.
+priv fn random_nat(mut g: Terms, mut tape: std.Tape, depth: u64, scope: u64) -> u32 {
+    let n = g.add(.Const(.Nat))
+    let z = g.add(.Const(.Zero))
+    if depth == 0 {
+        if scope == 0 || tape.bool() { return z }
+        return g.add(.Var(tape.pick(scope).to_u32()))
+    }
+    let a = random_nat(mut g,mut tape,depth - 1,scope)
+    let op = tape.pick(6)
+    if op == 0 {
+        let s = g.add(.Const(.Succ))
+        return g.apply(s,[a])
+    }
+    if op == 1 || op == 2 {
+        let body = if op == 1 { g.add(.Var(0)) } else { random_nat(mut g,mut tape,depth - 1,scope + 1) }
+        let f = g.lam([n],body)
+        return g.apply(f,[a])
+    }
+    if op == 3 {
+        let bool_ty = g.add(.Const(.Bool))
+        let rec = g.add(.Const(.BoolElim))
+        let b = g.add(if tape.bool() { Node.Const(.True) } else { Node.Const(.False) })
+        let pred = g.lam([bool_ty],n)
+        let other = random_nat(mut g,mut tape,depth - 1,scope)
+        return g.apply(rec,[pred,a,other,b])
+    }
+    if op == 4 {
+        let rec = g.add(.Const(.NatElim))
+        let s = g.add(.Const(.Succ))
+        let ih = g.add(.Var(0))
+        let pred = g.lam([n],n)
+        let next = g.apply(s,[ih])
+        let step = g.lam([n,n],next)
+        let arg = if scope > 0 && tape.bool() { g.add(.Var(0)) } else { g.apply(s,[z]) }
+        return g.apply(rec,[pred,a,step,arg])
+    }
+    let outer = g.add(.Var(1))
+    let first = g.lam([n,n],outer)
+    let ignored = random_nat(mut g,mut tape,depth - 1,scope)
+    g.apply(first,[a,ignored])
+}
+
+priv fn converted(mut k: Kernel, x: u32, y: u32) -> bool fails { Refusal } {
+    try { k.equal(x,y,0)?; true } catch {
+        Refusal.TypeMismatch => false
+        _ => ?
+    }
+}
+
+test "optimized conversion agrees with uncached descent on typed generated terms" {
+    let tape = std.tape.fresh(27483)
+    let equal = 0u64
+    let unequal = 0u64
+    for i in 0..128 {
+        let g = Terms {}
+        let n = g.add(.Const(.Nat))
+        let scope = 1 + tape.pick(3)
+        let domains = Vec.filled(scope,n)
+        let a = random_nat(mut g,mut tape,3,scope)
+        let b = if i % 4 == 0 { a }
+            else if i % 4 == 1 {
+                let x = g.add(.Var(0))
+                let id = g.lam([n],x)
+                g.apply(id,[a])
+            } else if i % 4 == 2 {
+                let s = g.add(.Const(.Succ))
+                g.apply(s,[a])
+            } else { random_nat(mut g,mut tape,3,scope) }
+        let left = g.lam(domains,a)
+        let right = g.lam(domains,b)
+        // Load both graphs independently. A forgotten depth check or a
+        // generator mistake must fail instead of skipping this input.
+        let k = Kernel { sig: signature() }
+        let offset = k.sig.terms.nodes.len().to_u32()
+        let _ = k.load(g)?
+        let x = offset + left
+        let y = k.load(g)?
+        assert right + g.nodes.len().to_u32() + offset == y
+        let tx = k.infer(x,0)?
+        let ty = k.infer(y,0)?
+        assert reference_equal(mut k,tx,ty,0)?
+        let fast = converted(mut k,x,y)?
+        let slow = reference_equal(mut k,x,y,0)?
+        assert fast == slow
+        if i % 4 <= 1 { assert fast }
+        if i % 4 == 2 { assert !fast }
+        if fast { equal += 1 } else { unequal += 1 }
+    }
+    assert equal >= 64 && unequal >= 32
+}

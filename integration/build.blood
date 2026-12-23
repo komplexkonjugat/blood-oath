@@ -10,6 +10,17 @@ const PATCH: str = "integration/blood-$RELEASE.patch"
 const ARCHIVE: str = "build/blood-$RELEASE.tar.gz"
 const OUTPUT: str = "build/bin"
 
+// Include only reviewed files. A user's local proof experiments and any
+// preexisting certificates in the checkout must stay out of an archive.
+const ROOTS: [str; 12] = [
+    "foundations", "paths", "sorting", "ties", "search", "access", "probes", "index",
+    "examples", "counter_sorts", "counter_search", "counter_index"
+]
+const LIBRARY: [str; 15] = [
+    "binary", "boundary", "carry", "height", "insertion", "linear", "logic", "merge",
+    "mergesort", "midpoint", "order", "permutation", "sequences", "slice", "unique"
+]
+
 struct Error { message: str }
 
 fn checked(cmd: std.sys.Command) -> str needs { std.sys.Process } fails { Error } {
@@ -107,6 +118,54 @@ fn bundled_command(root: str, move args: Vec<str>) -> std.sys.Command
     cmd
 }
 
+priv fn proof_sums(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let sums = ""
+    for name in ROOTS {
+        for suffix in ["ocs", "ocp"] {
+            let path = "proofs/$name.$suffix"
+            let bytes = std.sys.Fs.read_regular_bounded("$root/$path", 524288)?
+            let hash = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
+            sums = "$sums$hash  $path\n"
+        }
+    }
+    sums
+}
+
+priv fn package_math(root: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$root/math/rejected")?
+    std.sys.Fs.make_dir_all("$root/proofs")?
+    let files: Vec<str> = [name.clone() for name in LIBRARY]
+    for name in ROOTS { files.push(name.clone()) }
+    files.push("rejected/append_length")
+    for name in files {
+        let path = "math/$name.proof"
+        let source = std.sys.Fs.read_regular_bounded(path, 262144)?
+        std.sys.Fs.write_atomic("$root/$path", source.view_of())?
+    }
+    std.sys.Fs.write("$root/README.md", std.sys.Fs.read("docs/OFFLINE.md")?)?
+    for name in ROOTS {
+        let source = "math/$name.proof"
+        let _ = checked(bundled_command(root, ["proof", "export", source.clone(), "--out", "proofs/$name.ocs"])?)?
+        let _ = checked(bundled_command(root, ["proof", "certify", source.clone(), "--out", "proofs/$name.ocp"])?)?
+    }
+    std.sys.Fs.write_atomic("$root/proofs/SHA256SUMS", proof_sums(root)?)?
+}
+
+priv fn replay_math(root: str, expected: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
+    let sums = std.sys.Fs.read_regular_bounded("$root/proofs/SHA256SUMS", 4096)?
+    if !std.bytes.eq(sums.view_of(), expected) || proof_sums(root)? != expected {
+        fail Error { message: "unpacked mathematics differs from the packaged proof files" }
+    }
+    for name in ROOTS {
+        for spec in ["math/$name.proof", "proofs/$name.ocs"] {
+            let replay = bundled_command(root, ["proof", "replay", spec.clone(), "proofs/$name.ocp"])?
+            if !checked(replay)?.starts_with("REPLAYED  ") {
+                fail Error { message: "unexpected result replaying $name against $spec" }
+            }
+        }
+    }
+}
+
 /// Ship the source and a proof that a recipient can check offline. Replay
 /// from the extracted archive to catch missing files and location dependence.
 fn bundle(stage: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
@@ -119,6 +178,7 @@ fn bundle(stage: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } 
     let report = checked(prove)?
     let name = archive_name(report)?
     std.sys.Fs.write_atomic("$root/midpoint.json", report)?
+    package_math(root)?
     let path = "$stage/$name"
     let _ = run("tar", ["-czf", path.clone(), "-C", stage.clone(), "blood-oath"])?
     let copy = "$stage/unpacked"
@@ -127,6 +187,7 @@ fn bundle(stage: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } 
     let replay = bundled_command("$copy/blood-oath", ["replay", "examples", "example.midpoint", "midpoint.oath", "--json"])?
     let replayed = checked(replay)?
     if replayed != report { fail Error { message: "the unpacked verifier disagrees with the original proof report" } }
+    replay_math("$copy/blood-oath", proof_sums(root)?)?
     let bytes = std.sys.Fs.read_regular_bounded(path, 512 * 1024 * 1024)?
     let sum = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
     std.sys.Fs.write_atomic("$path.sha256", "$sum  $name\n")?
@@ -161,7 +222,7 @@ fn build(profile: str, dist: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Proc
     }
     std.sys.Fs.write("$dest/LICENSE", std.sys.Fs.read("LICENSE")?)?
     let archive = if dist {
-        std.sys.Stdio.write_out("Packaging and replaying the midpoint proof…\n")?
+        std.sys.Stdio.write_out("Packaging and replaying the midpoint and mathematical proofs…\n")?
         bundle(stage)?
     } else { "" }
     std.sys.Fs.write_atomic("$dest/.oath-build", RELEASE)?

@@ -1,0 +1,203 @@
+/// Untrusted construction scratch space. Use the same conversion rules as
+/// replay, but never pass this context or its inferred types to the checker.
+namespace oath.proof
+
+@derive(Copy)
+struct Typed { term: u32, ty: u32 }
+
+@derive(Copy)
+struct Function { domain: u32, body: u32 }
+
+struct Alias { name: str, scope: u64, value: Typed }
+
+struct Elab {
+    k: oath.core.Kernel
+    locals: Vec<str> = []
+    aliases: Vec<Alias> = []
+    globals: Vec<str> = []
+    operators: Map<u32, str> = Map.new<u32, str>()
+    slots: Map<str, u32> = Map.new<str, u32>()
+    current: str = ""
+    at: Position = Position {}
+    depth: u64 = 0
+}
+
+fn Elab.fresh(e: Elab, name: Token) fails { Diagnostic } {
+    if e.locals.len() + e.aliases.len() >= MAX_LOCALS { fail problem(name.at, "limit", "local context limit exceeded") }
+    if name.text != "_" {
+        for bound in e.locals {
+            if bound == name.text { fail e.issue(name.at, "name", "duplicate local `$bound`", .None, .None) }
+        }
+        for alias in e.aliases {
+            if alias.name == name.text { fail e.issue(name.at, "name", "duplicate local `${name.text}`", .None, .None) }
+        }
+    }
+}
+
+fn Elab.push(mut e: Elab, name: Token, ty: u32) fails { Diagnostic } {
+    e.fresh(name)?
+    e.locals.push(name.text.clone())
+    e.k.context.push(ty)
+}
+
+fn Elab.pop_to(mut e: Elab, n: u64) {
+    e.locals.truncate(n)
+    e.k.context.truncate(n)
+}
+
+fn Elab.close(mut e: Elab, start: u64, body: u32, lambda: bool) -> u32 fails { oath.core.Refusal } {
+    let result = body
+    let n = e.locals.len()
+    for i in 0..(n - start) {
+        let domain = e.k.context[n - 1 - i]
+        result = if lambda { e.k.emit(.Lam { domain, body: result })? }
+            else { e.k.emit(.Pi { domain, body: result })? }
+    }
+    result
+}
+
+fn Elab.lift(mut e: Elab, id: u32, count: u32) -> u32 fails { oath.core.Refusal } {
+    e.k.rewrite(id, .Lift(count), 0, 0)?
+}
+
+fn Elab.subst(mut e: Elab, body: u32, arg: u32) -> u32 fails { oath.core.Refusal } {
+    e.k.rewrite(body, .Substitute(arg), 0, 0)?
+}
+
+fn Elab.constant(mut e: Elab, op: oath.core.Primitive) -> Typed fails { oath.core.Refusal } {
+    let ty = e.k.sig.types.get_cloned(op) ?? fail oath.core.Refusal.Malformed
+    Typed { term: e.k.emit(.Const(op))?, ty }
+}
+
+fn Elab.global(mut e: Elab, slot: u32) -> Typed fails { oath.core.Refusal } {
+    if slot.to_u64() >= e.k.globals.len() { fail oath.core.Refusal.Unbound }
+    let ty = e.k.globals[slot.to_u64()].ty
+    Typed { term: e.k.emit(.Global(slot))?, ty }
+}
+
+fn Elab.lookup(mut e: Elab, at: Position, name: str, goal: Option<u32>) -> Typed
+    fails { Diagnostic, oath.core.Refusal }
+{
+    for i in 0..e.locals.len() {
+        let level = e.locals.len() - 1 - i
+        if e.locals[level] == name {
+            let domain = e.k.context[level]
+            let ty = e.lift(domain, i.to_u32() + 1)?
+            return Typed { term: e.k.emit(.Var(i.to_u32()))?, ty }
+        }
+    }
+    for i in 0..e.aliases.len() {
+        if e.aliases[i].name == name {
+            let n = (e.locals.len() - e.aliases[i].scope).to_u32()
+            let v = e.aliases[i].value
+            if n == 0 { return v }
+            let term = e.lift(v.term, n)?
+            return Typed { term, ty: e.lift(v.ty, n)? }
+        }
+    }
+    if primitive(name) is .Some(op) { return e.constant(op)? }
+    if e.slots.get_cloned(name) is .Some(slot) { return e.global(slot)? }
+    if name == e.current {
+        fail e.issue(at, "recursion", "`${name}` cannot call itself; use induction and its recursive result", goal, .None)
+    }
+    fail e.issue(at, "name", "unknown name `$name`; only earlier declarations are in scope", goal, .None)
+}
+
+fn Elab.call(mut e: Elab, f: u32, x: u32) -> u32 fails { oath.core.Refusal } {
+    e.k.emit(.App { callee: f, argument: x })?
+}
+
+fn Elab.builtin(mut e: Elab, op: oath.core.Primitive, args: Vec<u32>) -> u32 fails { oath.core.Refusal } {
+    let term = e.k.emit(.Const(op))?
+    for x in args { term = e.call(term, x)? }
+    term
+}
+
+/// β-reduce a displayed family applied to its indices, preserving names of
+/// global definitions in diagnostics. Full conversion is still kernel weak/equal.
+fn Elab.beta(mut e: Elab, id: u32, depth: u64) -> u32 fails { oath.core.Refusal } {
+    e.k.tick(depth)?
+    let .App { callee, argument } = e.k.at(id) else { return id }
+    let f = e.beta(callee, depth + 1)?
+    if e.k.at(f) is .Lam { body, .. } { return e.subst(body, argument)? }
+    if f == callee { return id }
+    e.call(f, argument)?
+}
+
+fn Elab.function(mut e: Elab, at: Position, ty: u32) -> Function fails { Diagnostic, oath.core.Refusal } {
+    let wh = e.k.weak(ty, 0)?
+    let .Pi { domain, body } = e.k.at(wh) else {
+        fail e.issue(at, "function", "expected a function type", .None, .Some(ty))
+    }
+    Function { domain, body }
+}
+
+fn Elab.convert(mut e: Elab, at: Position, actual: u32, expected: u32) fails { Diagnostic, oath.core.Refusal } {
+    try { e.k.equal(actual, expected, 0)? } catch {
+        oath.core.Refusal.TypeMismatch => fail e.issue(at, "type", "type mismatch", .Some(expected), .Some(actual))
+        _ => ?
+    }
+}
+
+/// Peel one fully applied family (Id, Sigma or Vector) after reduction.
+fn Elab.family(mut e: Elab, at: Position, ty: u32, op: oath.core.Primitive, arity: u64) -> Vec<u32>
+    fails { Diagnostic, oath.core.Refusal }
+{
+    let head = e.k.weak(ty, 0)?
+    let args: Vec<u32> = []
+    while e.k.at(head) is .App { callee, argument } {
+        if args.len() == arity { break }
+        args.push(argument)
+        head = callee
+    }
+    if e.k.at(head) != oath.core.Node.Const(op) || args.len() != arity {
+        fail e.issue(at, "family", "expected ${spelling(op)}", .None, .Some(ty))
+    }
+    args.reverse()
+    args
+}
+
+/// Export reachable syntax in child-first, left-to-right order. Share
+/// identical nodes after remapping children, including separately built
+/// copies. Neither hash iteration order nor conversion scratch enters a file.
+/// Only syntax is shared: inference still visits each occurrence in context.
+priv struct Export {
+    table: oath.core.Terms = oath.core.Terms {}
+    ids: Map<u32, u32> = Map.new<u32, u32>()
+    interned: Map<oath.core.Node, u32> = Map.new<oath.core.Node, u32>()
+}
+
+priv fn Export.visit(mut out: Export, k: oath.core.Kernel, id: u32, depth: u64) -> u32 fails { oath.core.Refusal } {
+    if depth >= oath.core.MAX_DEPTH { fail oath.core.Refusal.Limit }
+    if out.ids.get_cloned(id) is .Some(slot) { return slot }
+    let node = k.at(id)
+    let translated: oath.core.Node = match node {
+        .App { callee, argument } => {
+            let f = out.visit(k, callee, depth + 1)?
+            let x = out.visit(k, argument, depth + 1)?
+            .App { callee: f, argument: x }
+        }
+        .Pi { domain, body } | .Lam { domain, body } => {
+            let a = out.visit(k, domain, depth + 1)?
+            let b = out.visit(k, body, depth + 1)?
+            if node is .Pi { .. } { oath.core.Node.Pi { domain: a, body: b } }
+            else { oath.core.Node.Lam { domain: a, body: b } }
+        }
+        _ => node
+    }
+    if out.interned.get_cloned(translated) is .Some(slot) {
+        out.ids.insert(id, slot)
+        return slot
+    }
+    if out.table.nodes.len() >= oath.core.MAX_SOURCE { fail oath.core.Refusal.Limit }
+    let here = out.table.add(translated)
+    out.interned.insert(translated, here)
+    out.ids.insert(id, here)
+    here
+}
+
+fn Elab.export(e: Elab, id: u32) -> oath.core.Terms fails { oath.core.Refusal } {
+    let out = Export {}
+    let _ = out.visit(e.k, id, 0)?
+    move out.table
+}

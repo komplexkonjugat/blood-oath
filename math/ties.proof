@@ -1,0 +1,13 @@
+import sorting
+
+// Different payloads, identical keys. The first carry combines two
+// singleton runs; swapping the arms of a tie reverses these records.
+def flat_key(payload: Nat) -> Nat { 0 }
+def payloads -> List<Nat> { Link(Nat,1,single(Nat,2)) }
+
+theorem tie_boundary ->
+    merge(Nat,flat_key,single(Nat,1),single(Nat,2)) == payloads { refl }
+
+theorem tie_insertion -> insertion_sort(Nat,flat_key,payloads) == payloads { refl }
+
+theorem tie_carry -> merge_sort(Nat,flat_key,payloads) == payloads { refl }

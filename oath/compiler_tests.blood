@@ -59,9 +59,19 @@ test "a contract trap must match the kind and location of its source clause" pro
         assert !contract_traps_match(f, tree, 0, source.spans)
         f.blocks[i].term = .Trap { kind, origin: .None }
         assert !contract_traps_match(f, tree, 0, source.spans)
+        f.blocks[i].term = .Trap { kind, origin: .Some(std.u32.MAX) }
+        assert !contract_traps_match(f, tree, 0, source.spans)
         f.blocks[i].term = .Trap { kind: .IntegerOverflow, origin }
         assert !contract_traps_match(f, tree, 0, source.spans)
         f.blocks[i].term = .Trap { kind, origin }
+        let .Some(index) = origin else { assert false; return }
+        let shifted = source.spans.clone()
+        shifted[index.to_u64()].rel_lo += 1
+        assert !contract_traps_match(f, tree, 0, shifted)
+        let short = source.spans.clone()
+        short[index.to_u64()].len -= 1
+        assert !contract_traps_match(f, tree, 0, short)
+        assert !contract_traps_match(f, tree, 0, [])
         checked += 1
     }
     assert checked == 3 && contract_traps_match(f, tree, 0, source.spans)

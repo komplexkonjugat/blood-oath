@@ -1,0 +1,91 @@
+/// Goal-directed rewriting is a proof producer. A successful match only
+/// chooses the motive; the checker validates both endpoints and the motive.
+namespace oath.proof
+
+/// Compare syntax while lifting the pattern over `extra` local binders.
+/// `inside` counts the binders within the pattern itself.
+priv fn Elab.matches(mut e: Elab, id: u32, pattern: u32, extra: u32, inside: u32, depth: u64) -> bool
+    fails { oath.core.Refusal }
+{
+    e.k.tick(depth)?
+    if extra == 0 && id == pattern { return true }
+    let node = e.k.at(id)
+    let expected = e.k.at(pattern)
+    match (node, expected) {
+        (.Var(i), .Var(j)) => if j < inside { i == j } else { i == j + extra }
+        (.App { callee: f, argument: a }, .App { callee: g, argument: b }) =>
+            e.matches(f, g, extra, inside, depth + 1)? && e.matches(a, b, extra, inside, depth + 1)?
+        (.Pi { domain: a, body: x }, .Pi { domain: b, body: y })
+        | (.Lam { domain: a, body: x }, .Lam { domain: b, body: y }) =>
+            e.matches(a, b, extra, inside, depth + 1)? && e.matches(x, y, extra, inside + 1, depth + 1)?
+        _ => node == expected
+    }
+}
+
+priv fn Elab.abstract_term(mut e: Elab, id: u32, pattern: u32, cut: u32, depth: u64, mut found: bool) -> u32
+    fails { oath.core.Refusal }
+{
+    if e.matches(id, pattern, cut, 0, depth)? {
+        found = true
+        return e.k.emit(.Var(cut))?
+    }
+    let node = e.k.at(id)
+    match node {
+        .Var(i) => if i < cut { id } else { e.k.emit(.Var(i + 1))? }
+        .App { callee, argument } => {
+            let f = e.abstract_term(callee, pattern, cut, depth + 1, mut found)?
+            let x = e.abstract_term(argument, pattern, cut, depth + 1, mut found)?
+            e.call(f, x)?
+        }
+        .Lam { domain, body } | .Pi { domain, body } => {
+            let a = e.abstract_term(domain, pattern, cut, depth + 1, mut found)?
+            let b = e.abstract_term(body, pattern, cut + 1, depth + 1, mut found)?
+            if node is .Lam { .. } { e.k.emit(.Lam { domain: a, body: b })? }
+            else { e.k.emit(.Pi { domain: a, body: b })? }
+        }
+        _ => id
+    }
+}
+
+/// rw(p, q, d) changes the goal left-to-right, then transports d back
+/// along the inverse paths in reverse order.
+fn Elab.rewrite_goal(mut e: Elab, tree: Syntax, at: Position, args: Vec<u64>, goal: Option<u32>) -> Typed
+    fails { Diagnostic, oath.core.Refusal }
+{
+    let ty = goal ?? fail e.issue(at, "goal", "`rw` requires an expected type", .None, .None)
+    if args.len() < 2 { fail e.issue(at, "arity", "expected `rw(path, ..., proof)`", goal, .None) }
+    if e.k.sort(ty, 0)? != 0 {
+        fail e.issue(at, "universe", "`rw` requires a goal in Type", goal, .None)
+    }
+    let paths: Vec<Path> = []
+    let fibers: Vec<u32> = []
+    for i in 0..(args.len() - 1) {
+        let p = e.path(tree, args[i])?
+        let found = false
+        let fiber = e.abstract_term(ty, p.left, 0, 0, mut found)?
+        if !found {
+            let lhs = e.render(p.left, e.locals.len())
+            fail e.issue(tree.nodes[args[i]].at, "rewrite", "no occurrence of `$lhs` in the goal", .Some(ty), .None)
+        }
+        let frontier = e.k.sig.terms.nodes.len()
+        let motive = e.k.emit(.Lam { domain: p.carrier, body: fiber })?
+        try { let _ = e.k.infer(motive, 0)? } catch {
+            oath.core.Refusal.Limit => fail oath.core.Refusal.Limit
+            _ => fail e.issue(tree.nodes[args[i]].at, "motive",
+                "rewriting would invalidate a dependent type; give an explicit transport", .Some(ty), .None)
+        }
+        e.k.sig.terms.nodes.truncate(frontier)
+        paths.push(p)
+        fibers.push(fiber)
+        ty = e.subst(fiber, p.right)?
+    }
+    let value = e.lower(tree, args[args.len() - 1], .Some(ty))?
+    for i in 0..paths.len() {
+        let j = paths.len() - 1 - i
+        let p = paths[j]
+        let inverse = e.symmetry(p)?
+        let q = Path { carrier: p.carrier, left: p.right, right: p.left, proof: inverse.term }
+        value = e.transport(q, fibers[j], value.term)?
+    }
+    value
+}

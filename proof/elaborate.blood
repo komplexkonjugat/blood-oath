@@ -1,0 +1,168 @@
+/// Bidirectional source rules. Introductions can consume an expected type;
+/// applications synthesize the callee and check each argument in order.
+namespace oath.proof
+
+@derive(Copy)
+struct Sort { term: u32, level: u32 }
+
+fn Elab.sort(mut e: Elab, tree: Syntax, id: u64) -> Sort fails { Diagnostic, oath.core.Refusal } {
+    let value = e.lower(tree, id, .None)?
+    let wh = e.k.weak(value.ty, 0)?
+    let .Universe(level) = e.k.at(wh) else {
+        fail e.issue(tree.nodes[id].at, "sort", "expected a type", .None, .Some(value.ty))
+    }
+    Sort { term: value.term, level }
+}
+
+/// An annotation checked against an existing domain or attached to a let
+/// may disappear entirely. Even an ignored argument of a transparent type
+/// family must be well typed before conversion can discard it.
+priv fn Elab.annotation(mut e: Elab, tree: Syntax, id: u64) -> u32 fails { Diagnostic, oath.core.Refusal } {
+    let a = e.sort(tree, id)?
+    let _ = e.k.sort(a.term, 0)?
+    a.term
+}
+
+priv fn Elab.bind(mut e: Elab, tree: Syntax, lambda: bool, parameters: Vec<Parameter>, body: u64, goal: Option<u32>) -> Typed
+    fails { Diagnostic, oath.core.Refusal }
+{
+    let start = e.locals.len()
+    defer e.pop_to(start)
+    let expected: Option<u32> = if lambda { goal } else { .None }
+    let level = 0u32
+    for param in parameters {
+        let at = param.name.at
+        let domain: u32 = if expected is .Some(ty) {
+            let f = e.function(at, ty)?
+            if param.annotation is .Some(ann) {
+                let declared = e.annotation(tree, ann)?
+                e.convert(at, declared, f.domain)?
+            }
+            expected = .Some(f.body)
+            f.domain
+        } else {
+            let ann = param.annotation ?? fail e.issue(at, "annotation", "a synthesized lambda needs parameter types", .None, .None)
+            let declared = e.sort(tree, ann)?
+            if declared.level > level { level = declared.level }
+            declared.term
+        }
+        e.push(param.name, domain)?
+    }
+    if lambda {
+        let b = e.lower(tree, body, expected)?
+        let term = e.close(start, b.term, true)?
+        let ty = e.close(start, b.ty, false)?
+        Typed { term, ty }
+    } else {
+        let b = e.sort(tree, body)?
+        let term = e.close(start, b.term, false)?
+        if b.level > level { level = b.level }
+        Typed { term, ty: e.k.emit(.Universe(level))? }
+    }
+}
+
+fn Elab.small(mut e: Elab, at: Position, carrier: u32) fails { Diagnostic, oath.core.Refusal } {
+    if e.k.sort(carrier, 0)? != 0 {
+        fail e.issue(at, "universe", "identity requires a carrier in Type", .None, .Some(carrier))
+    }
+}
+
+priv fn Elab.equality(mut e: Elab, tree: Syntax, left: u64, right: u64) -> Typed fails { Diagnostic, oath.core.Refusal } {
+    let x = e.lower(tree, left, .None)?
+    e.small(tree.nodes[left].at, x.ty)?
+    let y = e.lower(tree, right, .Some(x.ty))?
+    let term = e.builtin(.Id, [x.ty, x.term, y.term])?
+    Typed { term, ty: e.k.emit(.Universe(0))? }
+}
+
+priv fn Elab.apply(mut e: Elab, tree: Syntax, callee: u64, args: Vec<u64>, goal: Option<u32>) -> Typed
+    fails { Diagnostic, oath.core.Refusal }
+{
+    let at = tree.nodes[callee].at
+    if tree.nodes[callee].form is .Name(name) {
+        match name {
+            "rw" => return e.rewrite_goal(tree, at, args, goal)?
+            "refl" => {
+                if args.len() != 1 { fail e.issue(at, "arity", "expected `refl` or `refl(value)`", goal, .None) }
+                let x = e.lower(tree, args[0], .None)?
+                e.small(at, x.ty)?
+                let term = e.builtin(.Refl, [x.ty, x.term])?
+                return Typed { term, ty: e.builtin(.Id, [x.ty, x.term, x.term])? }
+            }
+            "cong" | "rewrite" | "symm" | "trans" => return e.path_form(tree, at, name, args)?
+            "pair" | "fst" | "snd" => return e.pair_form(tree, at, name, args, goal)?
+            _ => ()
+        }
+    }
+    let f = e.lower(tree, callee, .None)?
+    for id in args {
+        let pi = e.function(tree.nodes[id].at, f.ty)?
+        let x = e.lower(tree, id, .Some(pi.domain))?
+        let term = e.call(f.term, x.term)?
+        f = Typed { term, ty: e.subst(pi.body, x.term)? }
+    }
+    f
+}
+
+fn Elab.lower(mut e: Elab, tree: Syntax, id: u64, goal: Option<u32>) -> Typed fails { Diagnostic, oath.core.Refusal } {
+    let node = tree.nodes[id]
+    let at = node.at
+    e.at = at
+    if e.depth >= MAX_NESTING { fail problem(at, "limit", "elaboration nesting limit exceeded") }
+    e.depth += 1
+    defer { e.depth -= 1 }
+    let value = match node.form {
+        .Name("refl") => {
+            let ty = goal ?? fail e.issue(at, "goal", "`refl` needs an expected equality", .None, .None)
+            let path = e.family(at, ty, .Id, 3)?
+            let term = e.builtin(.Refl, [path[0], path[1]])?
+            Typed { term, ty: e.builtin(.Id, [path[0], path[1], path[1]])? }
+        }
+        .Name(name) => e.lookup(at, name, goal)?
+        .Operator(slot) => e.global(slot)?
+        .Natural(n) => {
+            let z = e.constant(.Zero)?
+            let term = z.term
+            if n > 0 {
+                let succ = e.k.emit(.Const(.Succ))?
+                for _i in 0..n { term = e.call(succ, term)? }
+            }
+            Typed { term, ty: z.ty }
+        }
+        .Universe(i) => {
+            let term = e.k.emit(.Universe(i))?
+            Typed { term, ty: e.k.emit(.Universe(i + 1))? }
+        }
+        .Equality { left, right } => e.equality(tree, left, right)?
+        .Apply { callee, args } => e.apply(tree, callee, args, goal)?
+        .Bind { lambda, parameters, body } => e.bind(tree, lambda, parameters, body, goal)?
+        .Induction(branches) => {
+            let ty = goal ?? fail e.issue(at, "goal", "induction requires an expected type", .None, .None)
+            e.induct(tree, at, branches, ty)?
+        }
+        .Cases { test_id, yes, no } => {
+            let ty = goal ?? fail e.issue(at, "goal", "cases requires an expected type", .None, .None)
+            e.cases(tree, test_id, yes, no, ty)?
+        }
+        .Let { name, annotation, value, body } => {
+            e.fresh(name)?
+            let ty: Option<u32> = if annotation is .Some(ann) { .Some(e.annotation(tree, ann)?) } else { .None }
+            let v = e.lower(tree, value, ty)?
+            // A local abbreviation may have no uses and vanish from the
+            // exported graph. Check its complete expansion before erasing it.
+            let frontier = e.k.sig.terms.nodes.len()
+            let actual = e.k.infer(v.term, 0)?
+            e.convert(name.at, actual, v.ty)?
+            e.k.sig.terms.nodes.truncate(frontier)
+            let n = e.aliases.len()
+            defer e.aliases.truncate(n)
+            let alias = Typed { term: v.term, ty: ty ?? v.ty }
+            e.aliases.push(Alias { name: name.text.clone(), scope: e.locals.len(), value: alias })
+            e.lower(tree, body, goal)?
+        }
+        .Hole => fail e.issue(at, "hole", "a complete term is required here", goal, .None)
+    }
+    e.at = at
+    if goal is .Some(expected) { e.convert(at, value.ty, expected)? }
+    value
+}

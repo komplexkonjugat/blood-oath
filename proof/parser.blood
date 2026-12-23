@@ -1,0 +1,294 @@
+namespace oath.proof
+
+struct Parser {
+    tokens: Vec<Token>
+    i: u64 = 0
+    depth: u64 = 0
+    tree: Syntax = Syntax {}
+    slots: Map<str, u32> = Map.new<str, u32>()
+}
+
+priv fn Parser.at(p: Parser) -> Position { p.tokens[p.i].at }
+priv fn Parser.sees(p: Parser, text: str) -> bool { p.tokens[p.i].text == text }
+
+priv fn Parser.eat(mut p: Parser, text: str) -> bool {
+    if !p.sees(text) { return false }
+    p.i += 1
+    true
+}
+
+priv fn Parser.expect(mut p: Parser, text: str) fails { Diagnostic } {
+    if !p.eat(text) {
+        let found = if p.sees("") { "end of file" } else { "`${p.tokens[p.i].text}`" }
+        fail problem(p.at(), "syntax", "expected `$text`, found $found")
+    }
+}
+
+priv fn Parser.name(mut p: Parser, anonymous: bool) -> Token fails { Diagnostic } {
+    let token = p.tokens[p.i].clone()
+    let s = token.text
+    if s.len == 0 || !starts_name(s.byte(0)) { fail problem(token.at, "syntax", "expected a name") }
+    if !(anonymous && s == "_") && reserved(s) {
+        fail problem(token.at, "name", "`$s` is reserved")
+    }
+    p.i += 1
+    token
+}
+
+priv fn Parser.add(mut p: Parser, at: Position, move form: Form) -> u64 {
+    let id = p.tree.nodes.len()
+    p.tree.nodes.push(Expr { at, form })
+    id
+}
+
+priv fn Parser.parameters(mut p: Parser, implicit: bool) -> Vec<Parameter> fails { Diagnostic } {
+    p.expect("(")?
+    let parameters: Vec<Parameter> = []
+    while !p.sees(")") {
+        if parameters.len() >= MAX_LOCALS { fail problem(p.at(), "limit", "too many parameters") }
+        let name = p.name(true)?
+        let annotation: Option<u64> = if p.eat(":") { .Some(p.expr(1)?) }
+            else if implicit { .None }
+            else { fail problem(p.at(), "syntax", "expected a parameter type after `:`") }
+        parameters.push(Parameter { name, annotation })
+        if !p.eat(",") { break }
+    }
+    p.expect(")")?
+    parameters
+}
+
+priv fn Parser.induction(mut p: Parser, at: Position) -> u64 fails { Diagnostic } {
+    let subject = p.name(false)?
+    p.expect("{")?
+    let family: Family = if p.eat("Nil") { .Vector } else if p.eat("Empty") { .List }
+        else { p.expect("Zero")?; .Natural }
+    p.expect("=>")?
+    let base = p.expr(1)?
+    let _ = p.eat(",")
+    p.expect(match family { .Natural => "Succ", .Vector => "Cons", .List => "Link" })?
+    p.expect("(")?
+    let names: Vec<Token> = []
+    let arity = match family { .Natural => 2u64, .List => 3u64, .Vector => 4u64 }
+    for i in 0..arity {
+        if i != 0 { p.expect(",")? }
+        names.push(p.name(true)?)
+    }
+    p.expect(")")?
+    p.expect("=>")?
+    let step = p.expr(1)?
+    let _ = p.eat(",")
+    p.expect("}")?
+    p.add(at, .Induction(Branches { subject, family, base, names, step }))
+}
+
+priv fn Parser.case_arm(mut p: Parser, tag: str) -> Case fails { Diagnostic } {
+    p.expect(tag)?
+    p.expect("(")?
+    let witness = p.name(true)?
+    p.expect(")")?
+    p.expect("=>")?
+    let body = p.expr(1)?
+    let _ = p.eat(",")
+    Case { witness, body }
+}
+
+priv fn Parser.atom(mut p: Parser) -> u64 fails { Diagnostic } {
+    let at = p.at()
+    if p.eat("(") {
+        let id = p.expr(1)?
+        p.expect(")")?
+        return id
+    }
+    if p.eat("fn") { return p.binder(at, true)? }
+    if p.eat("forall") { return p.binder(at, false)? }
+    if p.eat("induction") { return p.induction(at)? }
+    if p.eat("cases") {
+        let test_id = p.expr(1)?
+        p.expect("{")?
+        let yes = p.case_arm("True")?
+        let no = p.case_arm("False")?
+        p.expect("}")?
+        return p.add(at, .Cases { test_id, yes, no })
+    }
+    if p.eat("let") {
+        let name = p.name(false)?
+        let annotation: Option<u64> = if p.eat(":") { .Some(p.expr(1)?) } else { .None }
+        p.expect("=")?
+        let value = p.expr(1)?
+        p.expect(";")?
+        let body = p.expr(1)?
+        return p.add(at, .Let { name, annotation, value, body })
+    }
+    if p.eat("_") || p.eat("?") { return p.add(at, .Hole) }
+    if p.eat("Type") {
+        let level = 0u64
+        if p.eat("(") {
+            level = p.tokens[p.i].text.parse_u64() ?? fail problem(p.at(), "syntax", "expected a universe level")
+            if level >= 32 { fail problem(p.at(), "limit", "universe levels range from 0 to 31") }
+            p.i += 1
+            p.expect(")")?
+        }
+        return p.add(at, .Universe(level.to_u32()))
+    }
+    let name = p.tokens[p.i].text.clone()
+    if name.len == 0 { fail problem(at, "syntax", "expected an expression, found end of file") }
+    if std.text.is_ascii_digit(name.byte(0)) {
+        let n = name.parse_u64() ?? fail problem(at, "limit", "natural literal too large")
+        if n > 64 { fail problem(at, "limit", "natural literals range from 0 to 64; use structural arithmetic for larger numbers") }
+        p.i += 1
+        return p.add(at, .Natural(n.to_u32()))
+    }
+    if !starts_name(name.byte(0)) { fail problem(at, "syntax", "expected an expression, found `$name`") }
+    p.i += 1
+    p.add(at, .Name(name))
+}
+
+priv fn Parser.binder(mut p: Parser, at: Position, lambda: bool) -> u64 fails { Diagnostic } {
+    let parameters = p.parameters(lambda)?
+    if parameters.len() == 0 { fail problem(at, "syntax", "a binder needs at least one parameter") }
+    p.expect(if lambda { "=>" } else { "->" })?
+    let body = p.expr(1)?
+    p.add(at, .Bind { lambda, parameters, body })
+}
+
+priv fn Parser.arguments(mut p: Parser, callee: u64, close: str) -> u64 fails { Diagnostic } {
+    let at = p.tree.nodes[callee].at
+    let args: Vec<u64> = []
+    while !p.sees(close) {
+        if args.len() >= MAX_LOCALS { fail problem(p.at(), "limit", "too many arguments") }
+        args.push(p.expr(1)?)
+        if !p.eat(",") { break }
+    }
+    if args.len() == 0 { fail problem(at, "syntax", "empty application; refer to the value by name") }
+    p.expect(close)?
+    p.add(at, .Apply { callee, args })
+}
+
+priv fn precedence(op: str) -> u64 {
+    if op == "->" { 1 } else if op == "==" { 2 }
+    else if op == "+" || op == "-" { 3 } else if op == "*" { 4 } else { 0 }
+}
+
+/// Precedence climbing. Arrows associate right; equality is nonassociative.
+priv fn Parser.expr(mut p: Parser, minimum: u64) -> u64 fails { Diagnostic } {
+    if p.depth >= MAX_NESTING { fail problem(p.at(), "limit", "expression nesting limit exceeded") }
+    p.depth += 1
+    defer { p.depth -= 1 }
+    let at = p.at()
+    let left = p.atom()?
+    loop {
+        if p.eat("(") { left = p.arguments(left, ")")?; continue }
+        if p.eat("<") { left = p.arguments(left, ">")?; continue }
+        let prec = precedence(p.tokens[p.i].text)
+        if prec < minimum { return left }
+        let op = p.tokens[p.i].clone()
+        p.i += 1
+        if op.text == "->" {
+            let param = Parameter { name: Token { at, text: "_" }, annotation: .Some(left) }
+            let body = p.expr(prec)?
+            return p.add(at, .Bind { lambda: false, parameters: [param], body })
+        }
+        let right = p.expr(prec + 1)?
+        if op.text == "==" {
+            if p.sees("==") { fail problem(p.at(), "syntax", "parenthesize nested equalities") }
+            left = p.add(at, .Equality { left, right })
+        } else {
+            let slot = p.tree.operators.get_cloned(op.text) ?? fail problem(op.at, "name",
+                "declare `infix ${op.text} = name` before using this operator")
+            let callee = p.add(op.at, .Operator(slot))
+            left = p.add(at, .Apply { callee, args: [left, right] })
+        }
+    }
+}
+
+priv fn Parser.infix(mut p: Parser) fails { Diagnostic } {
+    let op = p.tokens[p.i].clone()
+    if precedence(op.text) < 3 { fail problem(op.at, "syntax", "expected `+`, `-` or `*`") }
+    if p.tree.operators.contains(op.text) { fail problem(op.at, "name", "operator already declared") }
+    p.i += 1
+    p.expect("=")?
+    let name = p.name(false)?
+    let slot = p.slots.get_cloned(name.text) ?? fail problem(name.at, "name", "operator requires an earlier definition")
+    p.tree.operators.insert(op.text.clone(), slot)
+}
+
+/// A consumer may supply only `theorem ...;`. When given the full source
+/// during replay, skip balanced theorem bodies without parsing expressions.
+/// Definitions are always parsed: their values determine the statement.
+priv fn Parser.body(mut p: Parser, theorem: bool, statements_only: bool) -> Option<u64> fails { Diagnostic } {
+    if theorem && p.sees(";") {
+        if statements_only { return .None }
+        let at = p.at()
+        return .Some(p.add(at, .Hole))
+    }
+    p.expect("{")?
+    if theorem && statements_only {
+        let depth = 1u64
+        while depth > 0 {
+            if p.sees("") { fail problem(p.at(), "syntax", "unterminated theorem body") }
+            if p.sees("{") { depth += 1 }
+            if p.sees("}") { depth -= 1 }
+            p.i += 1
+        }
+        return .None
+    }
+    let term = p.expr(1)?
+    p.expect("}")?
+    .Some(term)
+}
+
+priv fn Parser.item(mut p: Parser, statements_only: bool) fails { Diagnostic } {
+    if p.eat("infix") { p.infix()?; return }
+    if p.tree.items.len() >= oath.core.MAX_DECLARATIONS {
+        fail problem(p.at(), "limit", "too many declarations")
+    }
+    let theorem = p.eat("theorem")
+    if !theorem && !p.eat("def") {
+        fail problem(p.at(), "syntax", "expected `def`, `theorem` or `infix`; axioms are unavailable")
+    }
+    let name = p.name(false)?
+    if p.slots.contains(name.text) { fail problem(name.at, "name", "duplicate declaration `${name.text}`") }
+    let parameters: Vec<Parameter> = if p.sees("(") { p.parameters(false)? } else { [] }
+    p.expect("->")?
+    let result = p.expr(1)?
+    let body = p.body(theorem, statements_only)?
+    p.slots.insert(name.text.clone(), p.tree.items.len().to_u32())
+    p.tree.items.push(Item { name, theorem, parameters, result, body })
+}
+
+priv fn Parser.file(mut p: Parser, statements_only: bool) fails { Diagnostic } {
+    p.i = 0
+    while !p.sees("") {
+        p.item(statements_only)?
+        let _ = p.eat(";")
+    }
+}
+
+/// Share the ordered declaration prefix and operator map, never a lexical
+/// stream. A theorem body, including a skipped one in replay, must close
+/// before its own file's EOF. Coordinates reserve one newline per boundary.
+fn parse_sources(sources: Vec<str>, statements_only: bool) -> Syntax fails { Diagnostic } {
+    let origin = Position {}
+    if sources.len() > MAX_FILES { fail problem(origin, "limit", "too many source files") }
+    let p = Parser { tokens: [] }
+    let bytes = MAX_BYTES
+    let remaining = MAX_TOKENS
+    for source in sources {
+        if source.len > bytes { fail problem(origin, "limit", "source exceeds $MAX_BYTES bytes") }
+        bytes -= source.len
+        p.tokens = lex(source, origin, remaining)?
+        p.file(statements_only)?
+        remaining -= p.i
+        origin = p.at()
+        origin.offset += 1
+        origin.line += 1
+        origin.column = 1
+    }
+    if p.tree.items.len() == 0 { fail problem(Position {}, "syntax", "expected a nonempty module") }
+    move p.tree
+}
+
+fn parse(source: str, statements_only: bool) -> Syntax fails { Diagnostic } {
+    if source.len > MAX_BYTES { fail problem(Position {}, "limit", "source exceeds $MAX_BYTES bytes") }
+    parse_sources([source.clone()], statements_only)?
+}

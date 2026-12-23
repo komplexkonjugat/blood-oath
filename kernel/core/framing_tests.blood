@@ -1,0 +1,128 @@
+namespace oath.core
+
+priv fn nat_claim() -> Module {
+    let ty = Terms { nodes: [.Const(.Nat)] }
+    Module { entries: [Declaration { name: "n", statement: ty }] }
+}
+
+priv fn reframe(m: Module, payload: [u8]) -> Vec<u8> fails { BadFrame } {
+    let bytes: Vec<u8> = [79,67,80,1]
+    for b in m.digest()? { bytes.push(b) }
+    for b in payload { bytes.push(b) }
+    let checksum = std.crypto.sha256(bytes.view_of())
+    for b in checksum { bytes.push(b) }
+    bytes
+}
+
+priv fn overlong(bytes: [u8], at: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..bytes.len {
+        if i == at { out.push(bytes[i] | 128); out.push(0) }
+        else { out.push(bytes[i]) }
+    }
+    out
+}
+
+test "OCS and OCP have deterministic minimal integer encodings" {
+    let m = nat_claim()
+    let zero = Terms { nodes: [.Const(.Zero)] }
+    let bytes = m.encode()?
+    let spec: Vec<u8> = [79,67,83,1,1,1,110,1,5,0,0]
+    assert bytes == spec
+    let decoded = decode_module(bytes.view_of())?
+    assert decoded.encode()? == bytes
+    // Declaration count, label length, table length, node and primitive tags.
+    for i in [4u64,5u64,7u64,8u64,9u64] {
+        let bad = overlong(spec.view_of(),i)
+        assert (try decode_module(bad.view_of())) is .Err(_)
+    }
+    let payload: Vec<u8> = [1,1,5,1]
+    let proof = reframe(m,payload.view_of())?
+    assert proof == decoded.certificate([zero])?
+    let _ = replay_module(decoded,proof.view_of())?
+    for i in 0..payload.len() {
+        let bad = overlong(payload.view_of(),i)
+        let forged = reframe(m,bad.view_of())?
+        let refused = try { let _ = replay_module(m,forged.view_of())?; false } catch {
+            BadFrame { why } => why.contains("malformed evidence")
+            _ => ?
+        }
+        assert refused
+    }
+}
+
+test "statement names exclude control characters, invalid bytes and duplicate labels" {
+    let m = nat_claim()
+    let spec = m.encode()?
+    for c in [0u8,1u8,9u8,10u8,13u8,27u8,32u8,47u8,48u8,127u8,128u8,255u8] {
+        spec[6] = c
+        assert (try decode_module(spec.view_of())) is .Err(_)
+    }
+    let label = "abcdefghijklmnopqrstuvwxyz_0123456789_ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    assert label.len == MAX_LABEL
+    m.entries[0].name = label.clone()
+    let good = m.encode()?
+    assert decode_module(good.view_of())?.encode()? == good
+    for name in ["","${label}a","n a","n\t","n\n","n:","nλ","1n"] {
+        m.entries[0].name = name.clone()
+        assert (try m.encode()) is .Err(_)
+        let raw: Vec<u8> = [79,67,83,1]
+        bind.Pack.pack(m,mut raw.items)
+        assert (try decode_module(raw.view_of())) is .Err(_)
+    }
+    m.entries[0].name = "n"
+    let duplicate = m.entries[0].clone()
+    m.entries.push(move duplicate)
+    let raw: Vec<u8> = [79,67,83,1]
+    bind.Pack.pack(m,mut raw.items)
+    assert (try decode_module(raw.view_of())) is .Err(_)
+    assert (try m.certificate([])) is .Err(_)
+    assert (try check_module(m,[])) is .Err(Rejection { slot: 0, reason: .Malformed })
+}
+
+test "the maximum encodings and full transparent prefix leave room for conversion" {
+    let max = std.u32.MAX
+    let wide: Vec<u8> = []
+    bind.Pack.pack(Node.App { callee: max, argument: max },mut wide.items)
+    assert wide.len() == 11
+    let nodes = MAX_MODULE_NODES * wide.len()
+    let header = 4 + bind.varint_len(MAX_DECLARATIONS)
+    let size = bind.varint_len(MAX_SOURCE)
+    let declaration = bind.varint_len(MAX_LABEL) + MAX_LABEL + 2 * size + 1
+    assert header + MAX_DECLARATIONS * declaration + nodes <= MAX_FRAME
+    assert header + 64 + MAX_DECLARATIONS * size + nodes <= MAX_FRAME
+    assert 4 + size + MAX_SOURCE * wide.len() <= 131072
+    assert MAX_NODES <= max.to_u64()
+    let base = signature().terms.nodes.len() + MAX_MODULE_NODES
+    assert base + 3 * MAX_SOURCE <= MAX_NODES
+    // Load the full input allotment as transparent definitions, so the
+    // checker must retain every node. The last definition needs β and δ.
+    let m = Module {}
+    let nat = Terms { nodes: [.Const(.Nat)] }
+    let body = Terms {}
+    let n = body.add(.Const(.Nat))
+    let x = body.add(.Var(0))
+    let identity = body.lam([n],x)
+    let zero = body.add(.Global(0))
+    let applied = body.apply(identity,[zero])
+    let refl = body.add(.Const(.Refl))
+    let _ = body.apply(refl,[n,applied])
+    let claim = Terms {}
+    let id = claim.add(.Const(.Id))
+    let ty = claim.add(.Const(.Nat))
+    let z = claim.add(.Const(.Zero))
+    let _ = claim.apply(id,[ty,z,z])
+    let remaining = MAX_MODULE_NODES - body.nodes.len() - claim.nodes.len()
+    let i = 0u64
+    while remaining > 0 {
+        let count = if remaining > MAX_SOURCE { MAX_SOURCE } else { remaining }
+        let zeros = Terms { nodes: Vec.filled(count - 1,Node.Const(.Zero)) }
+        m.entries.push(Declaration { name: "zero$i", statement: nat.clone(), definition: .Some(zeros) })
+        remaining -= count
+        i += 1
+    }
+    m.entries.push(Declaration { name: "end", statement: claim, definition: .Some(body) })
+    assert m.size()? == MAX_MODULE_NODES
+    let usage = check_module(m,[])?
+    assert usage.peak_nodes > base && usage.peak_nodes < MAX_NODES
+}

@@ -1,0 +1,118 @@
+namespace oath.proof
+
+/// Candidates are untrusted. A caller must use check or replay to obtain
+/// a verdict. The two inputs to the kernel are disjoint closed graphs.
+pub struct Candidate {
+    statements: oath.core.Module = oath.core.Module {}
+    proofs: Vec<oath.core.Terms> = []
+    locations: Vec<Position> = []
+    nodes: u64 = 0
+    elaboration: oath.core.Usage = oath.core.Usage {}
+}
+
+priv fn Elab.item(mut e: Elab, tree: Syntax, item: Item, mut output: Candidate)
+    fails { Diagnostic, oath.core.Refusal }
+{
+    let frontier = e.k.sig.terms.nodes.len()
+    defer e.pop_to(0)
+    for param in item.parameters {
+        let ann = param.annotation ?? fail problem(param.name.at, "annotation", "missing parameter type")
+        let a = e.sort(tree, ann)?
+        e.push(param.name, a.term)?
+    }
+    let result = e.sort(tree, item.result)?
+    let ty = e.close(0, result.term, false)?
+    let statement = e.export(ty)?
+    output.nodes += statement.nodes.len()
+    let d = oath.core.Declaration { name: item.name.text.clone(), statement }
+    if item.body is .Some(id) {
+        let value = e.lower(tree, id, .Some(result.term))?
+        let term = e.close(0, value.term, true)?
+        let table = e.export(term)?
+        output.nodes += table.nodes.len()
+        if item.theorem { output.proofs.push(move table) }
+        else { d.definition = .Some(move table) }
+    }
+    if output.nodes > oath.core.MAX_MODULE_NODES { fail oath.core.Refusal.Limit }
+
+    // Keep only compact closed types and transparent values in the scratch
+    // prefix. The kernel will build its own prefix from scratch.
+    e.k.sig.terms.nodes.truncate(frontier)
+    let sig = e.k.load(d.statement)?
+    let value: Option<u32> = if d.definition is .Some(def) { .Some(e.k.load(def)?) } else { .None }
+    e.slots.insert(d.name.clone(), e.globals.len().to_u32())
+    e.globals.push(d.name.clone())
+    e.k.globals.push(oath.core.Binding { ty: sig, value })
+    output.locations.push(item.name.at)
+    output.statements.entries.push(move d)
+}
+
+priv fn compile(tree: Syntax) -> Candidate fails { Diagnostic } {
+    let e = Elab { k: oath.core.Kernel { sig: oath.core.signature(), fuel: oath.core.MODULE_FUEL } }
+    for op in ["+", "-", "*"] {
+        if tree.operators.get_cloned(op) is .Some(slot) { e.operators.insert(slot, op.clone()) }
+    }
+    let result = Candidate {}
+    for item in tree.items {
+        e.current = item.name.text.clone()
+        e.at = item.name.at
+        try { e.item(tree, item, mut result)? } catch {
+            oath.core.Refusal.Limit => {
+                let used = e.k.sig.terms.nodes.len()
+                let why = "elaboration resource limit exceeded (${e.k.fuel} fuel left, $used arena nodes, ${result.nodes} exported nodes)"
+                fail e.issue(e.at, "limit", why, .None, .None)
+            }
+            oath.core.Refusal.Malformed | oath.core.Refusal.Unbound | oath.core.Refusal.ExpectedType |
+            oath.core.Refusal.ExpectedFunction | oath.core.Refusal.TypeMismatch =>
+                fail e.issue(e.at, "type", "ill-typed dependent expression", .None, .None)
+            _ => ?
+        }
+    }
+    result.elaboration = oath.core.Usage { fuel: oath.core.MODULE_FUEL - e.k.fuel, peak_nodes: e.k.peak_nodes }
+    result
+}
+
+pub fn elaborate(source: str) -> Candidate fails { Diagnostic } { compile(parse(source, false)?)? }
+
+pub fn elaborate_sources(sources: Vec<str>) -> Candidate fails { Diagnostic } {
+    compile(parse_sources(sources, false)?)?
+}
+
+/// The consumer reconstructs only the mathematical claims. No proof body
+/// is required, and no theorem has been established by this operation.
+pub fn statements(source: str) -> Candidate fails { Diagnostic } { compile(parse(source, true)?)? }
+
+pub fn statement_sources(sources: Vec<str>) -> Candidate fails { Diagnostic } {
+    compile(parse_sources(sources, true)?)?
+}
+
+pub fn Candidate.rejection(c: Candidate, slot: u64, reason: oath.core.Refusal) -> Diagnostic {
+    let at = if slot < c.locations.len() { c.locations[slot] } else { Position {} }
+    let d = problem(at, "kernel", refusal(reason))
+    if slot < c.statements.entries.len() { d.declaration = c.statements.entries[slot].name.clone() }
+    d
+}
+
+pub fn Candidate.check_cost(c: Candidate) -> oath.core.Usage fails { Diagnostic } {
+    try { oath.core.check_module(c.statements, c.proofs)? } catch {
+        oath.core.Rejection { slot, reason } => fail c.rejection(slot, reason)
+    }
+}
+
+pub fn Candidate.replay_cost(c: Candidate, bytes: [u8]) -> oath.core.Usage fails { Diagnostic } {
+    try { oath.core.replay_module(c.statements, bytes)? } catch {
+        oath.core.BadFrame { why } => fail problem(Position {}, "evidence", why)
+        oath.core.Rejection { slot, reason } => fail c.rejection(slot, reason)
+    }
+}
+
+pub fn Candidate.check(c: Candidate) fails { Diagnostic } { let _ = c.check_cost()? }
+pub fn Candidate.replay(c: Candidate, bytes: [u8]) fails { Diagnostic } { let _ = c.replay_cost(bytes)? }
+
+/// Check the exact bytes that will be handed to the caller.
+pub fn Candidate.certify(c: Candidate) -> Vec<u8> fails { Diagnostic } {
+    let bytes = try { c.statements.certificate(c.proofs)? }
+        catch { oath.core.BadFrame { why } => fail problem(Position {}, "evidence", why) }
+    c.replay(bytes.view_of())?
+    bytes
+}

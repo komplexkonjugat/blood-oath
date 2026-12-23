@@ -1,0 +1,240 @@
+namespace oath.proof
+
+priv const PLUS: str = "def plus(x: Nat, y: Nat) -> Nat { induction x { Zero => y Succ(k, ih) => Succ(ih) } }\ninfix + = plus\n"
+
+priv fn verified(text: str) fails { Diagnostic } {
+    let c = elaborate(text)?
+    c.check()?
+    let bytes = c.certify()?
+    let spec = statements(text)?
+    spec.replay(bytes.view_of())?
+}
+
+test "named arithmetic and path operations replay without theorem bodies" {
+    let ty = "theorem right(n: Nat) -> n + 0 == n"
+    let lemma = "$ty { induction n { Zero => refl Succ(k, ih) => cong(Succ, ih) } }"
+    let other = "theorem both(n: Nat) -> n + 0 == n + 0 { trans(right(n), symm(right(n))) }"
+    let source = "$PLUS$lemma\n$other"
+    let c = elaborate(source)?
+    c.check()?
+    let bytes = c.certify()?
+    let spec = statements("$PLUS$ty; theorem both(n: Nat) -> n + 0 == n + 0;")?
+    assert spec.proofs.len() == 0
+    spec.replay(bytes.view_of())?
+    let bad = statements("$PLUS$ty; theorem both(n: Nat) -> n + 0 == n;")?
+    assert (try bad.replay(bytes.view_of())) is .Err(Diagnostic { code: "evidence" })
+}
+
+test "unfolding a transparent alias stops at a theorem even with its proof in hand" {
+    let alias = "def alias -> Nat { hidden }"
+    let law = "theorem reuse -> alias == hidden"
+    let spec = statements("theorem hidden -> Nat; $alias $law;")?
+    let bytes = spec.statements.encode()?
+    let decoded = Candidate { statements: oath.core.decode_module(bytes.view_of())? }
+    for n in ["0","1"] {
+        let source = "theorem hidden -> Nat { $n } $alias"
+        let c = elaborate("$source $law { refl }")?
+        assert c.statements.encode()? == bytes
+        let proof = c.certify()?
+        spec.replay(proof.view_of())?
+        decoded.replay(proof.view_of())?
+        let bad = "theorem reuse -> alias == $n"
+        assert (try elaborate("$source $bad { refl }")) is .Err(Diagnostic { code: "type" })
+        let false_law = statements("theorem hidden -> Nat; $alias $bad;")?
+        let forged = false_law.statements.certificate(c.proofs)?
+        assert (try false_law.replay(forged.view_of())) is .Err(Diagnostic { code: "kernel", declaration: "reuse" })
+    }
+}
+
+test "candidate certification recomputes the aggregate node count from the tables" {
+    let c = statements("theorem a -> Nat; theorem b -> Nat; theorem c -> Nat; theorem d -> Nat;")?
+    for _i in 0..4 {
+        c.proofs.push(oath.core.Terms { nodes: Vec.filled(oath.core.MAX_SOURCE,oath.core.Node.Const(.Zero)) })
+    }
+    assert (try c.certify()) is .Err(Diagnostic { code: "evidence", message: "proof node limit exceeded" })
+    assert (try c.check()) is .Err(Diagnostic { code: "kernel", declaration: "d", message: "checking resource limit exceeded" })
+}
+
+test "function universes, polymorphic applications and dependent pairs" {
+    verified("def U -> Type(1) { Type }
+        def id -> forall(A: Type, x: A) -> A { fn(A, x) => x }
+        def pack -> Sigma(Nat, fn(k) => Vector<Nat, k>) { pair(0, Nil(Nat)) }
+        theorem index -> fst(pack) == id(Nat, 0) { refl }
+        theorem projection -> snd(pack) == Nil(Nat) { refl }
+        theorem transport(A: Type, x: A, y: A, p: x == y, P: A -> Type, d: P(x)) -> P(y) {
+            rewrite(p, P, d)
+        }")?
+}
+
+test "the vector induction hypothesis follows the tail index" {
+    let start = "$PLUS def cat(T: Type, n: Nat, m: Nat, xs: Vector<T,n>, ys: Vector<T,m>) ->"
+    let body = "{ induction xs { Nil => ys Cons(k, x, tail, ih) => Cons(T, k + m, x, ih) } }"
+    verified("$start Vector<T,n + m> $body")?
+    assert (try elaborate("$start Vector<T,n + m + 1> $body")) is .Err(Diagnostic { code: "type" })
+}
+
+test "a goal diagnostic reports the branch and its named assumptions" {
+    let source = "${PLUS}theorem right(n: Nat) -> n + 0 == n {
+        induction n { Zero => refl Succ(k, ih) => ? }
+    }"
+    let .Err(d) = try elaborate(source) else { assert false; return }
+    assert d.code == "hole" && d.declaration == "right" && d.at.line == 4
+    assert d.assumptions.len() == 3 && d.assumptions[1].name == "k"
+    assert d.assumptions[2].name == "ih" && d.assumptions[2].ty == "(k + 0) == k"
+    assert d.expected == "(Succ(k) + 0) == Succ(k)"
+    let .Err(err) = try elaborate("theorem nope(n: Nat) -> n == Succ(n) { refl }") else { assert false; return }
+    assert err.expected == "n == Succ(n)" && err.inferred == "n == n"
+}
+
+test "goal printing avoids capture by generated binders, locals and abbreviations" {
+    let g = "def v0 -> Nat { 0 } theorem t -> forall(a: Nat) -> a == v0 { ? }"
+    let .Err(d) = try elaborate(g) else { assert false; return }
+    assert d.expected == "forall (v0_: Nat) -> v0_ == v0"
+    let s = "def x -> Nat { 0 } theorem z -> x == 0 { refl } theorem t(x: Nat) -> x == 0 { z }"
+    let .Err(err) = try elaborate(s) else { assert false; return }
+    assert err.expected == "x == 0" && err.inferred == "global.x == 0"
+    let alias = "def x -> Nat { 0 } theorem t -> forall(a: Nat) -> a == x { let v0 = 0; let x = 1; ? }"
+    let .Err(hole) = try elaborate(alias) else { assert false; return }
+    assert hole.expected == "forall (v0_: Nat) -> v0_ == global.x"
+}
+
+test "no holes, axioms, predicativity violations, recursion, capture or false paths" {
+    for source in [
+        "theorem a -> Nat;", "theorem a -> Nat { _ }", "theorem a -> Nat { ? }",
+        "def u -> Type { Type }", "def u -> Type(1) { Nat }", "def u -> Nat { Type }",
+        "def loop(n: Nat) -> Nat { loop(n) }", "theorem a -> Nat { b } theorem b -> Nat { a }",
+        "def x -> Nat { 0 } def x -> Nat { x }", "def f(x: Nat) -> Nat -> Nat { fn(x) => x }",
+        "def bad(A: Type, x: A) -> Nat -> A { fn(y) => y }", "theorem lie -> 0 == 1 { refl }",
+        "def x -> Nat { 0(0) }", "def v -> Vector<Nat,0> { Cons(Nat,0,0,Nil(Nat)) }",
+        "theorem bad(n: Nat) -> n == 0 { induction n { Zero => refl Succ(k, ih) => ih } }",
+        "theorem fake -> 0 == 1 { trans(Refl(Nat,0), Refl(Nat,1)) }",
+        "theorem a -> Nat { axiom }", "theorem a -> Nat { assume }", "theorem a -> Nat { sorry }"
+    ] {
+        assert (try elaborate(source)) is .Err(_)
+    }
+}
+
+test "unused abbreviations cannot hide ill-formed identity types or incomplete evidence" {
+    verified("theorem ok -> 0 == 0 { let unused = refl(0); refl }")?
+    for bad in ["refl(Nat)", "cong(fn(x: Nat) => Nat, refl(0))", "Refl(Type, Nat)", "Nat == Nat",
+                "refl(Type)", "refl(fn(A: Type) => A)", "?", "rw(refl(0),refl)"] {
+        let s = "theorem ok -> 0 == 0 { let unused = $bad; refl }"
+        assert (try elaborate(s)) is .Err(_)
+    }
+    let large = "theorem ok(n: Nat) -> n == n { let unused: forall(A: Type) -> n == n = rw(refl(n), fn(A) => refl); refl }"
+    assert (try elaborate(large)) is .Err(Diagnostic { code: "universe" })
+}
+
+test "erased annotations reject unsupported large cases and ill-scoped rewrite motives" {
+    let defn = "def drop(A: Type(1)) -> Type { Nat }"
+    let ann = "drop(cases True { True(t) => Type False(f) => Type })"
+    for bad in ["def f -> Nat { let x: $ann = 0; x }", "def f -> Nat -> Nat { fn(x: $ann) => x }"] {
+        assert (try elaborate("$defn $bad")) is .Err(Diagnostic { code: "universe" })
+    }
+    let family = "def ignore(A: Type, a: A) -> Type { Nat }"
+    let proof = "ignore(xs == xs, rw(refl(n),refl))"
+    for bad in ["Nat { let x: $proof = 0; x }", "Nat -> Nat { fn(x: $proof) => x }"] {
+        let s = "$family theorem t(n: Nat, xs: Vector<Nat,n>) -> $bad"
+        assert (try elaborate(s)) is .Err(Diagnostic { code: "motive" })
+    }
+    verified("$defn def f -> Nat -> Nat { fn(x: drop(Type)) => x }")?
+}
+
+test "canonical syntax sharing remaps both children and preserves checked replay" {
+    let c = elaborate("theorem shared(n: Nat) -> Succ(n) == Succ(n) { refl }")?
+    let d = elaborate("theorem shared(k: Nat) -> let x = Succ(k); x == x { refl(Succ(k)) }")?
+    // Nat, Id, Id Nat, Succ, #0, Succ #0, partial Id, complete Id, Pi.
+    assert c.statements.entries[0].statement.nodes.len() == 9
+    assert c.statements.encode()? == d.statements.encode()?
+    assert c.certify()? == d.certify()?
+    verified("theorem nested(n: Nat, k: Nat, p: n == k) -> forall(f: Nat -> Nat) -> f(n) == f(k) {
+        rw(p, fn(f) => refl)
+    }")?
+}
+
+test "argument mismatch under a shared transparent function still permits reduction" {
+    verified("def ignore(x: Nat) -> Nat { 0 }
+        theorem ok -> ignore(0) == ignore(1) { refl }")?
+    let bad = "def keep(x: Nat) -> Nat { x } theorem no -> keep(0) == keep(1) { refl }"
+    assert (try elaborate(bad)) is .Err(Diagnostic { code: "type" })
+}
+
+test "induction reports the permitted motive universe before checking branches" {
+    for expr in [
+        "def ntype(n: Nat) -> Type { induction n { Zero => Nat Succ(_,_) => Bool } }",
+        "def vtype(n: Nat, v: Vector<Nat,n>) -> Type { induction v { Nil => Nat Cons(_,_,_,_) => Bool } }",
+        "def big(xs: List<Nat>) -> Type(1) { induction xs { Empty => Type Link(_,_,_) => Type } }"
+    ] {
+        let .Err(d) = try elaborate(expr) else { assert false; return }
+        assert d.code == "universe" && d.message.contains("induction requires a goal in Type")
+        assert d.expected == "Type" || d.expected == "Type(1)"
+    }
+}
+
+test "constructor disjointness follows from a Boolean observation and type-valued cases" {
+    verified("def tag(n: Nat) -> Bool { induction n { Zero => True Succ(_,_) => False } }
+        def blank(T: Type, xs: List<T>) -> Bool { induction xs { Empty => True Link(_,_,_) => False } }
+        def distinguish(T: Type, b: Bool) -> Type { BoolElim1(fn(_) => Type,0 == 0,T,b) }
+        theorem distinct(T: Type, n: Nat, bad: Zero == Succ(n)) -> T {
+            rewrite(cong(tag,bad),distinguish(T),refl)
+        }
+        theorem separated(T: Type, x: T, xs: List<T>, bad: Empty(T) == Link(T,x,xs), A: Type) -> A {
+            rewrite(cong(blank(T),bad),distinguish(A),refl)
+        }")?
+}
+
+test "rewriting under nested binders preserves free variables and checks the new motive" {
+    verified("theorem lift(x: Nat, y: Nat, p: x == y) ->
+        forall(a: Nat, f: Nat -> Nat -> Nat, b: Nat) -> f(a,x) == f(a,y) {
+            rw(p,fn(a,f,b) => refl)
+        }
+        theorem dependent(x: Nat, y: Nat, p: x == y) ->
+            forall(f: Nat -> Nat) -> Vector<Nat,f(x)> -> Vector<Nat,f(y)> {
+            rw(p,fn(f,v) => v)
+        }")?
+    // At depth one, the bound argument is #0. `p` must only change the
+    // free x; replacing this #0 would incorrectly close the goal.
+    let captured = "theorem bad(x: Nat, y: Nat, p: x == y) ->
+        forall(a: Nat) -> a == x { rw(p,fn(a) => refl) }"
+    assert (try elaborate(captured)) is .Err(Diagnostic { code: "type" })
+    let dependent = "theorem bad(n: Nat, m: Nat, p: n == m, v: Vector<Nat,n>) ->
+        forall(i: Nat) -> Id(Vector<Nat,n>,v,v) { rw(p,fn(i) => refl) }"
+    assert (try elaborate(dependent)) is .Err(Diagnostic { code: "motive" })
+    let multiple = "theorem bad(n: Nat, m: Nat, p: n == m, v: Vector<Nat,n>) ->
+        forall(w: Vector<Nat,n>) -> Id(Vector<Nat,n>,w,v) { rw(p,fn(w) => refl) }"
+    assert (try elaborate(multiple)) is .Err(Diagnostic { code: "motive" })
+    // Introduce the endpoint before rewriting. It remains free across
+    // the two binders still inside the goal.
+    verified("theorem lift_under -> forall(x: Nat, y: Nat, p: x == y, f: Nat -> Nat -> Nat, z: Nat) ->
+        f(x,z) == f(y,z) { fn(x,y,p) => rw(p,fn(f,z) => refl) }")?
+    // A definitionally equal but syntactically different endpoint does
+    // not match, even though conversion can prove the underlying goal.
+    let miss = "def zero -> Nat { 0 } theorem same -> 0 == 0 { rw(refl(zero),refl) }"
+    assert (try elaborate(miss)) is .Err(Diagnostic { code: "rewrite" })
+}
+
+test "list and Boolean eliminators compute at both levels and reject invalid branches" {
+    verified("def Flip(b: Bool) -> Type { BoolElim1(fn(_) => Type, Nat, Bool, b) }
+        def yes -> Flip(True) { 0 }
+        def no -> Flip(False) { False }
+        def code(xs: List<Bool>) -> Type {
+            induction xs { Empty => Nat Link(b, _, _) => Flip(b) }
+        }
+        def witness -> code(Link(Bool,False,Empty(Bool))) { True }
+        def size(xs: List<Bool>) -> Nat {
+            induction xs { Empty => 0 Link(_,_,n) => Succ(n) }
+        }
+        theorem compute -> size(Link(Bool,False,Link(Bool,True,Empty(Bool)))) == 2 { refl }
+        theorem branch(b: Bool) -> BoolElim(fn(_) => Bool, True, False, b) == b {
+            cases b { True(h) => rw(h,refl) False(h) => rw(h,refl) }
+        }")?
+    for bad in [
+        "def u -> Type { BoolElim(fn(_) => Type, Nat, Bool, True) }",
+        "def u -> Type { BoolElim1(fn(_) => Type, Nat, True, True) }",
+        "def bad -> List<Nat> { Link(Nat,True,Empty(Nat)) }",
+        "def bad(xs: List<Nat>) -> Nat { induction xs { Empty => 0 Link(_,ys,_) => ys } }",
+        "theorem bad(b: Bool) -> b == True { cases b { True(h) => h False(h) => h } }",
+        "theorem bad(b: Bool) -> b == True { refl }",
+        "theorem bad(xs: List<Nat>) -> xs == Empty(Nat) { refl }"
+    ] { assert (try elaborate(bad)) is .Err(_) }
+}

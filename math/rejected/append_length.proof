@@ -1,0 +1,13 @@
+def sum(n: Nat, m: Nat) -> Nat {
+    induction n { Zero => m Succ(k, ih) => Succ(ih) }
+}
+infix + = sum
+
+// The empty case already fails: ys has exactly m elements.
+def append(T: Type, n: Nat, m: Nat, xs: Vector<T, n>, ys: Vector<T, m>)
+    -> Vector<T, n + m + 1> {
+    induction xs {
+        Nil => ys
+        Cons(k, x, tail, ih) => Cons(T, k + m, x, ih)
+    }
+}

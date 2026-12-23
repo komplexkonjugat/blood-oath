@@ -1,0 +1,120 @@
+namespace oath.proof
+
+test "operators bind to earlier slots; arrows and equality have different precedence" {
+    let s = "def combine(a: Nat, b: Nat) -> Nat { a }\ninfix + = combine\n// π\ntheorem law(a: Nat) -> a + 0 == a { refl }"
+    let tree = parse(s, false)?
+    assert tree.items.len() == 2
+    assert tree.items[1].name.at.line == 4
+    assert tree.items[1].name.at.column == 9
+    let .Equality { left, .. } = tree.nodes[tree.items[1].result].form else { assert false; return }
+    let .Apply { callee, args } = tree.nodes[left].form else { assert false; return }
+    assert args.len() == 2 && tree.nodes[callee].form is .Operator(0)
+    let decl = parse("def k -> Nat -> Nat -> Nat { fn (x,y) => x }", false)?
+    let .Bind { body, .. } = decl.nodes[decl.items[0].result].form else { assert false; return }
+    assert decl.nodes[body].form is .Bind { lambda: false }
+}
+
+test "statement selection skips only balanced theorem bodies" {
+    let s = "def n -> Nat { 0 } theorem t -> n == 0 { { } } theorem u -> Nat;"
+    assert (try parse(s, false)) is .Err(_)
+    let tree = parse(s, true)?
+    assert tree.items.len() == 3 && tree.items[0].body is .Some
+    assert tree.items[1].body is .None && tree.items[2].body is .None
+    assert (try parse("def n -> Nat;", true)) is .Err(_)
+    assert (try parse("theorem n -> Nat {", true)) is .Err(_)
+}
+
+test "a proof or declaration cannot consume any part of the next file" {
+    let broken: Vec<str> = ["theorem first -> 0 == 0 {", "theorem required -> 0 == 1;", "}",
+        "theorem last -> 1 == 1;"]
+    assert (try statement_sources(broken)) is .Err(Diagnostic { code: "syntax" })
+    for mode in [true, false] {
+        assert (try parse_sources(["def split -> Nat {", "0 }"],mode)) is .Err(Diagnostic { code: "syntax" })
+        assert (try parse_sources(["def split ->", "Nat { 0 }"],mode)) is .Err(Diagnostic { code: "syntax" })
+        assert (try parse_sources([],mode)) is .Err(Diagnostic { code: "syntax" })
+    }
+    let good = elaborate_sources(["def first(a: Nat, b: Nat) -> Nat { a } infix + = first // {",
+        "theorem ok -> 0 + 1 == 0 { refl } // }"])?
+    let bytes = good.certify()?
+    statement_sources(["def first(a: Nat, b: Nat) -> Nat { a } infix + = first",
+        "theorem ok -> 0 + 1 == 0;"])?.replay(bytes.view_of())?
+    let extras = statement_sources(["def first(a: Nat, b: Nat) -> Nat { a } infix + = first",
+        "theorem required -> 0 == 1;", "theorem ok -> 0 + 1 == 0;"])?
+    assert (try extras.replay(bytes.view_of())) is .Err(Diagnostic { code: "evidence" })
+}
+
+test "bad syntax, giant numerals, duplicate names, and excessive nesting are diagnostics" {
+    for s in ["", "axiom contradiction -> Nat", "def z -> Nat { 1 == 2 == 3 }",
+        "def n -> Nat { 99999999999999999999999999 }", "def n -> Type(32) { Nat }",
+        "def n -> Nat { 0 } theorem n -> Nat { 1 }", "def Nat -> Nat { 0 }",
+        "infix + = plus", "def x -> Nat { 1 + 1 }", "theorem x -> Nat { induction x { Zero => 0 } }",
+        "def f(x:) -> Nat { 1 }", "def x -> Nat { f() }", "def x -> Nat { λ }", "def n -> Nat { 0 } @"] {
+        assert (try parse(s, false)) is .Err(_)
+    }
+    let deep = "0"
+    for _i in 0..MAX_NESTING { deep = "Succ($deep)" }
+    assert (try parse("def n -> Nat { $deep }", false)) is .Err(Diagnostic { code: "limit" })
+}
+
+test "boundary lengths, numerals and UTF-8 get precise source diagnostics" {
+    let name = "abcdefghijklmnopqrstuvwxyz_0123456789_ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    assert name.len == 64
+    let ok = "// Π 🩸\r\ndef $name -> Nat { 64 }"
+    let c = elaborate(ok)?
+    c.check()?
+    assert c.locations[0].line == 2 && c.locations[0].column == 5
+    let .Err(long) = try parse("def ${name}x -> Nat { 0 }",false) else { assert false; return }
+    assert long.code == "limit" && long.at.offset == 4 && long.message.contains("64 bytes")
+    for bad in ["65","18446744073709551615","18446744073709551616"] {
+        assert (try elaborate("def num -> Nat { $bad }")) is .Err(Diagnostic { code: "limit" })
+    }
+    for suffix in ["λ", "🩸", "1", "extra", "; ;", ")", "theorem"] {
+        for mode in [false,true] {
+            assert (try parse("$ok $suffix",mode)) is .Err(Diagnostic { code: "syntax" })
+        }
+    }
+    let .Err(d) = try parse("// 雪\n  λ",false) else { assert false; return }
+    assert d.code == "syntax" && d.at.line == 2 && d.at.column == 3 && d.at.offset == 9
+}
+
+test "parentheses, binder depth, context length and long application spines are bounded" {
+    let parens = "0"
+    let lambda = "0"
+    let pi = "Nat"
+    let params = ""
+    let spine = "f"
+    for i in 0..MAX_NESTING {
+        parens = "($parens)"
+        lambda = "fn(x$i: Nat) => $lambda"
+        pi = "Nat -> $pi"
+        spine = "$spine(0)"
+    }
+    for expr in [parens,lambda,pi] {
+        assert (try parse("def n -> Nat { $expr }",false)) is .Err(Diagnostic { code: "limit" })
+    }
+    for i in 0..MAX_LOCALS { params = "${params}n$i: Nat, " }
+    let limit = "def at_limit($params) -> Nat { n0 }"
+    elaborate(limit)?.check()?
+    let many = "def many(${params}x: Nat) -> Nat { x }"
+    assert (try parse(many,false)) is .Err(Diagnostic { code: "limit", message: "too many parameters" })
+    let extra = "def extra($params) -> Nat { let x = 0; x }"
+    assert (try elaborate(extra)) is .Err(Diagnostic { code: "limit", message: "local context limit exceeded" })
+    let flat = "def run(f: Nat -> Nat) -> Nat { $spine }"
+    let _ = parse(flat,false)?
+    assert (try elaborate(flat)) is .Err(Diagnostic { code: "limit", message: "elaboration nesting limit exceeded" })
+}
+
+test "shadowing never captures an earlier binder or abbreviation" {
+    for s in [
+        "def f(x: Nat, x: Nat) -> Nat { x }",
+        "def f(x: Nat) -> Nat { let x = 1; x }",
+        "def f -> Nat -> Nat { let x = 1; fn(x) => x }",
+        "def f -> Nat { let x = 1; let x = 2; x }",
+        "def f(n: Nat) -> Nat { induction n { Zero => 0 Succ(x,x) => x } }"
+    ] {
+        let .Err(d) = try elaborate(s) else { assert false; return }
+        assert d.code == "name" && d.message == "duplicate local `x`"
+    }
+    let c = elaborate("def x -> Bool { False } def f(x: Nat) -> Nat { x } theorem t -> f(1) == 1 { refl }")?
+    c.check()?
+}

@@ -1,5 +1,6 @@
-/// The complete logical signature. The four families eliminate into U0.
-/// There is no operation for importing user declarations or Blood calls.
+/// The complete primitive signature. Bool and List also have eliminators
+/// into U1 for defining small families by cases and structural induction.
+/// No module can extend this table or call Blood.
 namespace oath.core
 
 struct Signature { terms: Terms, types: Map<Primitive, u32> }
@@ -87,5 +88,45 @@ fn signature() -> Signature {
     let fst = g.apply(first, [c, b, a])
     let snd = g.apply(b, [fst])
     types.insert(.Second, g.pi([u, fiber, pair], snd))
+
+    let boolean = g.add(.Const(.Bool))
+    let yes = g.add(.Const(.True))
+    let no = g.add(.Const(.False))
+    types.insert(.Bool, u)
+    types.insert(.True, boolean)
+    types.insert(.False, boolean)
+    let at_yes = g.apply(a, [yes])
+    let at_no = g.apply(b, [no])
+    let bool_result = g.apply(d, [a])
+
+    let list = g.add(.Const(.List))
+    let end = g.add(.Const(.Empty))
+    let link = g.add(.Const(.Link))
+    let la = g.apply(list, [a])
+    let lb = g.apply(list, [b])
+    let lc = g.apply(list, [c])
+    let ld = g.apply(list, [d])
+    types.insert(.List, g.pi([u], u))
+    types.insert(.Empty, g.pi([u], la))
+    types.insert(.Link, g.pi([u, a, lb], lc))
+
+    // A, P : List A -> U i, z : P (Empty A),
+    // s : (x:A) (xs:List A) -> P xs -> P (Link A x xs), ys : List A.
+    let empty_b = g.apply(end, [b])
+    let at_empty = g.apply(a, [empty_b])
+    let list_ih = g.apply(d, [a])
+    let linked = g.apply(link, [f, c, b])
+    let list_step_result = g.apply(e, [linked])
+    let list_step = g.pi([c, ld, list_ih], list_step_result)
+    let list_result = g.apply(d, [a])
+    for level in [0u32, 1u32] {
+        let universe = g.add(.Universe(level))
+        let bool_family = g.pi([boolean], universe)
+        let bool_ty = g.pi([bool_family, at_yes, at_no, boolean], bool_result)
+        let list_family = g.pi([la], universe)
+        let list_ty = g.pi([u, list_family, at_empty, list_step, ld], list_result)
+        types.insert(if level == 0 { Primitive.BoolElim } else { Primitive.BoolElim1 }, bool_ty)
+        types.insert(if level == 0 { Primitive.ListElim } else { Primitive.ListElim1 }, list_ty)
+    }
     Signature { terms: g, types }
 }

@@ -1,0 +1,83 @@
+import order
+
+// Capacity counts records, not gaps. A comparison can distinguish one
+// pivot and two remaining intervals of the preceding capacity.
+def capacity(h: Nat) -> Nat {
+    induction h { Zero => 0 Succ(_, c) => Succ(c + c) }
+}
+def pow2(h: Nat) -> Nat {
+    induction h { Zero => 1 Succ(_, p) => p + p }
+}
+theorem capacity_power(h: Nat) -> pow2(h) == Succ(capacity(h)) {
+    induction h {
+        Zero => refl
+        Succ(k, ih) => trans(cong(fn(n: Nat) => n + n,ih),cong(Succ,add_succ(capacity(k),capacity(k))))
+    }
+}
+
+theorem plus_mono(a: Nat, b: Nat, c: Nat, d: Nat, ac: Le(a,c), bd: Le(b,d))
+    -> Le(a + b,c + d) {
+    let mid: Le(a + d,c + d) = rw(add_comm(a,d),add_comm(c,d),add_mono(d,a,c,ac));
+    le_trans(a + b,a + d,c + d,add_mono(a,b,d,bd),mid)
+}
+theorem capacity_mono(i: Nat) -> forall(j: Nat) -> Le(i,j) -> Le(capacity(i),capacity(j)) {
+    induction i {
+        Zero => fn(_,_) => refl
+        Succ(a, ih) => fn(j) => induction j {
+            Zero => fn(bad) => void(Le(capacity(Succ(a)),0),bad)
+            Succ(b, _) => fn(h) =>
+                plus_mono(capacity(a),capacity(a),capacity(b),capacity(b),ih(b,h),ih(b,h))
+        }
+    }
+}
+
+// Reuse the previous height while there is room. At a full level one
+// further level always suffices. Both claims are proved below.
+def grow(n: Nat, h: Nat) -> Nat { Choose(Nat,le(Succ(n),capacity(h)),h,Succ(h)) }
+def height(n: Nat) -> Nat {
+    induction n { Zero => 0 Succ(k, ih) => grow(k,ih) }
+}
+theorem grow_fits(n: Nat, h: Nat, prev: Le(n,capacity(h))) -> Le(Succ(n),capacity(grow(n,h))) {
+    cases le(Succ(n),capacity(h)) {
+        True(t) => rewrite(symm(choose_yes(Nat,le(Succ(n),capacity(h)),h,Succ(h),t)),
+            fn(i) => Le(Succ(n),capacity(i)),t)
+        False(f) =>
+            let c = capacity(h);
+            rewrite(symm(choose_no(Nat,le(Succ(n),c),h,Succ(h),f)),
+                fn(i) => Le(Succ(n),capacity(i)),le_trans(n,c,c + c,prev,le_add(c,c)))
+    }
+}
+theorem height_fits(n: Nat) -> Le(n,capacity(height(n))) {
+    induction n { Zero => refl Succ(k, ih) => grow_fits(k,height(k),ih) }
+}
+theorem grow_least(n: Nat, h: Nat, k: Nat, fits: Le(Succ(n),capacity(k)), prev: Le(h,k))
+    -> Le(grow(n,h),k) {
+    cases le(Succ(n),capacity(h)) {
+        True(t) => rewrite(symm(choose_yes(Nat,le(Succ(n),capacity(h)),h,Succ(h),t)),fn(i) => Le(i,k),prev)
+        False(f) =>
+            let strict: Lt(h,k) = cases le(k,h) {
+                True(t) => void(Lt(h,k),clash(le(Succ(n),capacity(h)),
+                    le_trans(Succ(n),capacity(k),capacity(h),fits,capacity_mono(k,h,t)),f))
+                False(g) => not_le(k,h,g)
+            };
+            rewrite(symm(choose_no(Nat,le(Succ(n),capacity(h)),h,Succ(h),f)),fn(i) => Le(i,k),strict)
+    }
+}
+theorem height_least(n: Nat) -> forall(k: Nat) -> Le(n,capacity(k)) -> Le(height(n),k) {
+    induction n {
+        Zero => fn(_, _) => refl
+        Succ(a, ih) => fn(k,h) => grow_least(a,height(a),k,h,ih(k,weaken(a,capacity(k),h)))
+    }
+}
+
+// A characterization independent of grow and capacity: h is the least
+// natural exponent with n+1 <= 2^h. This is ceil(log2(n+1)), including n=0.
+def CeilingLog2(m: Nat, h: Nat) -> Type {
+    And(Le(m,pow2(h)),forall(k: Nat) -> Le(m,pow2(k)) -> Le(h,k))
+}
+theorem height_log(n: Nat) -> CeilingLog2(Succ(n),height(n)) {
+    pair(rw(capacity_power(height(n)),height_fits(n)),
+        fn(k,h) => height_least(n,k,rewrite(capacity_power(k),Le(Succ(n)),h)))
+}
+theorem ceiling_unique(m: Nat, h: Nat, k: Nat, a: CeilingLog2(m,h), b: CeilingLog2(m,k))
+    -> h == k { le_antisym(h,k,snd(a)(k,fst(b)),snd(b)(h,fst(a))) }

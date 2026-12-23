@@ -1,0 +1,142 @@
+import height
+import sequences
+
+// For an interval of n+1 records, split the n non-pivot records into
+// a = ceil(n/2) and b = floor(n/2). Thus a is floor((n+1)/2).
+// Swapping and incrementing makes these sizes structurally recursive.
+def halves(n: Nat) -> And(Nat,Nat) {
+    induction n {
+        Zero => pair(0,0)
+        Succ(_, ih) => pair(Succ(snd(ih)),fst(ih))
+    }
+}
+def left_size(n: Nat) -> Nat { fst(halves(n)) }
+def right_size(n: Nat) -> Nat { snd(halves(n)) }
+theorem half_sum(n: Nat) -> left_size(n) + right_size(n) == n {
+    induction n {
+        Zero => refl
+        Succ(k, ih) => cong(Succ,trans(add_comm(right_size(k),left_size(k)),ih))
+    }
+}
+theorem balanced(n: Nat) -> And(Le(right_size(n),left_size(n)),Le(left_size(n),Succ(right_size(n)))) {
+    induction n {
+        Zero => pair(refl,refl)
+        Succ(_, ih) => pair(snd(ih),fst(ih))
+    }
+}
+theorem halves_smaller(n: Nat) -> And(Lt(left_size(n),Succ(n)),Lt(right_size(n),Succ(n))) {
+    let a = left_size(n);
+    let b = right_size(n);
+    let sum = half_sum(n);
+    pair(rewrite(sum,Le(a),le_add(a,b)),rewrite(sum,Le(b),le_add_left(a,b)))
+}
+theorem left_fits(n: Nat, c: Nat, fit: Le(n,c + c)) -> Le(left_size(n),c) {
+    let a = left_size(n);
+    let b = right_size(n);
+    cases le(a,c) {
+        True(t) => t
+        False(f) =>
+            let ca = not_le(a,c,f);
+            let cb: Le(c,b) = le_trans(Succ(c),a,Succ(b),ca,snd(balanced(n)));
+            let large = plus_mono(Succ(c),c,a,b,ca,cb);
+            void(Le(a,c),impossible(c + c,n,rewrite(half_sum(n),Lt(c + c),large),fit))
+    }
+}
+theorem right_fits(n: Nat, c: Nat, fit: Le(n,c + c)) -> Le(right_size(n),c) {
+    le_trans(right_size(n),left_size(n),c,fst(balanced(n)),left_fits(n,c,fit))
+}
+theorem left_covers(n: Nat, c: Nat, cover: Le(left_size(n),c)) -> Le(n,c + c) {
+    let a = left_size(n);
+    let b = right_size(n);
+    let bc = le_trans(b,a,c,fst(balanced(n)),cover);
+    rewrite(half_sum(n),fn(m) => Le(m,c + c),plus_mono(a,b,c,c,cover,bc))
+}
+
+// A focus consists of the prefix, an actual element, and the suffix.
+// Walking starts with a nonempty interval. It uses no default element,
+// partial indexing operation, or assumption about the existence of T.
+def Focus(T: Type) -> Type { Sigma(List<T>,fn(_) => And(T,List<T>)) }
+def focus(T: Type, l: List<T>, x: T, r: List<T>) -> Focus(T) { pair(l,pair(x,r)) }
+def before(T: Type, s: Focus(T)) -> List<T> { fst(s) }
+def pivot(T: Type, s: Focus(T)) -> T { fst(snd(s)) }
+def after(T: Type, s: Focus(T)) -> List<T> { snd(snd(s)) }
+def unfocus(T: Type, s: Focus(T)) -> List<T> {
+    join(T,before(T,s),Link(T,pivot(T,s),after(T,s)))
+}
+def back(T: Type, x: T, s: Focus(T)) -> Focus(T) {
+    focus(T,Link(T,x,before(T,s)),pivot(T,s),after(T,s))
+}
+def walk(T: Type, k: Nat) -> T -> List<T> -> Focus(T) {
+    induction k {
+        Zero => fn(x,xs) => focus(T,Empty(T),x,xs)
+        Succ(_, ih) => fn(x,xs) => induction xs {
+            Empty => focus(T,Empty(T),x,Empty(T))
+            Link(y,ys,_) => back(T,x,ih(y,ys))
+        }
+    }
+}
+def middle(T: Type, x: T, xs: List<T>) -> Focus(T) {
+    walk(T,left_size(length(T,xs)),x,xs)
+}
+theorem walk_rebuild(T: Type, k: Nat) -> forall(x: T, xs: List<T>) ->
+    unfocus(T,walk(T,k,x,xs)) == Link(T,x,xs) {
+    induction k {
+        Zero => fn(_,_) => refl
+        Succ(_, ih) => fn(x,xs) => induction xs {
+            Empty => refl
+            Link(y,ys,_) => cong(Link(T,x),ih(y,ys))
+        }
+    }
+}
+theorem middle_rebuild(T: Type, x: T, xs: List<T>) ->
+    unfocus(T,middle(T,x,xs)) == Link(T,x,xs) {
+    walk_rebuild(T,left_size(length(T,xs)),x,xs)
+}
+def Sizes(T: Type, s: Focus(T), a: Nat, b: Nat) -> Type {
+    And(length(T,before(T,s)) == a,length(T,after(T,s)) == b)
+}
+def predecessor(n: Nat) -> Nat {
+    induction n { Zero => 0 Succ(k,_) => k }
+}
+theorem zero_succ(n: Nat, h: 0 == Succ(n)) -> Void {
+    rewrite(h,fn(m) => Le(m,0),refl)
+}
+theorem walk_sizes(T: Type, k: Nat) -> forall(x: T, xs: List<T>, r: Nat) ->
+    length(T,xs) == k + r -> Sizes(T,walk(T,k,x,xs),k,r) {
+    induction k {
+        Zero => fn(_,_,_,h) => pair(refl,h)
+        Succ(j, ih) => fn(x,xs) => induction xs {
+            Empty => fn(r,h) => void(Sizes(T,walk(T,Succ(j),x,Empty(T)),Succ(j),r),zero_succ(j + r,h))
+            Link(y,ys,_) => fn(r,h) =>
+                let prev = ih(y,ys,r,cong(predecessor,h));
+                pair(cong(Succ,fst(prev)),snd(prev))
+        }
+    }
+}
+theorem middle_sizes(T: Type, x: T, xs: List<T>) ->
+    Sizes(T,middle(T,x,xs),left_size(length(T,xs)),right_size(length(T,xs))) {
+    let n = length(T,xs);
+    walk_sizes(T,left_size(n),x,xs,right_size(n),symm(half_sum(n)))
+}
+
+// Access at offset |before| is valid, and either recursive choice
+// strictly shortens the interval. Reconstruction identifies that record.
+def Decreases(T: Type, s: Focus(T), n: Nat) -> Type {
+    And(Lt(length(T,before(T,s)),n),Lt(length(T,after(T,s)),n))
+}
+theorem middle_decreases(T: Type, x: T, xs: List<T>) ->
+    Decreases(T,middle(T,x,xs),length(T,Link(T,x,xs))) {
+    let n = length(T,xs);
+    let sizes = middle_sizes(T,x,xs);
+    let small = halves_smaller(n);
+    pair(rw(fst(sizes),fst(small)),rw(snd(sizes),snd(small)))
+}
+def Fits(T: Type, s: Focus(T), c: Nat) -> Type {
+    And(Le(length(T,before(T,s)),c),Le(length(T,after(T,s)),c))
+}
+theorem middle_fits(T: Type, x: T, xs: List<T>, h: Nat, fit: Le(length(T,Link(T,x,xs)),capacity(Succ(h))))
+    -> Fits(T,middle(T,x,xs),capacity(h)) {
+    let sizes = middle_sizes(T,x,xs);
+    let n = length(T,xs);
+    pair(rw(fst(sizes),left_fits(n,capacity(h),fit)),rw(snd(sizes),right_fits(n,capacity(h),fit)))
+}

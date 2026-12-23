@@ -1,0 +1,275 @@
+# Writing and checking mathematical proofs
+
+Build [Blood Oath](../README.md#get-started) and put `build/bin` on `PATH`.
+From the repository root, try:
+
+```sh
+blood-oath proof check math/foundations.proof
+blood-oath proof check math/paths.proof
+blood-oath proof bench math/sorting.proof --json
+```
+
+Each command checks a complete ordered collection of definitions and theorems.
+Proofs concern the pure functions defined in these files. The mathematical
+checker makes no claim about a similarly named Blood function or its compiled
+code. The [finite verifier](../README.md#scope-and-trust) has a different
+input language, logic and evidence format.
+
+## A first theorem
+
+Save this as `math/successor.proof`:
+
+```text
+import foundations
+
+theorem next_right(n: Nat) -> n + 1 == Succ(n) {
+    induction n {
+        Zero => refl
+        Succ(k, ih) => ?
+    }
+}
+```
+
+Run `blood-oath proof goals math/successor.proof --json`. A hole stops the
+check. Look at `diagnostic.expected`, `diagnostic.assumptions` and
+`diagnostic.at`. The induction hypothesis `ih` says `k + 1 == Succ(k)`.
+The successor branch must establish `Succ(k) + 1 == Succ(Succ(k))`. Since
+addition recurses on its first argument, the left side computes to
+`Succ(k + 1)`. Apply `Succ` to both ends of `ih`:
+
+```text
+        Succ(k, ih) => cong(Succ, ih)
+```
+
+Run `blood-oath proof check math/successor.proof` after replacing the hole.
+Alternatively the existing `add_succ` and `add_zero` give the whole proof
+as `trans(add_succ(n,0), cong(Succ, add_zero(n)))`.
+
+Theorems may refer to earlier checked theorems. Definitions are transparent:
+their values participate in conversion. Theorem bodies stay opaque. There is
+no axiom or unchecked recursive declaration.
+
+## Reading the language
+
+| Source | Meaning |
+|---|---|
+| `Type`, `Type(1)`, … | Predicative universes starting at level zero. `Type : Type(1)`. |
+| `forall(x: A) -> B(x)` | Dependent function type. `A -> C` ignores the argument. |
+| `fn(x) => body` | Lambda checked against a function type. Supply `fn(x: A)` to synthesize its type. |
+| `f(a,b)` | Curried application, equivalent to `f(a)(b)`. Partial applications are useful with `cong`. |
+| `Sigma(A, fn(x) => B(x))` | Dependent pair type. Write `pair(a,b)` in checking position and project with `fst` and `snd`. |
+| `x == y` | Identity type for values of a common small type. `refl` checks by conversion; `refl(x)` synthesizes a path. |
+| `symm(p)`, `trans(p,q,...)`, `cong(f,p)` | Reverse, compose, or apply a function with constant result type to a path. |
+| `rewrite(p,B,d)` | Transport `d : B(x)` along `p : x == y` to `B(y)`. |
+| `rw(p,q,...,d)` | Rewrite the goal left to right, then check `d`. Matches all syntactic occurrences under binders; use explicit transport for a different motive. |
+| `let u = value; body` | Local abbreviation. An optional `: A` specifies a type. The value is checked even if unused. |
+| `cases b { True(t) => ... False(f) => ... }` | Split on a Boolean expression. Each branch has an equation, `b == True` or `b == False`. |
+
+`induction` expects a local variable and a goal. Its branches provide both
+structural recursion and induction:
+
+| Type | Base | Step and available data |
+|---|---|---|
+| `Nat` | `Zero` | `Succ(k, ih)` |
+| `Vector<T,n>` | `Nil` | `Cons(k, x, tail, ih)` where `tail : Vector<T,k>` |
+| `List<T>` | `Empty` | `Link(x, tail, ih)` |
+
+`ih` is the recursive result for the predecessor or tail. To use it at
+different values of another argument, put that argument in the result type:
+`def le(a: Nat) -> Nat -> Bool` in [order.proof](../math/order.proof)
+returns a function, so `ih` accepts any right operand. Vector induction
+abstracts the length and vector together. Move assumptions depending on
+them into the result with `forall` when the motive requires it.
+
+`Nat` and `Vector` induction require the goal to inhabit `Type`. For
+example, a goal of `Type` itself inhabits `Type(1)` and is too large.
+Boolean cases and list induction can also produce small types. They use
+the fixed `BoolElim1` and `ListElim1` signatures for this purpose. Adding
+general level parameters would require specifying their instantiation,
+conversion and encoding; see the [kernel scope](../kernel/RULES.md#intended-scope).
+
+### Choosing a rewrite
+
+For `p : x == y`, `rw(p, d)` changes **all** syntactic occurrences of `x`
+in the current goal to `y`, including occurrences in binder domains and
+bodies. Matching accounts for bound variables and performs neither
+definition unfolding nor β-reduction. Given
+`def zero -> Nat { 0 }`, a path starting at `zero` will miss a goal written
+using only `0`. Conversion can still see that `zero` and `0` compute alike.
+If `v : Vector<T,n>` stays fixed, changing its expected length alone can
+make the abstracted goal ill-typed. Use `rewrite(p,B,d)` with an explicit
+family or generalize `v` to make the transport precise.
+
+`rw(p,q,d)` first applies `p`, then `q`, then checks `d` at the new goal.
+The elaborator transports the proof back in reverse order. A chain adds
+one motive and a constant number of `IdElim` applications per path. For
+fixed-size goals and paths, the proof syntax grows linearly with the
+number of rewrites. Work also depends on the successive goal sizes:
+a replacement can itself introduce multiple matches. Export shares
+identical subterms. Splitting large chains into named lemmas can reduce
+conversion work.
+
+### Files and names
+
+An initial `import name` reads `name.proof` in the same directory. Imports
+are visited depth first, once per resolved path. The scope is a single
+ordered prefix with no forward references, cycles or duplicate global names.
+Each file must contain complete declarations. `//` starts a line comment.
+Identifiers use ASCII letters, underscores and digits, start with a letter
+or underscore, and occupy at most 64 bytes. Local names can hide globals;
+diagnostics qualify hidden names with `global.`. Reusing an active local
+name is an error. `infix + = add` binds an operator to a previous
+declaration, with precedence `*`, then `+`/`-`, then `==`, then `->`.
+Numbers up to 64 abbreviate iterated `Succ`; the mathematical type has no
+such upper bound.
+
+Each import closure has limits of 32 files, 256 KiB of UTF-8 input and
+32,768 tokens. Expression nesting and local contexts are limited to 48.
+Line and column numbers start at one; columns and zero-based offsets count
+bytes. The [module limits](../kernel/RULES.md#ordered-modules) apply to
+all imported declarations together.
+
+## Checking separate evidence
+
+```sh
+blood-oath proof certify math/sorting.proof --out build/sorting.ocp
+blood-oath proof export math/sorting.proof --out build/sorting.ocs
+blood-oath proof replay math/sorting.proof build/sorting.ocp
+blood-oath proof replay build/sorting.ocs build/sorting.ocp --json
+```
+
+The consumer chooses the statements and definitions. Review the `.proof`
+source and imports or obtain the `.ocs` specification from a trusted source.
+Replay against source skips theorem bodies; they can be replaced by `;`.
+`check`, `export` and `certify` require actual bodies. Replay against `.ocs` uses
+only that file, the certificate and the checker. A digest identifies the
+exact ordered statement graphs, including names and definitions. A checksum
+detects corruption. The [kernel](../kernel/RULES.md#ordered-modules) checks
+every term even if both digests match.
+
+For example, certify the completed `next_right` from the tutorial. Then
+replace its entire body, including braces, with `;` to make a specification:
+
+```text
+import foundations
+theorem next_right(n: Nat) -> n + 1 == Succ(n);
+```
+
+Both the induction proof and the proof using `add_succ` replay against this
+file. They produce different evidence for the same statement. `proof check`
+on the specification alone reports an open goal. Changing `1` to `2` in
+the specification makes both certificates fail replay.
+
+Use `--json` last. Exit `0` means success, `1` means a refused judgment,
+malformed proof or open goal, and `2` means a usage or file error. A refusal
+may indicate a resource limit; it does not prove a negation. `goals` stops
+at the first unsolved obligation. `bench` checks, encodes and independently
+replays, reporting nanoseconds, sizes and process memory. See the
+[benchmark procedure and results](BENCHMARKS.md).
+
+## Following the sorting proof
+
+1. [Sequences](../math/sequences.proof) defines a chain of nondecreasing
+   keys. `Stable` requires *the entire ordered list of records* selected by
+   every key to be preserved. Equal counts alone would allow ties to reverse.
+2. [Merge](../math/merge.proof) uses two nested list inductions. When a
+   right head moves before the left run, its key is strictly smaller, so
+   that bucket is empty on the left. This proves `merge_bucket`.
+3. [Insertion](../math/insertion.proof) defines insertion directly and
+   proves a local refinement to merging a singleton. [Merge sort](../math/mergesort.proof)
+   independently carries adjacent sorted runs through a [binary counter](../math/carry.proof).
+   Sortedness is part of the type of each run. Each recursion consumes a
+   list constructor; carries recurse on fewer slots.
+4. [Uniqueness](../math/unique.proof) uses only the specification. A smaller
+   head key on either side would give a nonempty bucket opposite an empty
+   one. The equal head key identifies the complete first record. Cancel it
+   and use induction. [Equivalence](../math/sorting.proof) follows pointwise.
+5. [Permutation](../math/permutation.proof) proves that insertion respects
+   every small relation closed under identity, cons, adjacent swap and
+   composition. Instantiate with equality of lengths or sums of arbitrary
+   weights. Transport the result to merge sort using equivalence. There is
+   no assumption of decidable record equality.
+
+[Ties](../math/ties.proof) checks distinct payloads at one key across a run
+boundary. [Paths](../math/paths.proof) illustrates a separate use of the
+language: a dependent equality motive that varies with both endpoint and
+witness, and congruence between different fibers.
+
+## Reading the binary search and index proofs
+
+```sh
+blood-oath proof check math/search.proof
+blood-oath proof check math/access.proof
+blood-oath proof check math/probes.proof
+blood-oath proof bench math/index.proof
+blood-oath proof check math/examples.proof
+```
+
+For `lower_bound` the passing prefix has keys `< target`; for `upper_bound`
+it has keys `<= target`. Both ranks are gaps, so `length(xs)` is a valid
+answer. The [linear reference](../math/linear.proof) counts passing heads
+until the first failure. The [binary program](../math/binary.proof) chooses
+one pivot, compares once and continues on one of the two remaining lists.
+It returns a rank together with the visited intervals and outcomes.
+
+- [Midpoint](../math/midpoint.proof) walks a nonempty interval to its
+  middle. The decomposition recovers the original interval. For `n+1`
+  records, the left and right lengths sum to `n`, and the left is equal to
+  the right or larger by one. Both children are strictly shorter.
+- `Trace` requires each recorded focus to reconstruct the current interval,
+  both decreases, the correct decision, the rank update, and an empty
+  interval at the end. `binary_safe` proves it for the actual computation.
+  [Access](../math/access.proof) proves the validity of the pivot offset,
+  both ranks even without sortedness, and the two partition implications
+  at every existing index of a sorted input.
+- [Boundary](../math/boundary.proof) proves any valid trace for a downward
+  closed test on a sorted list has the linear rank. [Search](../math/search.proof)
+  applies this twice, with precise inequalities on each side.
+- [Height](../math/height.proof) proves `capacity(h) + 1 = 2^h` and that
+  `height(n)` is the least `h` with `n + 1 <= 2^h`. A nonempty interval
+  fitting level `h+1` has both children fitting level `h`. This prevents
+  premature termination and gives the exact upper bound **ceil(log₂(n+1))**.
+  The always-left path attains it. `lower_sharp` uses target zero;
+  `upper_sharp` uses a constant positive key and target zero.
+- One comparison means one application of the pivot test. `comparisons`
+  counts the actual trace, with one event per nonempty step. The two
+  [tie examples](../math/probes.proof) cost two and one respectively.
+  Computing lengths, walking linked lists, evaluating keys, unary arithmetic,
+  materializing traces and extracting the slice are outside this metric.
+  **There is no logarithmic running-time claim.**
+- [Slice](../math/slice.proof) uses only sortedness and the partitions to
+  identify `[lower, upper)` with the equal-key bucket. [Index](../math/index.proof)
+  stores the key and a sorted run. `lookup_build_index` and `lookup_insertion`
+  compose this result with stability. Both return the exact filtered list
+  of **original records**, including repeated keys in input order.
+  `index_substitution` proves equality of lookup results for each query
+  without comparing sortedness witnesses inside the two dependent pairs.
+  See the [worked example](../math/examples.proof) with two different payloads.
+
+## Checking defective implementations
+
+The three `counter_*.proof` files are valid modules. Each contains defective
+code, checks what the code computes, and proves a specific requested law
+would imply `Void`. A [separate test](../proofcli/counter_tests.blood)
+then attempts to pass the observation off as a proof of that law. It
+requires a source type error and a kernel type error even after rebuilding
+the specification, evidence and both digests. A timeout, malformed file
+or fuel refusal fails this test.
+
+| Module | Examples and failed obligations |
+|---|---|
+| [Sorting](../math/counter_sorts.proof) | Coalescing `[1,1]` loses a copy. Strict insertion and right-first merging reverse distinct tied payloads. Fabricated zeroes preserve sortedness and length but change counts. Discarding a merge tail loses a record. |
+| [Search](../math/counter_search.proof) | For `[1,1]` and query `1`, the correct ranks are `0` and `2`; swapped tie rules or an early hit get them wrong. Keeping a pivot can leave a singleton unchanged. Rank `1` is invalid on `[]`. Two probes exceed `ceil(log₂ 2)`; suppressing both events also invalidates the trace. |
+| [Index](../math/counter_index.proof) | Subtracting one from the exclusive upper rank drops the last of two matching payloads. |
+
+```sh
+blood test proofcli --engine native --timeout 120
+blood-oath proof check math/counter_index.proof
+```
+
+## Boundaries of this alpha
+
+See the [intentional omissions](../kernel/RULES.md#intended-scope) for
+universe levels, equality and inductive families. The [proposed BIR contract](BRIDGE.md)
+describes what would be needed to relate a mathematical theorem to a Blood
+function. The connection is unimplemented.

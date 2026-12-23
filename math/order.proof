@@ -1,0 +1,103 @@
+import foundations
+import logic
+
+// A total comparison on unary naturals. The outer induction returns a
+// function so its induction hypothesis is available at *every* right input.
+def le(a: Nat) -> Nat -> Bool {
+    induction a {
+        Zero => fn(_) => True
+        Succ(k, ih) => fn(b) => induction b {
+            Zero => False
+            Succ(j, _) => ih(j)
+        }
+    }
+}
+def lt(a: Nat, b: Nat) -> Bool { le(Succ(a), b) }
+def Le(a: Nat, b: Nat) -> Type { Holds(le(a,b)) }
+def Lt(a: Nat, b: Nat) -> Type { Holds(lt(a,b)) }
+
+theorem le_refl(a: Nat) -> Le(a,a) {
+    induction a { Zero => refl Succ(k, ih) => ih }
+}
+
+theorem le_next(a: Nat) -> Le(a,Succ(a)) {
+    induction a { Zero => refl Succ(k, ih) => ih }
+}
+
+theorem lt_irrefl(a: Nat) -> Fails(lt(a,a)) {
+    induction a { Zero => refl Succ(k, ih) => ih }
+}
+
+theorem le_trans(a: Nat) -> forall(b: Nat, c: Nat) -> Le(a,b) -> Le(b,c) -> Le(a,c) {
+    induction a {
+        Zero => fn(_, _, _, _) => refl
+        Succ(i, ih) => fn(b) => induction b {
+            Zero => fn(c, ab, _) => void(Le(Succ(i), c), ab)
+            Succ(j, _) => fn(c) => induction c {
+                Zero => fn(_, bc) => void(Le(Succ(i), 0), bc)
+                Succ(k, _) => fn(ab, bc) => ih(j,k,ab,bc)
+            }
+        }
+    }
+}
+
+theorem le_antisym(a: Nat) -> forall(b: Nat) -> Le(a,b) -> Le(b,a) -> a == b {
+    induction a {
+        Zero => fn(b) => induction b {
+            Zero => fn(_, _) => refl
+            Succ(j, _) => fn(_, ba) => void(0 == Succ(j), ba)
+        }
+        Succ(i, ih) => fn(b) => induction b {
+            Zero => fn(ab, _) => void(Succ(i) == 0, ab)
+            Succ(j, _) => fn(ab, ba) => cong(Succ, ih(j, ab, ba))
+        }
+    }
+}
+
+theorem not_le(a: Nat) -> forall(b: Nat) -> Fails(le(a,b)) -> Lt(b,a) {
+    induction a {
+        Zero => fn(b, h) => void(Lt(b,0), symm(h))
+        Succ(i, ih) => fn(b) => induction b {
+            Zero => fn(_) => refl
+            Succ(j, _) => fn(h) => ih(j,h)
+        }
+    }
+}
+
+theorem not_lt(a: Nat, b: Nat, h: Fails(lt(a,b))) -> Le(b,a) { not_le(Succ(a), b, h) }
+theorem weaken(a: Nat, b: Nat, h: Lt(a,b)) -> Le(a,b) { le_trans(a,Succ(a),b,le_next(a),h) }
+theorem raise(a: Nat, b: Nat, h: Le(a,b)) -> Le(a,Succ(b)) { le_trans(a,b,Succ(b),h,le_next(b)) }
+theorem impossible(a: Nat, b: Nat, ab: Lt(a,b), ba: Le(b,a)) -> Void {
+    clash(lt(a,a), le_trans(Succ(a),b,a,ab,ba), lt_irrefl(a))
+}
+theorem fail_le(a: Nat, b: Nat, h: Lt(b,a)) -> Fails(le(a,b)) {
+    cases le(a,b) {
+        True(t) => void(Fails(le(a,b)), impossible(b,a,h,t))
+        False(f) => f
+    }
+}
+theorem fail_lt(a: Nat, b: Nat, h: Le(b,a)) -> Fails(lt(a,b)) {
+    fail_le(Succ(a), b, h)
+}
+
+def same(a: Nat, b: Nat) -> Bool { both(le(a,b), le(b,a)) }
+theorem same_refl(a: Nat) -> Holds(same(a,a)) {
+    both_intro(le(a,a), le(a,a), le_refl(a), le_refl(a))
+}
+theorem same_eq(a: Nat, b: Nat, h: Holds(same(a,b))) -> a == b {
+    le_antisym(a,b, both_left(le(a,b),le(b,a),h), both_right(le(a,b),le(b,a),h))
+}
+theorem eq_same(a: Nat, b: Nat, p: a == b) -> Holds(same(a,b)) { rw(p, same_refl(b)) }
+
+theorem le_add(a: Nat, b: Nat) -> Le(a,a + b) {
+    induction a { Zero => refl Succ(k, ih) => ih }
+}
+theorem le_add_left(a: Nat, b: Nat) -> Le(b,a + b) { rw(add_comm(a,b), le_add(b,a)) }
+theorem add_mono(a: Nat, b: Nat, c: Nat, h: Le(b,c)) -> Le(a + b, a + c) {
+    induction a { Zero => h Succ(k, ih) => ih }
+}
+theorem add_cancel(a: Nat, b: Nat, c: Nat, h: Le(a + b, a + c)) -> Le(b,c) {
+    let cancel: forall(n: Nat) -> Le(n + b, n + c) -> Le(b,c) =
+        fn(n) => induction n { Zero => fn(p) => p Succ(k, ih) => fn(p) => ih(p) };
+    cancel(a,h)
+}

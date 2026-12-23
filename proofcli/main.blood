@@ -1,0 +1,184 @@
+namespace oath.math
+
+pub const HELP: str = "Dependent proofs:\n  blood-oath proof check FILE.proof [--json]\n  blood-oath proof goals FILE.proof [--json]\n  blood-oath proof certify FILE.proof --out FILE.ocp [--json]\n  blood-oath proof export FILE.proof --out FILE.ocs [--json]\n  blood-oath proof replay FILE.proof|FILE.ocs FILE.ocp [--json]\n  blood-oath proof bench FILE.proof [--json]\nReplay checks evidence against separate statements. Source theorem bodies are ignored during replay.\nExit: 0 checked, 1 rejected or incomplete, 2 invalid usage or file error.\n"
+
+struct Request {
+    action: str
+    file: str
+    path: str = ""
+    json: bool = false
+}
+
+priv fn request(args: Vec<str>) -> Option<Request> {
+    if args.len() < 3 || args[0] != "proof" { return .None }
+    let r = Request { action: args[1].clone(), file: args[2].clone() }
+    if r.file == "" || r.file.starts_with("--") { return .None }
+    let n = args.len()
+    if args[n - 1] == "--json" { r.json = true; n -= 1 }
+    match r.action {
+        "check" | "goals" | "bench" => if n != 3 { return .None }
+        "replay" => {
+            if n != 4 { return .None }
+            r.path = args[3].clone()
+        }
+        "certify" | "export" => {
+            if n != 5 || args[3] != "--out" { return .None }
+            r.path = args[4].clone()
+        }
+        _ => return .None
+    }
+    if n > 3 && (r.path == "" || r.path.starts_with("--")) { return .None }
+    .Some(move r)
+}
+
+@derive(std.Json)
+struct Measurement {
+    elaborate_ns: u64
+    check_ns: u64
+    encode_ns: u64
+    replay_ns: u64
+    module_nodes: u64
+    elaborate_fuel: u64
+    check_fuel: u64
+    replay_fuel: u64
+    elaborate_peak_nodes: u64
+    check_peak_nodes: u64
+    replay_peak_nodes: u64
+    heap_bytes: u64
+    peak_rss_bytes: Option<u64>
+}
+
+@derive(std.Json)
+struct Summary {
+    verdict: str = "REJECTED"
+    file: str
+    action: str
+    checker: str = "oath-core-module-v1"
+    declarations: u64 = 0
+    theorems: Vec<str> = []
+    axioms: Vec<str> = []
+    subject: str = ""
+    certificate_bytes: u64 = 0
+    statements_bytes: u64 = 0
+    diagnostic: Option<oath.proof.Diagnostic> = .None
+    benchmark: Option<Measurement> = .None
+}
+
+priv fn Summary.show(r: Summary) -> str {
+    if r.diagnostic is .Some(d) {
+        let label = if d.declaration == "" { "" } else { " in ${d.declaration}" }
+        let out = "REJECTED  ${d.file}:${d.at.line}:${d.at.column}$label [${d.code}]: ${d.message}\n"
+        for a in d.assumptions { out = "$out  ${a.name}: ${a.ty}\n" }
+        if d.expected != "" { out = "${out}  expected  ${d.expected}\n" }
+        if d.inferred != "" { out = "${out}  inferred  ${d.inferred}\n" }
+        return out
+    }
+    let out = "${r.verdict}  ${r.file}  (${r.declarations} declarations, ${r.theorems.len()} theorems, 0 axioms)\n"
+    if r.action == "goals" { out = "${out}  no open goals\n" }
+    if r.action == "replay" { out = "${out}  checked certificate against statements only\n" }
+    if r.certificate_bytes > 0 { out = "${out}  evidence  ${r.certificate_bytes} bytes\n" }
+    if r.benchmark is .Some(b) {
+        out = "${out}  elaboration ${b.elaborate_ns} ns; check ${b.check_ns} ns; encode ${b.encode_ns} ns; replay ${b.replay_ns} ns\n"
+        out = "${out}  ${b.module_nodes} nodes; statements ${r.statements_bytes} bytes; cumulative heap ${b.heap_bytes} bytes\n"
+        out = "${out}  fuel (elaborate/check/replay) ${b.elaborate_fuel}/${b.check_fuel}/${b.replay_fuel}\n"
+        out = "${out}  peak arena nodes (elaborate/check/replay) ${b.elaborate_peak_nodes}/${b.check_peak_nodes}/${b.replay_peak_nodes}\n"
+        if b.peak_rss_bytes is .Some(rss) { out = "${out}  peak RSS $rss bytes\n" }
+    }
+    out
+}
+
+priv fn execute(r: Request, mut sources: Sources, mut result: Summary) needs { std.sys.Fs }
+    fails { oath.proof.Diagnostic, oath.core.BadFrame }
+{
+    let raw = r.action == "replay" && r.file.ends_with(".ocs")
+    if !raw { sources.load(r.file)? }
+    let heap = std.perf.heap_bytes()
+    let start = std.perf.now_ns()
+    let c = if raw {
+        let bytes = read(r.file, oath.core.MAX_FRAME)?
+        oath.proof.Candidate { statements: oath.core.decode_module(bytes.view_of())? }
+    } else if r.action == "replay" { oath.proof.statement_sources(sources.texts)? }
+    else { oath.proof.elaborate_sources(sources.texts)? }
+    let elaborated = std.perf.now_ns()
+    if r.action == "replay" {
+        let bytes = read(r.path, oath.core.MAX_FRAME)?
+        c.replay(bytes.view_of())?
+        result.certificate_bytes = bytes.view_of().len
+    } else if r.action == "certify" {
+        let bytes = c.certify()?
+        sources.write(r.path, ".ocp", bytes.view_of())?
+        result.certificate_bytes = bytes.len()
+    } else {
+        let cost = c.check_cost()?
+        let checked = std.perf.now_ns()
+        if r.action == "bench" {
+            let bytes = c.statements.certificate(c.proofs)?
+            let encoded = std.perf.now_ns()
+            let replay = c.replay_cost(bytes.view_of())?
+            let replayed = std.perf.now_ns()
+            result.certificate_bytes = bytes.len()
+            result.benchmark = .Some(Measurement {
+                elaborate_ns: elaborated - start, check_ns: checked - elaborated
+                encode_ns: encoded - checked, replay_ns: replayed - encoded, module_nodes: c.nodes
+                elaborate_fuel: c.elaboration.fuel, check_fuel: cost.fuel, replay_fuel: replay.fuel
+                elaborate_peak_nodes: c.elaboration.peak_nodes, check_peak_nodes: cost.peak_nodes, replay_peak_nodes: replay.peak_nodes
+                heap_bytes: std.perf.heap_bytes() - heap, peak_rss_bytes: std.perf.peak_rss_bytes()
+            })
+        }
+    }
+    let spec = c.statements.encode()?
+    if r.action == "export" { sources.write(r.path, ".ocs", spec.view_of())? }
+    result.statements_bytes = spec.len()
+    result.subject = std.enc.hex_str(std.crypto.sha256(spec.view_of()))
+    result.declarations = c.statements.entries.len()
+    result.theorems = [d.name.clone() for d in c.statements.entries if d.definition is .None]
+    result.verdict = match r.action {
+        "replay" => "REPLAYED"
+        "certify" => "CERTIFIED"
+        "export" => "EXPORTED"
+        _ => "CHECKED"
+    }
+}
+
+pub fn command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if args.len() == 2 && (args[1] == "--help" || args[1] == "-h") {
+        std.sys.Stdio.write_out(HELP) ?? return 2
+        return 0
+    }
+    let r = request(args) ?? {
+        if args.contains("--json") {
+            std.sys.Stdio.write_out("{\"verdict\":\"REJECTED\",\"error\":\"invalid proof command; see proof --help\"}\n") ?? ()
+        } else { std.sys.Stdio.write_err_bytes(HELP) ?? () }
+        return 2
+    }
+    let sources = Sources {}
+    let report = Summary { file: r.file.clone(), action: r.action.clone() }
+    let code = try {
+        execute(r, mut sources, mut report)?
+        0u8
+    } catch {
+        oath.proof.Diagnostic { at, file, code, message, declaration, expected, inferred, assumptions } => {
+            let d = oath.proof.Diagnostic { at, file, code, message, declaration, expected, inferred, assumptions }
+            if d.code == "evidence" && r.action == "replay" { d.file = r.path.clone() }
+            else if d.code != "evidence" { sources.locate(mut d) }
+            if d.file == "" { d.file = r.file.clone() }
+            let status = if d.code == "input" { 2u8 } else { 1u8 }
+            report.diagnostic = .Some(move d)
+            status
+        }
+        oath.core.BadFrame { why } => {
+            report.diagnostic = .Some(failure(r.file, why))
+            1u8
+        }
+    }
+    let text = if r.json { "${std.json.encode(report)}\n" } else { report.show() }
+    std.sys.Stdio.write_out(text) ?? return 2
+    code
+}
+
+/// A small driver for developing the language without linking Blood's compiler.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args: Vec<str> = ["proof"]
+    args.append_move(std.os.args())
+    command(args)
+}

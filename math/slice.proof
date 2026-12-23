@@ -1,0 +1,86 @@
+import search
+
+// The half-open interval [lo,hi). No comparison is performed when
+// extracting the matching rows; both endpoints come from the searches.
+def slice(T: Type, xs: List<T>, lo: Nat, hi: Nat) -> List<T> {
+    drop(T,lo,take(T,hi,xs))
+}
+theorem linear_order(T: Type, p: T -> Bool, r: T -> Bool,
+                     incl: forall(x: T) -> Holds(p(x)) -> Holds(r(x)), xs: List<T>)
+    -> Le(linear(T,p,xs),linear(T,r,xs)) {
+    induction xs {
+        Empty => refl
+        Link(x,ys,ih) => cases p(x) {
+            True(t) => rw(linear_yes(T,p,x,ys,t),linear_yes(T,r,x,ys,incl(x,t)),ih)
+            False(f) => rw(linear_no(T,p,x,ys,f),refl)
+        }
+    }
+}
+theorem bounds_order(T: Type, key: T -> Nat, xs: List<T>, q: Nat, h: Sorted(T,key,xs))
+    -> Le(lower_bound(T,key,xs,q),upper_bound(T,key,xs,q)) {
+    rw(lower_reference(T,key,xs,q,h),upper_reference(T,key,xs,q,h),
+        linear_order(T,below(T,key,q),through(T,key,q),fn(x) => weaken(key(x),q),xs))
+}
+theorem different(a: Nat, b: Nat, h: Lt(a,b)) -> Fails(same(a,b)) {
+    cases same(a,b) {
+        True(t) => void(Fails(same(a,b)),impossible(a,b,h,both_right(le(a,b),le(b,a),t)))
+        False(f) => f
+    }
+}
+theorem no_lower(T: Type, key: T -> Nat, q: Nat, xs: List<T>)
+    -> Chain(T,key,xs,q) -> linear(T,below(T,key,q),xs) == 0 {
+    induction xs {
+        Empty => fn(_) => refl
+        Link(x,ys,_) => fn(h) => linear_no(T,below(T,key,q),x,ys,fail_lt(key(x),q,fst(h)))
+    }
+}
+
+// Resolve the three possibilities at the head. Below q the two ranks
+// advance together. At q the lower rank stays zero throughout the equal
+// block. Above q there cannot be a matching element anywhere in the tail.
+theorem linear_slice(T: Type, key: T -> Nat, q: Nat, xs: List<T>) -> Sorted(T,key,xs) ->
+    slice(T,xs,linear(T,below(T,key,q),xs),linear(T,through(T,key,q),xs)) == bucket(T,key,q,xs) {
+    induction xs {
+        Empty => fn(_) => refl
+        Link(x,ys,ih) => fn(h) =>
+            let lo = below(T,key,q);
+            let hi = through(T,key,q);
+            let rest = ih(sorted_from(T,key,ys,key(x),snd(h)));
+            cases le(key(x),q) {
+                True(leq) => cases lt(key(x),q) {
+                    True(less) => rw(linear_yes(T,lo,x,ys,less),linear_yes(T,hi,x,ys,leq),
+                        bucket_no(T,key,q,x,ys,different(key(x),q,less)),rest)
+                    False(ge) =>
+                        let qx = not_lt(key(x),q,ge);
+                        let eq = eq_same(key(x),q,le_antisym(key(x),q,leq,qx));
+                        let start = no_lower(T,key,q,ys,lower_chain(T,key,ys,q,key(x),qx,snd(h)));
+                        let tail_eq = rewrite(start,
+                            fn(i) => slice(T,ys,i,linear(T,hi,ys)) == bucket(T,key,q,ys),rest);
+                        rw(linear_no(T,lo,x,ys,ge),linear_yes(T,hi,x,ys,leq),bucket_yes(T,key,q,x,ys,eq),
+                            cong(Link(T,x),tail_eq))
+                }
+                False(gt) =>
+                    let qx = not_le(key(x),q,gt);
+                    let absent = bucket_below(T,key,q,Link(T,x,ys),key(x),qx,pair(le_refl(key(x)),snd(h)));
+                    rw(linear_no(T,lo,x,ys,fail_lt(key(x),q,weaken(q,key(x),qx))),
+                        linear_no(T,hi,x,ys,gt),symm(absent))
+            }
+    }
+}
+
+// Only the two partitions and sortedness are needed from a client.
+theorem slice_partition(T: Type, key: T -> Nat, xs: List<T>, q: Nat, i: Nat, j: Nat,
+                        h: Sorted(T,key,xs), lo: Partition(T,below(T,key,q),xs,i),
+                        hi: Partition(T,through(T,key,q),xs,j)) ->
+    slice(T,xs,i,j) == bucket(T,key,q,xs) {
+    rw(partition_rank(T,below(T,key,q),i,xs,lo),partition_rank(T,through(T,key,q),j,xs,hi),
+        linear_slice(T,key,q,xs,h))
+}
+def equal_range(T: Type, key: T -> Nat, xs: List<T>, q: Nat) -> List<T> {
+    slice(T,xs,lower_bound(T,key,xs,q),upper_bound(T,key,xs,q))
+}
+theorem range_bucket(T: Type, key: T -> Nat, xs: List<T>, q: Nat, h: Sorted(T,key,xs))
+    -> equal_range(T,key,xs,q) == bucket(T,key,q,xs) {
+    slice_partition(T,key,xs,q,lower_bound(T,key,xs,q),upper_bound(T,key,xs,q),
+        h,lower_partition(T,key,xs,q,h),upper_partition(T,key,xs,q,h))
+}

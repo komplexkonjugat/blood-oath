@@ -1,0 +1,94 @@
+/// Deterministic, offline imports. A header `import arithmetic` refers to
+/// the sibling arithmetic.proof. No registry, search path, or build script.
+namespace oath.math
+
+struct Part {
+    path: str
+    start: u64
+    line: u64
+    skipped: u64
+    lines: u64
+}
+
+struct Sources {
+    files: Map<str, bool> = Map.new<str, bool>()
+    parts: Vec<Part> = []
+    texts: Vec<str> = []
+    remaining: u64 = oath.proof.MAX_BYTES
+    offset: u64 = 0
+    line: u64 = 1
+}
+
+fn failure(path: str, message: str) -> oath.proof.Diagnostic {
+    oath.proof.Diagnostic { file: path.clone(), code: "input", at: oath.proof.Position {}, message: message.clone() }
+}
+
+fn read(path: str, limit: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { oath.proof.Diagnostic } {
+    std.sys.Fs.read_regular_bounded(path, limit) ?? fail failure(path, "cannot read regular file (maximum $limit bytes)")
+}
+
+priv fn valid_name(s: str) -> bool {
+    if s.len == 0 || s.len > 64 || std.text.is_ascii_digit(s.byte(0)) { return false }
+    for i in 0..s.len {
+        if s.byte(i) != '_' && !std.text.is_ascii_alnum(s.byte(i)) { return false }
+    }
+    true
+}
+
+fn Sources.load(mut s: Sources, path: str) needs { std.sys.Fs } fails { oath.proof.Diagnostic } {
+    let full = std.sys.Fs.resolve(path) ?? fail failure(path, "invalid source path")
+    if s.files.get_cloned(full) is .Some(done) {
+        if !done { fail failure(path, "circular proof import") }
+        return
+    }
+    if s.files.len() >= oath.proof.MAX_FILES || s.remaining == 0 { fail failure(path, "proof import limit exceeded") }
+    s.files.insert(full.clone(), false)
+    let bytes = read(path, s.remaining)?
+    let text = std.bytes.to_str(bytes.view_of()) ?? fail failure(path, "expected UTF-8 proof source")
+    s.remaining -= text.len
+    let parent = std.path.parent_in(std.path.host_flavor(), full) ?? fail failure(path, "missing parent directory")
+    let i = 0u64
+    let lines = 0u64
+    let skipped = 0u64
+    let header_lines = 0u64
+    while i < text.len {
+        let start = i
+        while i < text.len && text.byte(i) != 10 { i += 1 }
+        let line = std.text.trim(text[start..i])
+        if i < text.len { i += 1; lines += 1 }
+        if line == "" || line.starts_with("//") { continue }
+        if !line.starts_with("import ") { break }
+        let name = std.text.trim(line[7..line.len])
+        if !valid_name(name) { fail failure(path, "expected `import name` on its own line") }
+        skipped = i
+        header_lines = lines
+        s.load("$parent/$name.proof")?
+    }
+    s.parts.push(Part { path: path.clone(), start: s.offset, line: s.line, skipped, lines: header_lines })
+    let rest = text[skipped..text.len].clone()
+    s.offset += rest.len + 1
+    s.line += 1
+    for j in 0..rest.len { if rest.byte(j) == 10 { s.line += 1 } }
+    s.texts.push(move rest)
+    s.files.insert(full.clone(), true)
+}
+
+fn Sources.locate(s: Sources, mut d: oath.proof.Diagnostic) {
+    if d.file != "" { return }
+    for i in 0..s.parts.len() {
+        let part = s.parts[s.parts.len() - 1 - i]
+        if d.at.offset < part.start || d.at.line < part.line { continue }
+        d.file = part.path.clone()
+        d.at.offset = d.at.offset - part.start + part.skipped
+        d.at.line = d.at.line - part.line + 1 + part.lines
+        return
+    }
+}
+
+fn Sources.write(s: Sources, path: str, suffix: str, bytes: [u8]) needs { std.sys.Fs } fails { oath.proof.Diagnostic } {
+    let full = std.sys.Fs.resolve(path) ?? fail failure(path, "invalid output path")
+    if !path.ends_with(suffix) || s.files.contains(full) {
+        fail failure(path, "use a separate `$suffix` output file")
+    }
+    std.sys.Fs.write_atomic(path, bytes) ?? fail failure(path, "cannot write proof output")
+}

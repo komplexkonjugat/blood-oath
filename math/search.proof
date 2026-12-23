@@ -1,0 +1,105 @@
+import boundary
+
+// Lower and upper differ exactly on a tie. Both return gaps in [0,n].
+def below(T: Type, key: T -> Nat, q: Nat, x: T) -> Bool { lt(key(x),q) }
+def through(T: Type, key: T -> Nat, q: Nat, x: T) -> Bool { le(key(x),q) }
+theorem below_down(T: Type, key: T -> Nat, q: Nat) -> Down(T,key,below(T,key,q)) {
+    fn(x,y,xy,pass) => le_trans(Succ(key(x)),Succ(key(y)),q,xy,pass)
+}
+theorem through_down(T: Type, key: T -> Nat, q: Nat) -> Down(T,key,through(T,key,q)) {
+    fn(x,y,xy,pass) => le_trans(key(x),key(y),q,xy,pass)
+}
+
+def lower_search(T: Type, key: T -> Nat, xs: List<T>, q: Nat) -> Answer(T) {
+    binary(T,below(T,key,q),xs)
+}
+def upper_search(T: Type, key: T -> Nat, xs: List<T>, q: Nat) -> Answer(T) {
+    binary(T,through(T,key,q),xs)
+}
+def lower_bound(T: Type, key: T -> Nat, xs: List<T>, q: Nat) -> Nat {
+    rank(T,lower_search(T,key,xs,q))
+}
+def upper_bound(T: Type, key: T -> Nat, xs: List<T>, q: Nat) -> Nat {
+    rank(T,upper_search(T,key,xs,q))
+}
+def linear_lower(T: Type, key: T -> Nat, xs: List<T>, q: Nat) -> Nat {
+    linear(T,below(T,key,q),xs)
+}
+def linear_upper(T: Type, key: T -> Nat, xs: List<T>, q: Nat) -> Nat {
+    linear(T,through(T,key,q),xs)
+}
+
+theorem lower_reference(T: Type, key: T -> Nat, xs: List<T>, q: Nat, h: Sorted(T,key,xs))
+    -> lower_bound(T,key,xs,q) == linear_lower(T,key,xs,q) {
+    binary_linear(T,key,below(T,key,q),below_down(T,key,q),xs,h)
+}
+theorem upper_reference(T: Type, key: T -> Nat, xs: List<T>, q: Nat, h: Sorted(T,key,xs))
+    -> upper_bound(T,key,xs,q) == linear_upper(T,key,xs,q) {
+    binary_linear(T,key,through(T,key,q),through_down(T,key,q),xs,h)
+}
+theorem lower_partition(T: Type, key: T -> Nat, xs: List<T>, q: Nat, h: Sorted(T,key,xs))
+    -> Partition(T,below(T,key,q),xs,lower_bound(T,key,xs,q)) {
+    binary_partition(T,key,below(T,key,q),below_down(T,key,q),xs,h)
+}
+theorem upper_partition(T: Type, key: T -> Nat, xs: List<T>, q: Nat, h: Sorted(T,key,xs))
+    -> Partition(T,through(T,key,q),xs,upper_bound(T,key,xs,q)) {
+    binary_partition(T,key,through(T,key,q),through_down(T,key,q),xs,h)
+}
+
+theorem all_map(T: Type, P: T -> Type, Q: T -> Type, f: forall(x: T) -> P(x) -> Q(x), xs: List<T>)
+    -> All(T,P,xs) -> All(T,Q,xs) {
+    induction xs {
+        Empty => fn(_) => refl
+        Link(x,_,ih) => fn(h) => pair(f(x,fst(h)),ih(snd(h)))
+    }
+}
+theorem lower_before(T: Type, key: T -> Nat, xs: List<T>, q: Nat, h: Sorted(T,key,xs))
+    -> All(T,fn(x) => Lt(key(x),q),take(T,lower_bound(T,key,xs,q),xs)) {
+    fst(snd(lower_partition(T,key,xs,q,h)))
+}
+theorem lower_after(T: Type, key: T -> Nat, xs: List<T>, q: Nat, h: Sorted(T,key,xs))
+    -> All(T,fn(x) => Le(q,key(x)),drop(T,lower_bound(T,key,xs,q),xs)) {
+    all_map(T,fn(x) => Fails(lt(key(x),q)),fn(x) => Le(q,key(x)),fn(x) => not_lt(key(x),q),
+        drop(T,lower_bound(T,key,xs,q),xs),snd(snd(lower_partition(T,key,xs,q,h))))
+}
+theorem upper_before(T: Type, key: T -> Nat, xs: List<T>, q: Nat, h: Sorted(T,key,xs))
+    -> All(T,fn(x) => Le(key(x),q),take(T,upper_bound(T,key,xs,q),xs)) {
+    fst(snd(upper_partition(T,key,xs,q,h)))
+}
+theorem upper_after(T: Type, key: T -> Nat, xs: List<T>, q: Nat, h: Sorted(T,key,xs))
+    -> All(T,fn(x) => Lt(q,key(x)),drop(T,upper_bound(T,key,xs,q),xs)) {
+    all_map(T,fn(x) => Fails(le(key(x),q)),fn(x) => Lt(q,key(x)),fn(x) => not_le(key(x),q),
+        drop(T,upper_bound(T,key,xs,q),xs),snd(snd(upper_partition(T,key,xs,q,h))))
+}
+
+// Access, termination and comparison bounds also hold on unsorted inputs.
+theorem lower_safe(T: Type, key: T -> Nat, xs: List<T>, q: Nat)
+    -> Executes(T,below(T,key,q),xs,lower_search(T,key,xs,q)) {
+    binary_safe(T,below(T,key,q),xs)
+}
+theorem upper_safe(T: Type, key: T -> Nat, xs: List<T>, q: Nat)
+    -> Executes(T,through(T,key,q),xs,upper_search(T,key,xs,q)) {
+    binary_safe(T,through(T,key,q),xs)
+}
+theorem lower_log(T: Type, key: T -> Nat, xs: List<T>, q: Nat)
+    -> Le(comparisons(T,lower_search(T,key,xs,q)),height(length(T,xs))) {
+    binary_log(T,below(T,key,q),xs)
+}
+theorem upper_log(T: Type, key: T -> Nat, xs: List<T>, q: Nat)
+    -> Le(comparisons(T,upper_search(T,key,xs,q)),height(length(T,xs))) {
+    binary_log(T,through(T,key,q),xs)
+}
+
+// Every input length admits both worst cases. For lower, query zero.
+// For upper, compare at zero with a constant positive key.
+theorem lower_sharp(T: Type, key: T -> Nat, xs: List<T>)
+    -> CeilingLog2(Succ(length(T,xs)),comparisons(T,lower_search(T,key,xs,0))) {
+    let tight = exact_left_cost(T,below(T,key,0),fn(_) => refl,xs);
+    rewrite(symm(tight),CeilingLog2(Succ(length(T,xs))),height_log(length(T,xs)))
+}
+def positive(T: Type, x: T) -> Nat { 1 }
+theorem upper_sharp(T: Type, xs: List<T>)
+    -> CeilingLog2(Succ(length(T,xs)),comparisons(T,upper_search(T,positive(T),xs,0))) {
+    let tight = exact_left_cost(T,through(T,positive(T),0),fn(_) => refl,xs);
+    rewrite(symm(tight),CeilingLog2(Succ(length(T,xs))),height_log(length(T,xs)))
+}

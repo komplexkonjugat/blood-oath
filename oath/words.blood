@@ -50,7 +50,8 @@ priv fn ripple(mut c: oath.kernel.Circuit, x: Word, y: Word, sub: bool) -> Arith
     Arithmetic { value: out, invalid: carry }
 }
 
-/// Most significant differing bit determines the ordering.
+/// Most significant differing bit determines the ordering. Unit has no
+/// differing bit: the empty loop leaves unequal false, so () == ().
 priv fn compare(mut c: oath.kernel.Circuit, x: Word, y: Word, op: compiler.BirBinOp) -> u32 {
     let less = 0u32
     let unequal = 0u32
