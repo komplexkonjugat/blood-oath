@@ -97,9 +97,10 @@ pub fn replay_module(m: Module, bytes: [u8]) -> Usage fails { BadFrame, Rejectio
     let proofs: Vec<Terms> = []
     let remaining = m.proof_budget()?
     try {
-        // The entire frame was bounded before slicing off its checksum.
-        // Only nonempty flat node tables follow. Use a fixed work bound
-        // and no budget for empty elements, independent of padding.
+        // OCS uses reader_with_limit to check its byte length and derive
+        // a work allowance. OCP already checked the whole frame (including
+        // checksum) above. Its only variable data are flat, nonempty node
+        // tables, so use a fixed work cap and no allowance for empty items.
         let r = bind.reader_with_budget(0, MAX_FRAME * 8, 0)
         bind.expect_header(payload, mut r, "OCP", 1)?
         r.at = 36

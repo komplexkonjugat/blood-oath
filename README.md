@@ -11,8 +11,8 @@
 Blood Oath is an experimental, agent-first extension of [Blood](https://github.com/anomalyco/blood) for proving that functions meet their existing contracts on **every permitted input**. Our long-term goals include [full dependent type theory](DESIGN.md#dependent-core) and [verified compilation](DESIGN.md#from-source-to-machine-code).
 
 > [!NOTE]
-> **0.1.0-alpha.2 — Mathematical Foundations** is [in development](docs/PROGRESS.md). It adds a [dependent proof language](docs/PROOFS.md) alongside the verifier for a [small subset of Blood](#scope-and-trust).
-> [Build Blood Oath from source](#get-started) and follow the [worked example](#a-worked-example) to detect an integer overflow, prove the corrected implementation, and independently replay the proof.
+> **0.1.0-alpha.2 — Mathematical Foundations** adds a [dependent proof language](docs/PROOFS.md). `oath.core` checks theorems about pure `.proof` definitions. `oath.kernel` checks Boolean goals for [acyclic Blood intermediate code](#scope-and-trust) with at most 32 input bits. Neither verifies compiled machine code.
+> [Build from source](#get-started) to [check the stable index](#check-a-mathematical-proof) or [find and fix an integer overflow](#a-worked-example). See [milestone status](docs/PROGRESS.md) for validation and limits.
 
 Blood already gives us executable contracts, ownership, and typed effects. Blood Oath builds on those foundations, with the goal of making correctness proofs as natural to write, check, and reuse as Blood programs themselves.
 
@@ -181,11 +181,16 @@ The path can be a standalone file, package or workspace. With no arguments, `pro
 
 ### Replay a proof offline
 
-Run `blood run integration/build.blood -- --dist` to package the verifier, standard library, example source, proof and report. The build replays the proof from a fresh extraction before saving the archive and checksum in `build/`. From the extracted `blood-oath/` directory, run:
+Run `blood run integration/build.blood -- --dist` to package the verifier, standard library, mathematical sources, standalone specifications and evidence, plus the midpoint example and report. The build extracts the archive and replays every packaged proof before saving the archive and checksum in `build/`. From the extracted `blood-oath/` directory, run:
 
 ```sh
 bin/blood-oath replay examples example.midpoint midpoint.oath --json
+sha256sum -c proofs/SHA256SUMS
+bin/blood-oath proof replay math/index.proof proofs/index.ocp
+bin/blood-oath proof replay proofs/index.ocs proofs/index.ocp --json
 ```
+
+The [offline guide](docs/OFFLINE.md) explains what to review. Standalone mathematical replay needs only the executable and the chosen `.ocs` and `.ocp` files.
 
 ## What a proof guarantees
 
@@ -245,11 +250,12 @@ After building from source, run these commands from the repository root:
 
 ```sh
 blood test kernel proof prover --engine vm --timeout 120
-blood test kernel proof prover --engine native --timeout 120
-blood test oath proofcli --engine native --timeout 240
-blood test integration --engine native --timeout 120
+blood test kernel proof proofcli prover oath integration --engine native --timeout 240
 blood lint kernel proof proofcli prover oath integration --all-errors
+blood run integration/bench.blood
 ```
+
+The [CI workflow](.github/workflows/verify.yml) runs these checks on a release build, verifies the packaged [proof digests](integration/proofs.sha256), and saves seven benchmark samples per workload. The [benchmarks](integration/bench.blood) enforce limits on fuel, live terms, module nodes and encoded bytes. Timing and memory statistics help compare runs on similar machines.
 
 The [exhaustive tests](oath/exhaustive_tests.blood) compare the circuit with Blood's evaluator on all 65,536 inputs to each of nine midpoint variants: **589,824 executions**, including excluded inputs. One variant fails only on `(254, 255)`. A separate test checks byte arithmetic and its fault conditions for every operand pair. Enumeration runs only in the tests.
 

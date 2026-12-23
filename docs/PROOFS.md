@@ -92,7 +92,8 @@ conversion and encoding; see the [kernel scope](../kernel/RULES.md#intended-scop
 
 For `p : x == y`, `rw(p, d)` changes **all** syntactic occurrences of `x`
 in the current goal to `y`, including occurrences in binder domains and
-bodies. Matching accounts for bound variables and does no unfolding. Given
+bodies. Matching accounts for bound variables and performs neither
+definition unfolding nor β-reduction. Given
 `def zero -> Nat { 0 }`, a path starting at `zero` will miss a goal written
 using only `0`. Conversion can still see that `zero` and `0` compute alike.
 If `v : Vector<T,n>` stays fixed, changing its expected length alone can
@@ -102,8 +103,9 @@ family or generalize `v` to make the transport precise.
 `rw(p,q,d)` first applies `p`, then `q`, then checks `d` at the new goal.
 The elaborator transports the proof back in reverse order. A chain adds
 one motive and a constant number of `IdElim` applications per path. For
-fixed-size goals, this grows linearly with the number of paths. Total
-work also depends on the successive goal sizes: a replacement can itself
+fixed-size goals and paths, the proof syntax grows linearly with the
+number of rewrites. Work also depends on the successive goal sizes:
+a replacement can itself
 introduce multiple matches. Export shares identical subterms. Splitting
 large chains into named lemmas can reduce conversion work.
 
@@ -225,8 +227,10 @@ It returns a rank together with the visited intervals and outcomes.
   identify `[lower, upper)` with the equal-key bucket. [Index](../math/index.proof)
   stores the key and a sorted run. `lookup_build_index` and `lookup_insertion`
   compose this result with stability. Both return the exact filtered list
-  of **original records**, including repeated keys in input order. See the
-  [worked example](../math/examples.proof) with two different payloads.
+  of **original records**, including repeated keys in input order.
+  `index_substitution` proves equality of lookup results for each query
+  without comparing sortedness witnesses inside the two dependent pairs.
+  See the [worked example](../math/examples.proof) with two different payloads.
 
 ## Checking defective implementations
 
