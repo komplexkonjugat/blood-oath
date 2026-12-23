@@ -1,0 +1,87 @@
+/// Exercise the installed binary in fresh processes. No package database
+/// or workspace belongs to the temporary consumer directory.
+namespace integration
+
+@timeout(secs: 120)
+test "mathematics checks and replays against source and standalone statements" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-math")?
+    let dir = temp.path()
+    defer std.r#test.TempDir.close_quiet(move temp)
+    for name in ["foundations", "paths", "sorting", "ties"] {
+        let file = std.sys.Fs.resolve("math/$name.proof")?
+        let checked = report(exe,dir,["proof","check",file.clone()],0)?
+        assert checked.get("verdict")?.as_str() == .Some("CHECKED")
+        assert checked.get("axioms")?.len() == 0
+        let subject = checked.get("subject")?
+        assert subject.len() == 64
+        for stem in ["a","b"] {
+            let cert = report(exe,dir,["proof","certify",file.clone(),"--out","$stem.ocp"],0)?
+            let spec = report(exe,dir,["proof","export",file.clone(),"--out","$stem.ocs"],0)?
+            assert cert.get("subject")? == subject && spec.get("subject")? == subject
+        }
+        for suffix in ["ocs","ocp"] {
+            let a = std.sys.Fs.read("$dir/a.$suffix")?
+            let b = std.sys.Fs.read("$dir/b.$suffix")?
+            assert std.bytes.eq(a.view_of(),b.view_of())
+        }
+        for spec in [file.clone(),"a.ocs"] {
+            let replay = report(exe,dir,["proof","replay",spec.clone(),"b.ocp"],0)?
+            assert replay.get("verdict")?.as_str() == .Some("REPLAYED")
+            assert replay.get("subject")? == subject
+            assert replay.get("theorems")? == checked.get("theorems")?
+        }
+    }
+    let proof = std.sys.Fs.read("$dir/b.ocp")?
+    std.sys.Fs.write_atomic("$dir/damaged.ocp",proof.view_of()[0..proof.view_of().len - 1])?
+    let err = report(exe,dir,["proof","replay","a.ocs","damaged.ocp"],1)?.get("diagnostic")?
+    assert err.get("code")?.as_str() == .Some("evidence")
+    assert err.get("file")?.as_str() == .Some("damaged.ocp")
+    let other = std.sys.Fs.resolve("math/paths.proof")?
+    let mismatch = invoke(exe,dir,["proof","replay",other,"b.ocp"],1)?
+    assert mismatch.stdout.contains("different statements or definitions")
+}
+
+@timeout(secs: 120)
+test "imports end at file boundaries even when replay skips theorem bodies" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-import")?
+    let dir = temp.path()
+    defer std.r#test.TempDir.close_quiet(move temp)
+    std.sys.Fs.write_atomic("$dir/good.proof","theorem first -> 0 == 0 { refl } theorem last -> 1 == 1 { refl }")?
+    let _ = invoke(exe,dir,["proof","certify","good.proof","--out","good.ocp"],0)?
+    std.sys.Fs.write_atomic("$dir/root.proof","import left\nimport middle\nimport right\ntheorem last -> 1 == 1;")?
+    std.sys.Fs.write_atomic("$dir/left.proof","theorem first -> 0 == 0 {")?
+    std.sys.Fs.write_atomic("$dir/middle.proof","theorem required -> 0 == 1;")?
+    std.sys.Fs.write_atomic("$dir/right.proof","}")?
+    let err = report(exe,dir,["proof","replay","root.proof","good.ocp"],1)?.get("diagnostic")?
+    assert err.get("code")?.as_str() == .Some("syntax")
+    assert err.get("file")?.as_str() == .Some("$dir/left.proof")
+    std.sys.Fs.write_atomic("$dir/left.proof","theorem first -> 0 == 0;")?
+    std.sys.Fs.write_atomic("$dir/right.proof","// nothing here")?
+    let _ = invoke(exe,dir,["proof","replay","root.proof","good.ocp"],1)?
+    std.sys.Fs.write_atomic("$dir/middle.proof","// empty")?
+    let _ = invoke(exe,dir,["proof","replay","root.proof","good.ocp"],0)?
+    let _ = invoke(exe,dir,["proof","check","root.proof"],1)?
+    std.sys.Fs.write_atomic("$dir/left.proof","import root")?
+    let cycle = invoke(exe,dir,["proof","check","root.proof"],2)?
+    assert cycle.stdout.contains("circular proof import")
+}
+
+test "incomplete goals offer local evidence and cannot produce a certificate" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-goals")?
+    let dir = temp.path()
+    defer std.r#test.TempDir.close_quiet(move temp)
+    std.sys.Fs.write_atomic("$dir/hole.proof","theorem id(n: Nat) -> n == n { ? }")?
+    let d = report(exe,dir,["proof","goals","hole.proof"],1)?.get("diagnostic")?
+    assert d.get("expected")?.as_str() == .Some("n == n")
+    assert d.get("assumptions")?.at(0)?.get("name")?.as_str() == .Some("n")
+    let _ = invoke(exe,dir,["proof","certify","hole.proof","--out","bad.ocp"],1)?
+    assert !std.sys.Fs.exists("$dir/bad.ocp")?
+    let append = std.sys.Fs.resolve("math/rejected/append_length.proof")?
+    let a = report(exe,dir,["proof","check",append],1)?.get("diagnostic")?
+    assert a.get("declaration")?.as_str() == .Some("append")
+    assert a.get("inferred")?.as_str() == .Some("Vector<T, m>")
+    assert a.get("code")?.as_str() == .Some("type")
+}

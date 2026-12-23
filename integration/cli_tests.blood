@@ -2,7 +2,7 @@
 /// the development workspace and starts without compiler state or evidence.
 namespace integration
 
-priv fn invoke(exe: str, dir: str, move args: Vec<str>, code: u8) -> std.sys.Output
+fn invoke(exe: str, dir: str, move args: Vec<str>, code: u8) -> std.sys.Output
     needs { std.sys.Process } fails { std.sys.IoError }
 {
     let cmd = std.sys.command(exe)
@@ -17,7 +17,7 @@ priv fn invoke(exe: str, dir: str, move args: Vec<str>, code: u8) -> std.sys.Out
     out
 }
 
-priv fn report(exe: str, dir: str, move args: Vec<str>, code: u8) -> std.json.Value
+fn report(exe: str, dir: str, move args: Vec<str>, code: u8) -> std.json.Value
     needs { std.sys.Process } fails { std.sys.IoError, std.json.Bad }
 {
     args.push("--json")
@@ -110,7 +110,7 @@ test "an ordinary project runs unchanged with either compiler" provide { std.sys
     let temp = std.r#test.TempDir.with_prefix("oath-ordinary")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
-    let source = "namespace demo\nfn oath() -> u64 { let xs: Vec<str> = [\"@oath\"]; xs.len() }\nfn main() -> u8 { if oath() == 1 { 0 } else { 1 } }\n"
+    let source = "namespace demo\nfn theorem(proof: u64) -> u64 { proof }\nfn oath() -> u64 { let xs: Vec<str> = [\"@oath\"]; theorem(xs.len()) }\nfn main() -> u8 { if oath() == 1 { 0 } else { 1 } }\n"
     std.sys.Fs.write_atomic("$dir/package.blood", "Package { name: \"ordinary\" }\n")?
     std.sys.Fs.write_atomic("$dir/main.blood", source)?
     std.sys.Fs.write_atomic("$dir/demo_tests.blood", "namespace demo\ntest \"ordinary\" { assert oath() == 1 }")?

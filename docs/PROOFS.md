@@ -1,0 +1,143 @@
+# Writing and checking mathematical proofs
+
+Build [Blood Oath](../README.md#get-started) and put `build/bin` on `PATH`.
+From the repository root, try:
+
+```sh
+blood-oath proof check math/foundations.proof
+blood-oath proof check math/paths.proof
+blood-oath proof bench math/sorting.proof --json
+```
+
+Each command checks a complete ordered collection of definitions and theorems.
+Proofs concern the pure functions defined in these files. The mathematical
+checker makes no claim about a similarly named Blood function or its compiled
+code. The [finite verifier](../README.md#scope-and-trust) has a different
+input language, logic and evidence format.
+
+## A first theorem
+
+Save this as `math/successor.proof`:
+
+```text
+import foundations
+
+theorem next_right(n: Nat) -> n + 1 == Succ(n) {
+    induction n {
+        Zero => refl
+        Succ(k, ih) => ?
+    }
+}
+```
+
+Run `blood-oath proof goals math/successor.proof --json`. A hole stops the
+check. Look at `diagnostic.expected`, `diagnostic.assumptions` and
+`diagnostic.at`. The induction hypothesis `ih` says `k + 1 == Succ(k)`.
+The successor branch must establish `Succ(k) + 1 == Succ(Succ(k))`. Since
+addition recurses on its first argument, the left side computes to
+`Succ(k + 1)`. Apply `Succ` to both ends of `ih`:
+
+```text
+        Succ(k, ih) => cong(Succ, ih)
+```
+
+Run `blood-oath proof check math/successor.proof` after replacing the hole.
+Alternatively the existing `add_succ` and `add_zero` give the whole proof
+as `trans(add_succ(n,0), cong(Succ, add_zero(n)))`.
+
+Theorems may refer to earlier checked theorems. Definitions are transparent:
+their values participate in conversion. Theorem bodies stay opaque. There is
+no axiom or unchecked recursive declaration.
+
+## Reading the language
+
+| Source | Meaning |
+|---|---|
+| `Type`, `Type(1)`, … | Predicative universes starting at level zero. `Type : Type(1)`. |
+| `forall(x: A) -> B(x)` | Dependent function type. `A -> C` ignores the argument. |
+| `fn(x) => body` | Lambda checked against a function type. Supply `fn(x: A)` to synthesize its type. |
+| `f(a,b)` | Curried application, equivalent to `f(a)(b)`. Partial applications are useful with `cong`. |
+| `Sigma(A, fn(x) => B(x))` | Dependent pair type. Write `pair(a,b)` in checking position and project with `fst` and `snd`. |
+| `x == y` | Identity type for values of a common small type. `refl` checks by conversion; `refl(x)` synthesizes a path. |
+| `symm(p)`, `trans(p,q,...)`, `cong(f,p)` | Reverse, compose, or apply a function with constant result type to a path. |
+| `rewrite(p,B,d)` | Transport `d : B(x)` along `p : x == y` to `B(y)`. |
+| `rw(p,q,...,d)` | Rewrite the goal left to right, then check `d`. Matches all syntactic occurrences under binders; use explicit transport for a different motive. |
+| `let u = value; body` | Local abbreviation. An optional `: A` specifies a type. The value is checked even if unused. |
+| `cases b { True(t) => ... False(f) => ... }` | Split on a Boolean expression. Each branch has an equation, `b == True` or `b == False`. |
+
+`induction` expects a local variable and a goal. Its branches provide both
+structural recursion and induction:
+
+| Type | Base | Step and available data |
+|---|---|---|
+| `Nat` | `Zero` | `Succ(k, ih)` |
+| `Vector<T,n>` | `Nil` | `Cons(k, x, tail, ih)` where `tail : Vector<T,k>` |
+| `List<T>` | `Empty` | `Link(x, tail, ih)` |
+
+`ih` is the recursive result for the predecessor or tail. To use it at
+different values of another argument, put that argument in the result type:
+`def le(a: Nat) -> Nat -> Bool` in [order.proof](../math/order.proof)
+returns a function, so `ih` accepts any right operand. Vector induction
+abstracts the length and vector together. Move assumptions depending on
+them into the result with `forall` when the motive requires it.
+
+An initial `import name` reads `name.proof` in the same directory. Imports
+are visited depth first, once per resolved path. The scope is a single
+ordered prefix with no forward references, cycles or duplicate global names.
+Each file must contain complete declarations. `//` starts a line comment.
+Identifiers are ASCII. `infix + = add` binds an operator to a previous
+declaration, with precedence `*`, then `+`/`-`, then `==`, then `->`.
+Numbers up to 64 abbreviate iterated `Succ`; the mathematical type has no
+such upper bound.
+
+## Checking separate evidence
+
+```sh
+blood-oath proof certify math/sorting.proof --out build/sorting.ocp
+blood-oath proof export math/sorting.proof --out build/sorting.ocs
+blood-oath proof replay math/sorting.proof build/sorting.ocp
+blood-oath proof replay build/sorting.ocs build/sorting.ocp --json
+```
+
+The consumer chooses the statements and definitions. Review the `.proof`
+source and imports or obtain the `.ocs` specification from a trusted source.
+Replay against source skips theorem bodies; they can be replaced by `;`.
+`check` and `certify` require actual bodies. Replay against `.ocs` uses
+only that file, the certificate and the checker. A digest identifies the
+exact ordered statement graphs, including names and definitions. A checksum
+detects corruption. The [kernel](../kernel/RULES.md#ordered-modules) checks
+every term even if both digests match.
+
+Use `--json` last. Exit `0` means success, `1` means a refused judgment,
+malformed proof or open goal, and `2` means a usage or file error. A refusal
+may indicate a resource limit; it does not prove a negation. `goals` stops
+at the first unsolved obligation. `bench` checks, encodes and independently
+replays, reporting nanoseconds, sizes and process memory.
+
+## Following the sorting proof
+
+1. [Sequences](../math/sequences.proof) defines a chain of nondecreasing
+   keys. `Stable` requires *the entire ordered list of records* selected by
+   every key to be preserved. Equal counts alone would allow ties to reverse.
+2. [Merge](../math/merge.proof) uses two nested list inductions. When a
+   right head moves before the left run, its key is strictly smaller, so
+   that bucket is empty on the left. This proves `merge_bucket`.
+3. [Insertion](../math/insertion.proof) defines insertion directly and
+   proves a local refinement to merging a singleton. [Merge sort](../math/mergesort.proof)
+   independently carries adjacent sorted runs through a [binary counter](../math/carry.proof).
+   Sortedness is part of the type of each run. Each recursion consumes a
+   list constructor; carries recurse on fewer slots.
+4. [Uniqueness](../math/unique.proof) uses only the specification. A smaller
+   head key on either side would give a nonempty bucket opposite an empty
+   one. The equal head key identifies the complete first record. Cancel it
+   and use induction. [Equivalence](../math/sorting.proof) follows pointwise.
+5. [Permutation](../math/permutation.proof) proves that insertion respects
+   every small relation closed under identity, cons, adjacent swap and
+   composition. Instantiate with equality of lengths or sums of arbitrary
+   weights. Transport the result to merge sort using equivalence. There is
+   no assumption of decidable record equality.
+
+[Ties](../math/ties.proof) checks distinct payloads at one key across a run
+boundary. [Paths](../math/paths.proof) illustrates a separate use of the
+language: a dependent equality motive that varies with both endpoint and
+witness, and congruence between different fibers.

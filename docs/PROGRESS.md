@@ -1,6 +1,8 @@
 # 0.1.0-alpha.2 — Mathematical Foundations
 
-Base: `dc6155b` on `origin/main`. Work is on `mathematical-foundations`.
+Branch: `mathematical-foundations`. Started at `dc6155b` and incorporated
+the quickstart change through `afad82c` before publication.
+See the [proof guide](PROOFS.md) and [formal rules](../kernel/RULES.md).
 
 ## Plan and decisions
 
@@ -41,10 +43,11 @@ The build requires Blood 0.0.19 and native build tools on `PATH`. From the proje
 
 ```sh
 blood run integration/build.blood
-blood test kernel prover --engine vm --timeout 120
-blood test kernel prover --engine native --timeout 120
+blood test kernel proof prover --engine vm --timeout 120
+blood test kernel proof prover --engine native --timeout 120
 blood test oath integration --engine native --timeout 240
-blood lint kernel prover oath integration --all-errors
+blood lint kernel proof proofcli prover oath integration --all-errors
+build/bin/blood-oath proof bench math/sorting.proof
 ```
 
 Run successive test selections serially or give each a separate `--db` directory.

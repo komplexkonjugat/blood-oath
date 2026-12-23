@@ -4,14 +4,14 @@
 
 **Every promise has a proof… written in Blood.**
 
-[Worked example](#a-worked-example) · [Get started](#get-started) · [Proof guarantees](#what-a-proof-guarantees) · [Design](DESIGN.md) · [Roadmap](#roadmap)
+[Worked example](#a-worked-example) · [Get started](#get-started) · [Mathematical proofs](docs/PROOFS.md) · [Proof guarantees](#what-a-proof-guarantees) · [Design](DESIGN.md) · [Roadmap](#roadmap)
 
 </div>
 
 Blood Oath is an experimental, agent-first extension of [Blood](https://github.com/anomalyco/blood) for proving that functions meet their existing contracts on **every permitted input**. Our long-term goals include [full dependent type theory](DESIGN.md#dependent-core) and [verified compilation](DESIGN.md#from-source-to-machine-code).
 
 > [!NOTE]
-> **The first alpha** supports a [small subset of Blood](#scope-and-trust).
+> **0.1.0-alpha.2 — Mathematical Foundations** is [in development](docs/PROGRESS.md). It adds a [dependent proof language](docs/PROOFS.md) alongside the verifier for a [small subset of Blood](#scope-and-trust).
 > [Build Blood Oath from source](#get-started) and follow the [worked example](#a-worked-example) to detect an integer overflow, prove the corrected implementation, and independently replay the proof.
 
 Blood already gives us executable contracts, ownership, and typed effects. Blood Oath builds on those foundations, with the goal of making correctness proofs as natural to write, check, and reuse as Blood programs themselves.
@@ -20,7 +20,7 @@ We've written the extension in Blood and integrated it with Blood's compiler and
 
 - **Machine-checked proofs.** An agent can write a function and its contract, then ask Blood Oath to find a proof. Anyone can [replay the check independently](DESIGN.md#reproducible-evidence) with a small, deterministic [proof kernel](kernel/RULES.md) written in Blood.
 - **Fast feedback for agents.** The verifier can [reuse proofs](#select-functions-and-reuse-proofs) after unrelated edits and report counterexamples with source locations in JSON. We want the compiler to point agents to the source of each [machine-readable proof obligation](DESIGN.md#agent-first-verification).
-- **Dependent types.** If you [append two vectors](#types-that-depend-on-values) of lengths `n` and `m`, the compiler would know the result has length `n + m`.
+- **Dependent types.** The [mathematical checker](#types-that-depend-on-values) verifies that appending vectors of lengths `n` and `m` gives the elements in order with length `n + m`.
 - **Effects and ownership.** With [formal specifications for effects](DESIGN.md#computation-ownership-and-effects), you could prove that an upload writes only inside its assigned directory and closes every file it opens, even if a write fails.
 - **Verified compilation.** A proof about a Blood function should hold for [the machine code the compiler generates](DESIGN.md#from-source-to-machine-code).
 
@@ -156,6 +156,16 @@ The [build](integration/build.blood) verifies the upstream source archive, appli
 
 For a development build, run `blood run integration/build.blood`. For an offline build, put the [pinned source archive](https://codeload.github.com/anomalyco/blood/tar.gz/refs/tags/v0.0.19) at `build/blood-0.0.19.tar.gz` first. The build reuses the extracted packages only if they still match the patched sources.
 
+### Check a mathematical proof
+
+```sh
+blood-oath proof check math/foundations.proof
+blood-oath proof certify math/sorting.proof --out build/sorting.ocp
+blood-oath proof replay math/sorting.proof build/sorting.ocp
+```
+
+The [sorting proof](math/sorting.proof) covers arbitrary finite lists, including duplicate keys and records with distinct payloads. The [guide](docs/PROOFS.md) explains how to write a theorem, inspect a goal, export statements separately, and check a certificate offline.
+
 ### Select functions and reuse proofs
 
 `blood-oath` accepts Blood's ordinary `check`, `build`, `run` and `test` commands. You can ask `prove` to check every marked function or name a function directly, including one with no marker.
@@ -181,7 +191,7 @@ bin/blood-oath replay examples example.midpoint midpoint.oath --json
 
 If the [trusted base](DESIGN.md#trust-boundaries) is correct, you can rely on a proved contract **without reading the proof or trusting its author**. You still need to review the contract and the definitions it uses.
 
-Blood Oath checks **total correctness** at the level of Blood's intermediate representation (BIR). For every permitted input, the function must terminate without trapping, meet the preconditions of every function it calls, and satisfy all its postconditions.
+For `prove` and `replay`, Blood Oath checks **total correctness** at the level of Blood's intermediate representation (BIR). For every permitted input, the function must terminate without trapping, meet the preconditions of every function it calls, and satisfy all its postconditions. The separate `proof` commands check pure mathematical terms against dependent types.
 
 A false entry precondition excludes an input. A trap while evaluating that precondition is a violation. A proof also needs a concrete input that returns normally. Contradictory preconditions give `UNKNOWN` with a vacuity diagnostic.
 
@@ -203,23 +213,26 @@ The verifier links the selected function and its callees, then symbolically exec
 
 ## Types that depend on values
 
-Blood has `Vec<T>`. With dependent types, you could also have a `Vector<T, n>` with exactly `n` elements. Here's the proposed source syntax:
+Blood has `Vec<T>`. In `.proof` files, `Vector<T, n>` has exactly `n` elements. This definition from [foundations.proof](math/foundations.proof) recurses on the left vector:
 
-```blood
-fn append<T, n: Nat, m: Nat>(
-    move left: Vector<T, n>,
-    move right: Vector<T, m>
-) -> Vector<T, n + m>
+```text
+def append(T: Type, n: Nat, m: Nat, xs: Vector<T, n>, ys: Vector<T, m>)
+    -> Vector<T, n + m> {
+    induction xs {
+        Nil => ys
+        Cons(k, x, tail, ih) => Cons(T, k + m, x, ih)
+    }
+}
 ```
 
 Appending vectors of lengths `2` and `3` would give you a `Vector<T, 5>`. The same type would also allow the five elements in reverse order.
 
-The [dependent core](kernel/RULES.md#closed-dependent-terms) is a separate experiment in the same kernel. It checks that [`append`](prover/append.blood) returns a vector of length `n + m` for arbitrary natural numbers `n` and `m`, and rejects a claim of `n + m + 1`. A [separate test](prover/append_tests.blood) checks that `[1, 2] ++ [3, 4, 5]` gives `[1, 2, 3, 4, 5]`. A general proof of element order and compiler support for the syntax above remain future work.
+The [dependent core](kernel/RULES.md#closed-dependent-terms) rejects the [off-by-one version](math/rejected/append_length.proof). The theorem `append_order` proves the ordered fold law for every result type, step, and seed. `fold_rebuild` shows that such a fold can recover the complete vector. These results concern the definitions in `.proof` source. The compiler does not yet connect them to executable Blood functions.
 
 ## Roadmap
 
 1. **End-to-end proof checking (first alpha).** Check proofs and counterexamples against linked Blood functions. Validate the [midpoint example](DESIGN.md#midpoint-verification) by exhaustive execution and check length-indexed `append` in a small dependent core.
-2. **Dependent types.** Introduce types indexed by values, inductive families, and reusable proofs. Make the [`Vector<T, n>` example](#types-that-depend-on-values) a working Blood Oath program.
+2. **Mathematical foundations.** Check [indexed vectors](#types-that-depend-on-values), inductive families, and reusable proofs in a source language. See [milestone progress](docs/PROGRESS.md).
 3. **Verified standard library.** Extend verification to loops, slices, and mutable data. Prove that Blood's [optimized UTF-8 validator](#why-oath) agrees with its scalar reference on every input.
 4. **Ownership and effects.** Develop [specifications for services and linear resources](DESIGN.md#computation-ownership-and-effects) so programs can prove guarantees about allocation, filesystem access, and cleanup.
 5. **Verified compilation.** Carry proofs from Blood source through optimization and code generation to [executable machine code](DESIGN.md#from-source-to-machine-code). Ultimately, verify Blood's own compiler.
@@ -231,11 +244,11 @@ We want verification to stay fast and incremental for [agents](DESIGN.md#agent-f
 After building from source, run these commands from the repository root:
 
 ```sh
-blood test kernel prover --engine vm --timeout 120
-blood test kernel prover --engine native --timeout 120
+blood test kernel proof prover --engine vm --timeout 120
+blood test kernel proof prover --engine native --timeout 120
 blood test oath --engine native --timeout 240
 blood test integration --engine native --timeout 120
-blood lint kernel prover oath integration --all-errors
+blood lint kernel proof proofcli prover oath integration --all-errors
 ```
 
 The [exhaustive tests](oath/exhaustive_tests.blood) compare the circuit with Blood's evaluator on all 65,536 inputs to each of nine midpoint variants: **589,824 executions**, including excluded inputs. One variant fails only on `(254, 255)`. A separate test checks byte arithmetic and its fault conditions for every operand pair. Enumeration runs only in the tests.
