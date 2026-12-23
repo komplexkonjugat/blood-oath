@@ -109,12 +109,12 @@ fn run(p: Program, opt: Options, mut report: Report) -> Verdict needs { std.sys.
     verdict
 }
 
-priv fn verify_target(tool: Compiler, mut read: blood.drive.Qv2Read, input: Capture, opt: Options, target: Target) -> Report
+priv fn verify_target(tool: Compiler, mut batch: Checkout, input: Capture, opt: Options, target: Target) -> Report
     needs { std.sys.Fs }
 {
     let report = Report { file: opt.file.clone(), target: target.name.clone() }
     try {
-        let p = tool.link(mut read, target.name, input.single_file)?
+        let p = tool.link(mut batch, target.name, input.single_file)?
         if opt.marked && p.sources[0].file != target.file {
             fail Problem { why: "the selected definition is not the @oath function in ${target.file}" }
         }
@@ -137,7 +137,7 @@ fn verify_batch(mut tool: Compiler, input: Capture, db: str, opt: Options, targe
     needs { std.os.Libc, std.sys.Fs, std.sys.Process }
 {
     let reports: Vec<Report> = []
-    let read = try { tool.prepare(input, db, targets)? } catch {
+    let batch = try { tool.prepare(input, db, targets)? } catch {
         Problem { why } => {
             // A compiler error in one closure must not hide sibling results.
             if targets.len() == 1 { return [Report { file: opt.file.clone(), target: targets[0].name.clone(), reason: why }] }
@@ -147,8 +147,18 @@ fn verify_batch(mut tool: Compiler, input: Capture, db: str, opt: Options, targe
             return reports
         }
     }
-    defer read.cs.close()
-    for t in targets { reports.push(verify_target(tool, mut read, input, opt, t)) }
+    defer batch.read.cs.close()
+    for i in 0..targets.len() {
+        let t = targets[i]
+        // A grouped lookup includes every matching private declaration.
+        // Ask Blood's single-entry resolver to apply its visibility rules
+        // or name the conflicting packages just as it would during replay.
+        if targets.len() > 1 && batch.entry(t.name) is .None {
+            reports.append_move(verify_batch(mut tool, input, "$db-$i", opt, [t.clone()]))
+        } else {
+            reports.push(verify_target(tool, mut batch, input, opt, t))
+        }
+    }
     reports
 }
 

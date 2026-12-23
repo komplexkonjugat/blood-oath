@@ -104,6 +104,32 @@ test "an ordinary project runs unchanged with either compiler" provide { std.sys
 }
 
 @timeout(secs: 120)
+test "the compiler and verifier reject malformed markers at the same location" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-markers")?
+    let dir = temp.path()
+    defer std.r#test.TempDir.close_quiet(move temp)
+    std.sys.Fs.write_atomic("$dir/package.blood", "Package { name: \"markers\" }")?
+    for marker in ["@oath @oath", "@oath()", "@oath(false)"] {
+        let text = "namespace p\n$marker fn bad() {}\n@oath fn good() {}\n"
+        std.sys.Fs.write_atomic("$dir/lib.blood", text)?
+        let checked = invoke(exe, dir, ["check", "--all-errors"], 1)?
+        let where_at = if marker == "@oath @oath" { "lib.blood:2:7" } else { "lib.blood:2:1" }
+        assert checked.stdout.contains(where_at) || checked.stderr.contains(where_at)
+        let batch = report(exe, dir, ["prove", "lib.blood"], 2)?
+        assert batch.len() == 2
+        assert batch.at(0)?.get("target")?.as_str() == .Some("p.bad")
+        assert batch.at(1)?.get("target")?.as_str() == .Some("p.good")
+        for i in 0..2 {
+            assert batch.at(i)?.get("verdict")?.as_str() == .Some("UNKNOWN")
+            let .Some(reason) = batch.at(i)?.get("reason")?.as_str() else { assert false; return }
+            assert reason.contains(where_at) && reason.contains("@oath")
+        }
+        assert std.sys.Fs.read_text("$dir/lib.blood")? == text
+    }
+}
+
+@timeout(secs: 120)
 test "marking a callee preserves the runtime check in both build profiles" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
     let temp = std.r#test.TempDir.with_prefix("oath-runtime")?

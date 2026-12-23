@@ -80,13 +80,13 @@ test "a shared checkout links each marked entry independently" provide { std.os.
     let src = "namespace p\n@oath fn f(x: u8) -> u8 requires x < 255 { x + 1 }\n@oath fn g(x: u8) -> u8 { f(x) }\n@oath fn h(x: u8) -> u8 { x * x }"
     let input = standalone(src, dir)?
     let tool = test_compiler(dir)?
-    let read = tool.prepare(input, "$dir/group", input.marked)?
-    defer read.cs.close()
-    assert read.roots.len() == 3
-    let entry = tool.link(mut read, "p.f", true)?
+    let batch = tool.prepare(input, "$dir/group", input.marked)?
+    defer batch.read.cs.close()
+    assert batch.products.len() == 3
+    let entry = tool.link(mut batch, "p.f", true)?
     let single = tool.checkout(input, "$dir/alone", "p.f")?
     assert entry.key == single.key && entry.sources.len() == 1
-    let client = tool.link(mut read, "p.g", true)?
+    let client = tool.link(mut batch, "p.g", true)?
     assert client.sources.len() == 2 && refutation(client)?.trap == "requires_violation"
     let opt = Options { file: "a.blood", marked: true }
     let reports = verify_batch(mut tool, input, "$dir/batch", opt, input.marked)

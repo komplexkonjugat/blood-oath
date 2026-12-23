@@ -19,9 +19,9 @@ fn test_compiler(db: str) -> Compiler needs { std.os.Libc, std.sys.Env, std.sys.
 fn Compiler.checkout(mut tool: Compiler, input: Capture, db: str, target: str) -> Program
     needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
-    let read = tool.prepare(input, db, [Target { name: target.clone(), file: "" }])?
-    defer read.cs.close()
-    tool.link(mut read, target, input.single_file)?
+    let batch = tool.prepare(input, db, [Target { name: target.clone(), file: "" }])?
+    defer batch.read.cs.close()
+    tool.link(mut batch, target, input.single_file)?
 }
 
 fn compile(source: str, target: str) -> Program
@@ -75,12 +75,24 @@ test "only unambiguous function attributes select targets" {
     assert input.matches(other.held)
     other.include("a.blood", "fn oath() {}")?
     assert !input.matches(other.held)
-    assert (try input.include("b.blood", "@oath @oath fn f() {}")) is .Err(_)
-    assert (try input.include("b.blood", "@oath(false) fn f() {}")) is .Err(_)
-    assert (try input.include("b.blood", "@oath() fn f() {}")) is .Err(_)
     let metadata = Capture { root: "." }
     metadata.include("c.blood", "@oath struct UserData { oath: u8 }")?
     assert metadata.marked.len() == 0
+}
+
+test "marker errors point to the source and preserve all parsed targets" {
+    for attr in ["@oath @oath", "@oath(false)", "@oath()", "@ oath"] {
+        let input = Capture { root: "." }
+        input.include("b.blood", "namespace p\n$attr fn f() {}\n@oath fn g() {}")?
+        assert input.marked.len() == 2 && input.marked[0].name == "p.f" && input.marked[1].name == "p.g"
+        let expected = if attr == "@oath @oath" { "duplicate @oath" } else { "write @oath" }
+        assert input.refusal.contains(expected) && input.refusal.contains("b.blood:2:")
+    }
+    let input = Capture { root: "." }
+    input.include("c.blood", "@ oath fn f() {}")?
+    assert input.refusal.contains("c.blood:1:1")
+    let .Err(problem) = (try input.include("main.blood", "namespace p\n@oath fn f( {", "original.blood")) else { assert false; return }
+    assert problem.why.contains("original.blood:2:")
 }
 
 test "an unchanged package can use the std library outside the proof closure" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
@@ -124,6 +136,35 @@ test "a workspace resolves imported predicates and invalidates their clients" pr
     assert now.key != good.key && (try replay(now, bytes.view_of())) is .Err(_)
     let v = refutation(now)?
     assert v.input[0].value == 255 && v.trap == "integer_overflow"
+}
+
+test "a batch cannot prove a namesake from another package" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let dir = blood.drive_core.scratch_work_dir("oath-ambiguous")?
+    defer { std.os.remove_all(dir) ?? () }
+    let tool = test_compiler(dir)?
+    std.sys.Fs.write_atomic("$dir/workspace.blood", "Workspace { members: [\"a\", \"b\"] }")?
+    for pkg in ["a", "b"] {
+        std.sys.Fs.make_dir_all("$dir/$pkg")?
+        std.sys.Fs.write_atomic("$dir/$pkg/package.blood", "Package { name: \"$pkg\" }")?
+    }
+    let first = "namespace p\n@oath priv fn same() -> u8 { 1 }\n@oath pub fn chosen() -> u8 { 2 }\npub fn shadowed() -> u8 { 3 }\n"
+    let second = "namespace p\npriv fn same() -> u8 { 4 }\npriv fn chosen() -> u8 { 5 }\n@oath priv fn shadowed() -> u8 ensures { r => r == 1 } { 0 }\n"
+    std.sys.Fs.write_atomic("$dir/a/lib.blood", first)?
+    std.sys.Fs.write_atomic("$dir/b/lib.blood", second)?
+    let input = capture_path(dir, dir)?
+    let opt = Options { file: dir.clone(), marked: true }
+    let reports = verify_batch(mut tool, input, "$dir/batch", opt, input.marked)
+    assert reports.len() == 3
+    for r in reports {
+        if r.target == "p.same" {
+            assert r.code() == 2 && r.reason.contains("a/lib.blood, b/lib.blood")
+        } else if r.target == "p.chosen" {
+            let single = tool.checkout(input, "$dir/single", "p.chosen")?
+            assert r.code() == 0 && r.subject == single.key.hex() && single.sources[0].file == "a/lib.blood"
+        } else {
+            assert r.target == "p.shadowed" && r.code() == 2 && r.reason.contains("b/lib.blood")
+        }
+    }
 }
 
 test "read the target project's toolchain pin before compiling or reusing a proof" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {

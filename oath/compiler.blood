@@ -30,6 +30,17 @@ struct Compiler {
     lib: blood.drive.QueryStd
 }
 
+/// A batch can include the same dotted name from several packages. Keep
+/// only unique products eligible for linking, independently of load order.
+struct Checkout {
+    read: blood.drive.Qv2Read
+    products: Map<str, Option<blood_core.Product>>
+}
+
+fn Checkout.entry(batch: Checkout, name: str) -> Option<blood_core.Product> {
+    batch.products.get_cloned(name) ?? .None
+}
+
 /// Read the same sysroot as ordinary commands, sealed by this executable.
 /// The working directory may be the compiler checkout even when the proof
 /// target is another project, so resolve relative to the image explicitly.
@@ -49,10 +60,11 @@ fn Compiler.open(db: str) -> Compiler needs { std.os.Libc, std.sys.Env } fails {
 
 /// Resolve the marked definitions together so they share a single source
 /// snapshot, standard library mount and compiler query graph.
-fn Compiler.prepare(mut tool: Compiler, input: Capture, db: str, targets: Vec<Target>) -> blood.drive.Qv2Read
+fn Compiler.prepare(mut tool: Compiler, input: Capture, db: str, targets: Vec<Target>) -> Checkout
     needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
     if targets.len() == 0 { fail Problem { why: "no @oath functions found" } }
+    if input.refusal != "" { fail Problem { why: input.refusal.clone() } }
     input.check_toolchain()?
     let target = targets[0].name
     let inv = blood.drive.parse_args(["build", target.clone()], db, .Compact)
@@ -76,18 +88,21 @@ fn Compiler.prepare(mut tool: Compiler, input: Capture, db: str, targets: Vec<Ta
         let error = blood.drive.qv2_b2b_verdict(mut read, .Compact, "blood-oath")
         fail Problem { why: error.text }
     }
-    read
+    let products = Map.new<str, Option<blood_core.Product>>()
+    for r in read.roots {
+        let entry: Option<blood_core.Product> = if products.contains(r.name) { .None } else { .Some(r.product) }
+        products.insert(r.name.clone(), entry)
+    }
+    Checkout { read: move read, products }
 }
 
-fn Compiler.link(tool: Compiler, mut read: blood.drive.Qv2Read, target: str, single_file: bool) -> Program
+fn Compiler.link(tool: Compiler, mut batch: Checkout, target: str, single_file: bool) -> Program
     needs { std.sys.Fs } fails { Problem }
 {
-    let products = [r.product for r in read.roots if r.name == target]
-    if products.len() != 1 { fail Problem { why: "expected a single definition: $target" } }
-    let root = products[0]
-    let link = read.cs.selected_link(root) ?? fail Problem { why: "cannot read the selected link inputs" }
-    let prog = read.cs.closed(root) ?? fail Problem { why: "Blood could not close the selected definition" }
+    let root = batch.entry(target) ?? fail Problem { why: "expected a single definition: $target" }
+    let link = batch.read.cs.selected_link(root) ?? fail Problem { why: "cannot read the selected link inputs" }
+    let prog = batch.read.cs.closed(root) ?? fail Problem { why: "Blood could not close the selected definition" }
     let key = tool.lib.key
     let library = blood.Hash { a: key.a, b: key.b, c: key.c, d: key.d }
-    link_program(prog, link, read.sites, target, tool.id.image, library, single_file)?
+    link_program(prog, link, batch.read.sites, target, tool.id.image, library, single_file)?
 }
