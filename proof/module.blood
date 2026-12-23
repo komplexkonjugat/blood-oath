@@ -7,6 +7,7 @@ pub struct Candidate {
     proofs: Vec<oath.core.Terms> = []
     locations: Vec<Position> = []
     nodes: u64 = 0
+    elaboration: oath.core.Usage = oath.core.Usage {}
 }
 
 priv fn Elab.item(mut e: Elab, tree: Syntax, item: Item, mut output: Candidate)
@@ -67,6 +68,7 @@ priv fn compile(tree: Syntax) -> Candidate fails { Diagnostic } {
             _ => ?
         }
     }
+    result.elaboration = oath.core.Usage { fuel: oath.core.MODULE_FUEL - e.k.fuel, peak_nodes: e.k.peak_nodes }
     result
 }
 
@@ -91,18 +93,21 @@ pub fn Candidate.rejection(c: Candidate, slot: u64, reason: oath.core.Refusal) -
     d
 }
 
-pub fn Candidate.check(c: Candidate) fails { Diagnostic } {
+pub fn Candidate.check_cost(c: Candidate) -> oath.core.Usage fails { Diagnostic } {
     try { oath.core.check_module(c.statements, c.proofs)? } catch {
         oath.core.Rejection { slot, reason } => fail c.rejection(slot, reason)
     }
 }
 
-pub fn Candidate.replay(c: Candidate, bytes: [u8]) fails { Diagnostic } {
+pub fn Candidate.replay_cost(c: Candidate, bytes: [u8]) -> oath.core.Usage fails { Diagnostic } {
     try { oath.core.replay_module(c.statements, bytes)? } catch {
         oath.core.BadFrame { why } => fail problem(Position {}, "evidence", why)
         oath.core.Rejection { slot, reason } => fail c.rejection(slot, reason)
     }
 }
+
+pub fn Candidate.check(c: Candidate) fails { Diagnostic } { let _ = c.check_cost()? }
+pub fn Candidate.replay(c: Candidate, bytes: [u8]) fails { Diagnostic } { let _ = c.replay_cost(bytes)? }
 
 /// Check the exact bytes that will be handed to the caller.
 pub fn Candidate.certify(c: Candidate) -> Vec<u8> fails { Diagnostic } {

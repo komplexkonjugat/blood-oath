@@ -45,11 +45,13 @@ priv fn Elab.branches(mut e: Elab, tree: Syntax, at: Position, b: Branches, rec:
     fails { Diagnostic, oath.core.Refusal }
 {
     let family = e.function(at, rec.ty)?
+    let frontier = e.k.sig.terms.nodes.len()
     let actual = try { e.k.infer(motive, 0)? } catch {
         oath.core.Refusal.Limit => fail oath.core.Refusal.Limit
         _ => fail e.issue(at, "motive", "ill-typed induction motive; generalize dependent assumptions in the result type", .None, .None)
     }
     e.convert(at, actual, family.domain)?
+    e.k.sig.terms.nodes.truncate(frontier)
     let with_family = e.instantiate(at, rec, motive)?
     let base_pi = e.function(at, with_family.ty)?
     let base_ty = e.beta(base_pi.domain, 0)?
@@ -78,16 +80,20 @@ fn Elab.induct(mut e: Elab, tree: Syntax, at: Position, b: Branches, goal: u32) 
     let .Var(variable) = e.k.at(subject.term) else {
         fail e.issue(b.subject.at, "induction", "induct on a local variable", .Some(goal), .Some(subject.ty))
     }
+    let level = e.k.sort(goal, 0)?
     if b.family is .List {
         let params = e.family(at, subject.ty, .List, 1)?
         let body = e.abstract_locals(goal, [variable], 0, 0)?
         let motive = e.k.emit(.Lam { domain: subject.ty, body })?
-        let level = e.k.sort(goal, 0)?
         if level > 1 { fail e.issue(at, "universe", "list induction requires a goal in Type or Type(1)", .Some(goal), .None) }
         let rec = e.constant(if level == 0 { oath.core.Primitive.ListElim } else { oath.core.Primitive.ListElim1 })?
         let selected = e.instantiate(at, rec, params[0])?
         let f = e.branches(tree, at, b, selected, motive)?
         return e.instantiate(at, f, subject.term)?
+    }
+    if level != 0 {
+        let family = if b.family is .Natural { "natural number" } else { "vector" }
+        fail e.issue(at, "universe", "$family induction requires a goal in Type", .Some(goal), .None)
     }
     let nat = e.k.emit(.Const(.Nat))?
     if b.family is .Natural {

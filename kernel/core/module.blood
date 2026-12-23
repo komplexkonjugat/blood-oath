@@ -5,6 +5,7 @@ namespace oath.core
 
 pub const MAX_DECLARATIONS: u64 = 512
 pub const MAX_MODULE_NODES: u64 = 32768
+pub const MAX_LABEL: u64 = 64
 pub const MODULE_FUEL: u64 = 2000000
 
 @derive(Copy)
@@ -25,6 +26,22 @@ pub struct Module { entries: Vec<Declaration> = [] }
 @derive(Copy)
 pub struct Rejection { slot: u64, reason: Refusal }
 
+/// Work actually charged and the maximum live term count. Neither field
+/// is an input to a checking judgment or part of the evidence format.
+@derive(Copy, Eq)
+pub struct Usage { fuel: u64 = 0, peak_nodes: u64 = 0 }
+
+// Labels appear verbatim in diagnostics. Match the source identifier
+// alphabet even for a specification provided only as an OCS file.
+priv fn valid_label(name: str) -> bool {
+    if name.len == 0 || name.len > MAX_LABEL || std.text.is_ascii_digit(name.byte(0)) { return false }
+    for i in 0..name.len {
+        let c = name.byte(i)
+        if c != '_' && !std.text.is_ascii_alnum(c) { return false }
+    }
+    true
+}
+
 /// Charge input before loading any terms. Names are labels, never used
 /// for kernel resolution. A slot identifies exactly one declaration.
 fn Module.size(m: Module) -> u64 fails { Refusal } {
@@ -33,7 +50,7 @@ fn Module.size(m: Module) -> u64 fails { Refusal } {
     let names = Map.new<str, bool>()
     let total = 0u64
     for d in m.entries {
-        if d.name.len == 0 || d.name.len > 64 || names.contains(d.name) { fail Refusal.Malformed }
+        if !valid_label(d.name) || names.contains(d.name) { fail Refusal.Malformed }
         names.insert(d.name.clone(), true)
         if d.statement.nodes.len() > MAX_SOURCE { fail Refusal.Limit }
         total += d.statement.nodes.len()
@@ -60,7 +77,7 @@ priv fn Kernel.declare(mut k: Kernel, statement: Terms, body: Terms, transparent
     k.globals.push(Binding { ty, value: if transparent { .Some(term) } else { .None } })
 }
 
-pub fn check_module(m: Module, proofs: Vec<Terms>) fails { Rejection } {
+pub fn check_module(m: Module, proofs: Vec<Terms>) -> Usage fails { Rejection } {
     let slot = 0u64
     try {
         let total = m.size()?
@@ -81,5 +98,6 @@ pub fn check_module(m: Module, proofs: Vec<Terms>) fails { Rejection } {
             slot += 1
         }
         if next != proofs.len() { fail Refusal.Malformed }
+        Usage { fuel: MODULE_FUEL - k.fuel, peak_nodes: k.peak_nodes }
     } catch { reason => fail Rejection { slot, reason } }
 }

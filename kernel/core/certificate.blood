@@ -10,6 +10,7 @@ pub fn Module.encode(m: Module) -> Vec<u8> fails { BadFrame } {
     let _ = m.size() ?? fail BadFrame { why: "invalid or oversized module" }
     let bytes: Vec<u8> = [79, 67, 83, 1]
     bind.Pack.pack(m, mut bytes.items)
+    if bytes.len() > MAX_FRAME { fail BadFrame { why: "statement file too large" } }
     bytes
 }
 
@@ -18,11 +19,16 @@ pub fn Module.digest(m: Module) -> [u8; 32] fails { BadFrame } {
     std.crypto.sha256(bytes.view_of())
 }
 
+priv fn Module.proof_budget(m: Module) -> u64 fails { BadFrame } {
+    let used = m.size() ?? fail BadFrame { why: "invalid or oversized module" }
+    MAX_MODULE_NODES - used
+}
+
 /// Encoding is deliberately not a check. Untrusted tools may construct
 /// arbitrary candidate terms, including candidates the kernel will reject.
 pub fn Module.certificate(m: Module, proofs: Vec<Terms>) -> Vec<u8> fails { BadFrame } {
     if proofs.len() > MAX_DECLARATIONS { fail BadFrame { why: "too many proofs" } }
-    let remaining = MAX_MODULE_NODES
+    let remaining = m.proof_budget()?
     for p in proofs {
         if p.nodes.len() > MAX_SOURCE || p.nodes.len() > remaining {
             fail BadFrame { why: "proof node limit exceeded" }
@@ -32,6 +38,7 @@ pub fn Module.certificate(m: Module, proofs: Vec<Terms>) -> Vec<u8> fails { BadF
     let bytes: Vec<u8> = [79, 67, 80, 1]
     for byte in m.digest()? { bytes.push(byte) }
     bind.Pack.pack(proofs, mut bytes.items)
+    if bytes.len() > MAX_FRAME - 32 { fail BadFrame { why: "proof file too large" } }
     let sum = std.crypto.sha256(bytes.view_of())
     for byte in sum { bytes.push(byte) }
     bytes
@@ -58,8 +65,12 @@ pub fn decode_module(bytes: [u8]) -> Module fails { BadFrame } {
         let count = bind.unsigned(bytes, mut r, MAX_DECLARATIONS)?
         let remaining = MAX_MODULE_NODES
         for _i in 0..count {
-            let name = bind.Pack.unpack<str>(bytes, mut r)?
-            if name.len == 0 || name.len > 64 { fail std.Malformed { at: r.at } }
+            // Same encoding as Pack for str, with a tighter length limit
+            // before allocating. Module.size checks the spelling and uniqueness.
+            let len = bind.unsigned(bytes, mut r, MAX_LABEL)?
+            if len == 0 || len > bytes.len - r.at { fail std.Malformed { at: r.at } }
+            let name = std.bytes.to_str(bytes[r.at..r.at + len])?
+            r.at += len
             let statement = table(bytes, mut r, mut remaining)?
             let d = Declaration { name, statement }
             if bind.Pack.unpack<bool>(bytes, mut r)? {
@@ -73,7 +84,7 @@ pub fn decode_module(bytes: [u8]) -> Module fails { BadFrame } {
     m
 }
 
-pub fn replay_module(m: Module, bytes: [u8]) fails { BadFrame, Rejection } {
+pub fn replay_module(m: Module, bytes: [u8]) -> Usage fails { BadFrame, Rejection } {
     if bytes.len < 69 || bytes.len > MAX_FRAME { fail BadFrame { why: "invalid proof file size" } }
     let end = bytes.len - 32
     let payload = bytes[0..end]
@@ -84,12 +95,15 @@ pub fn replay_module(m: Module, bytes: [u8]) fails { BadFrame, Rejection } {
         fail BadFrame { why: "evidence belongs to different statements or definitions" }
     }
     let proofs: Vec<Terms> = []
+    let remaining = m.proof_budget()?
     try {
+        // The entire frame was bounded before slicing off its checksum.
+        // Only nonempty flat node tables follow. Use a fixed work bound
+        // and no budget for empty elements, independent of padding.
         let r = bind.reader_with_budget(0, MAX_FRAME * 8, 0)
         bind.expect_header(payload, mut r, "OCP", 1)?
         r.at = 36
         let count = bind.unsigned(payload, mut r, MAX_DECLARATIONS)?
-        let remaining = MAX_MODULE_NODES
         for _i in 0..count { proofs.push(table(payload, mut r, mut remaining)?) }
         bind.finished(payload, r)?
     } catch { _ => fail BadFrame { why: "malformed evidence (expected OCP version 1)" } }

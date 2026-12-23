@@ -31,13 +31,19 @@ priv fn request(args: Vec<str>) -> Option<Request> {
     .Some(move r)
 }
 
-@derive(Copy, std.Json)
+@derive(std.Json)
 struct Measurement {
     elaborate_ns: u64
     check_ns: u64
     encode_ns: u64
     replay_ns: u64
     module_nodes: u64
+    elaborate_fuel: u64
+    check_fuel: u64
+    replay_fuel: u64
+    elaborate_peak_nodes: u64
+    check_peak_nodes: u64
+    replay_peak_nodes: u64
     heap_bytes: u64
     peak_rss_bytes: Option<u64>
 }
@@ -74,6 +80,8 @@ priv fn Summary.show(r: Summary) -> str {
     if r.benchmark is .Some(b) {
         out = "${out}  elaboration ${b.elaborate_ns} ns; check ${b.check_ns} ns; encode ${b.encode_ns} ns; replay ${b.replay_ns} ns\n"
         out = "${out}  ${b.module_nodes} nodes; statements ${r.statements_bytes} bytes; cumulative heap ${b.heap_bytes} bytes\n"
+        out = "${out}  fuel (elaborate/check/replay) ${b.elaborate_fuel}/${b.check_fuel}/${b.replay_fuel}\n"
+        out = "${out}  peak arena nodes (elaborate/check/replay) ${b.elaborate_peak_nodes}/${b.check_peak_nodes}/${b.replay_peak_nodes}\n"
         if b.peak_rss_bytes is .Some(rss) { out = "${out}  peak RSS $rss bytes\n" }
     }
     out
@@ -101,17 +109,19 @@ priv fn execute(r: Request, mut sources: Sources, mut result: Summary) needs { s
         sources.write(r.path, ".ocp", bytes.view_of())?
         result.certificate_bytes = bytes.len()
     } else {
-        c.check()?
+        let cost = c.check_cost()?
         let checked = std.perf.now_ns()
         if r.action == "bench" {
             let bytes = c.statements.certificate(c.proofs)?
             let encoded = std.perf.now_ns()
-            c.replay(bytes.view_of())?
+            let replay = c.replay_cost(bytes.view_of())?
             let replayed = std.perf.now_ns()
             result.certificate_bytes = bytes.len()
             result.benchmark = .Some(Measurement {
                 elaborate_ns: elaborated - start, check_ns: checked - elaborated
                 encode_ns: encoded - checked, replay_ns: replayed - encoded, module_nodes: c.nodes
+                elaborate_fuel: c.elaboration.fuel, check_fuel: cost.fuel, replay_fuel: replay.fuel
+                elaborate_peak_nodes: c.elaboration.peak_nodes, check_peak_nodes: cost.peak_nodes, replay_peak_nodes: replay.peak_nodes
                 heap_bytes: std.perf.heap_bytes() - heap, peak_rss_bytes: std.perf.peak_rss_bytes()
             })
         }

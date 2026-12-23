@@ -76,6 +76,9 @@ priv fn Kernel.reduce(mut k: Kernel, id: u32, depth: u64) -> Option<u32> fails {
     let arg = k.weak(a[arity - 1], depth + 1)?
     let ctor = k.spine(arg) ?? return .None
     let xs = ctor.args
+    // In a kernel conversion judgment, application typing has already
+    // checked constructor parameters and indices against the scrutinee
+    // type. These rules select fields; they never validate a raw term.
     match (op.symbol, ctor.symbol) {
         (.NatElim, .Zero) if xs.len() == 0 => .Some(a[1])
         (.NatElim, .Succ) if xs.len() == 1 => {

@@ -1,0 +1,157 @@
+/// Raw terms exercise the computation rules without relying on surface
+/// elaboration. Each observation checks a closed equality by reflexivity.
+namespace oath.core
+
+priv fn computes(g: Terms, ty: u32, actual: u32, expected: u32) fails { Refusal } {
+    let claim = g.clone()
+    let id = claim.add(.Const(.Id))
+    let _ = claim.apply(id,[ty,actual,expected])
+    let term = g.clone()
+    let refl = term.add(.Const(.Refl))
+    let _ = term.apply(refl,[ty,expected])
+    check(claim,term)?
+}
+
+test "successor and list steps receive predecessor or head, tail and recursive result in order" {
+    let g = Terms {}
+    let n = g.add(.Const(.Nat))
+    let z = g.add(.Const(.Zero))
+    let s = g.add(.Const(.Succ))
+    let one = g.apply(s,[z])
+    let two = g.apply(s,[one])
+    let x = g.add(.Var(0))
+    let y = g.add(.Var(1))
+    let h = g.add(.Var(2))
+    let rec = g.add(.Const(.NatElim))
+    let motive = g.lam([n],n)
+    let step = g.lam([n,n],y)
+    let pred = g.apply(rec,[motive,z,step,two])
+    computes(g,n,pred,one)?
+    let next = g.apply(s,[x])
+    let inc = g.lam([n,n],next)
+    let size = g.apply(rec,[motive,z,inc,two])
+    computes(g,n,size,two)?
+    let list = g.add(.Const(.List))
+    let end = g.add(.Const(.Empty))
+    let link = g.add(.Const(.Link))
+    let l = g.apply(list,[n])
+    let nil = g.apply(end,[n])
+    let xs = g.apply(link,[n,two,nil])
+    let fold = g.add(.Const(.ListElim))
+    let constant = g.lam([l],n)
+    let head = g.lam([n,l,n],h)
+    let first = g.apply(fold,[n,constant,z,head,xs])
+    computes(g,n,first,two)?
+    let lists = g.lam([l],l)
+    let tail = g.lam([n,l,l],y)
+    let rest = g.apply(fold,[n,lists,xs,tail,xs])
+    computes(g,l,rest,nil)?
+    let cons = g.lam([n,l,n],next)
+    let length = g.apply(fold,[n,constant,z,cons,xs])
+    computes(g,n,length,one)?
+}
+
+test "vector elimination computes at Cons and accepts a seventh application" {
+    let g = Terms {}
+    let n = g.add(.Const(.Nat))
+    let z = g.add(.Const(.Zero))
+    let s = g.add(.Const(.Succ))
+    let one = g.apply(s,[z])
+    let two = g.apply(s,[one])
+    let three = g.apply(s,[two])
+    let vector = g.add(.Const(.Vector))
+    let nil = g.add(.Const(.Nil))
+    let cons = g.add(.Const(.Cons))
+    let rec = g.add(.Const(.VecElim))
+    let empty = g.apply(nil,[n])
+    let xs = g.apply(cons,[n,z,two,empty])
+    let x = g.add(.Var(0))
+    let y = g.add(.Var(1))
+    let head = g.add(.Var(2))
+    let k = g.add(.Var(3))
+    let vx = g.apply(vector,[n,x])
+    let vy = g.apply(vector,[n,y])
+    let constant = g.lam([n,vx],n)
+    // k, x and the recursive result are respectively 0, 2 and 1.
+    for (field,expected) in [(k,z),(head,two),(x,one)] {
+        let project = g.lam([n,n,vy,n],field)
+        let value = g.apply(rec,[n,constant,one,project,one,xs])
+        computes(g,n,value,expected)?
+    }
+    let nn = g.pi([n],n)
+    let motive = g.lam([n,vx],nn)
+    let id = g.lam([n],x)
+    let next = g.apply(s,[x])
+    let run = g.apply(y,[next])
+    let step = g.lam([n,n,vy,nn,n],run)
+    let applied = g.apply(rec,[n,motive,id,step,one,xs,two])
+    computes(g,n,applied,three)?
+}
+
+test "large Boolean and list elimination and first projection compute" {
+    let g = Terms {}
+    let n = g.add(.Const(.Nat))
+    let z = g.add(.Const(.Zero))
+    let b = g.add(.Const(.Bool))
+    let t = g.add(.Const(.True))
+    let f = g.add(.Const(.False))
+    let u = g.add(.Universe(0))
+    let rec = g.add(.Const(.BoolElim1))
+    let motive = g.lam([b],u)
+    let num = Terms { nodes: [.Const(.Zero)] }
+    let boolean = Terms { nodes: [.Const(.False)] }
+    let _ = g.apply(rec,[motive,n,b,t])
+    check(g,num)?
+    assert (try check(g,boolean)) is .Err(.TypeMismatch)
+    let _ = g.apply(rec,[motive,n,b,f])
+    check(g,boolean)?
+    assert (try check(g,num)) is .Err(.TypeMismatch)
+    let x = g.add(.Var(0))
+    let list = g.add(.Const(.List))
+    let end = g.add(.Const(.Empty))
+    let link = g.add(.Const(.Link))
+    let fold = g.add(.Const(.ListElim1))
+    let l = g.apply(list,[n])
+    let nil = g.apply(end,[n])
+    let xs = g.apply(link,[n,z,nil])
+    let types = g.lam([l],u)
+    let step = g.lam([n,l,u],x)
+    let _ = g.apply(fold,[n,types,b,step,xs])
+    check(g,boolean)?
+    let pair = g.add(.Const(.Pair))
+    let first = g.add(.Const(.First))
+    let family = g.lam([n],b)
+    let value = g.apply(pair,[n,family,z,t])
+    let projected = g.apply(first,[n,family,value])
+    computes(g,n,projected,z)?
+}
+
+test "compound substitution lifts free variables over two binders but not their own domains" {
+    // In x:Nat, substitute Succ x for i in
+    //   λ(a:Vector Nat i). λ(b:Vector Nat i). i
+    // The three copies of x must occur at indices 0, 1 and 2.
+    let k = Kernel { sig: signature() }
+    let n = k.emit(.Const(.Nat))?
+    let s = k.emit(.Const(.Succ))?
+    let v = k.emit(.Const(.Vector))?
+    let vn = k.emit(.App { callee: v, argument: n })?
+    let x = k.emit(.Var(0))?
+    let y = k.emit(.Var(1))?
+    let z = k.emit(.Var(2))?
+    let vx = k.emit(.App { callee: vn, argument: x })?
+    let vy = k.emit(.App { callee: vn, argument: y })?
+    let inner = k.emit(.Lam { domain: vy, body: z })?
+    let outer = k.emit(.Lam { domain: vx, body: inner })?
+    let arg = k.emit(.App { callee: s, argument: x })?
+    let result = k.rewrite(outer,.Substitute(arg),0,0)?
+    let sy = k.emit(.App { callee: s, argument: y })?
+    let sz = k.emit(.App { callee: s, argument: z })?
+    let a = k.emit(.App { callee: vn, argument: arg })?
+    let b = k.emit(.App { callee: vn, argument: sy })?
+    let body = k.emit(.Lam { domain: b, body: sz })?
+    let expected = k.emit(.Lam { domain: a, body })?
+    k.context.push(n)
+    let _ = k.infer(result,0)?
+    let _ = k.infer(expected,0)?
+    k.equal(result,expected,0)?
+}

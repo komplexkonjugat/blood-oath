@@ -30,7 +30,7 @@ priv fn sample_module() -> Module {
 }
 
 priv fn refuses_module(m: Module, bytes: [u8]) -> bool {
-    try { replay_module(m, bytes)?; false } catch {
+    try { let _ = replay_module(m, bytes)?; false } catch {
         BadFrame { .. } => true
         Rejection { .. } => true
     }
@@ -39,11 +39,13 @@ priv fn refuses_module(m: Module, bytes: [u8]) -> bool {
 test "modules unfold checked definitions and permit reuse only after a proof" {
     let m = sample_module()
     let proofs: Vec<Terms> = [reflexive_zero(), Terms { nodes: [.Global(1)] }]
-    check_module(m, proofs)?
+    let usage = check_module(m, proofs)?
+    assert usage.fuel > 0 && usage.fuel <= MODULE_FUEL
+    assert usage.peak_nodes > 0 && usage.peak_nodes <= MAX_NODES
     let bytes = m.certificate(proofs)?
     let statements = m.encode()?
     let other = decode_module(statements.view_of())?
-    replay_module(other, bytes.view_of())?
+    assert replay_module(other, bytes.view_of())? == usage
     assert other.encode()? == statements
     assert other.certificate(proofs)? == bytes
     // Opaque terms do not acquire a delta rule, even when proved by zero.
@@ -130,7 +132,7 @@ test "module and proof count limits precede allocation and checking" {
         proofs.push(Terms { nodes: [.Const(.Zero)] })
     }
     let bytes = m.certificate(proofs)?
-    replay_module(m,bytes.view_of())?
+    let _ = replay_module(m,bytes.view_of())?
     m.entries.push(Declaration { name: "too_many", statement: Terms { nodes: [.Const(.Nat)] } })
     proofs.push(Terms { nodes: [.Const(.Zero)] })
     assert (try check_module(m,proofs)) is .Err(Rejection { slot: 0, reason: .Limit })
@@ -138,4 +140,49 @@ test "module and proof count limits precede allocation and checking" {
     let bad: Vec<u8> = [79,67,83,1]
     bind.Pack.pack(MAX_DECLARATIONS + 1,mut bad.items)
     assert (try decode_module(bad.view_of())) is .Err(_)
+}
+
+// Keep the full-size checks separate so each runs inside Blood's VM budget.
+priv fn full_module() -> (Module,Vec<Terms>) {
+    let m = Module {}
+    let nat = Terms { nodes: [.Const(.Nat)] }
+    let zero = Terms { nodes: [.Const(.Zero)] }
+    m.entries.push(Declaration { name: "z", statement: nat.clone(), definition: .Some(zero) })
+    let proofs: Vec<Terms> = []
+    for i in 0..4 {
+        m.entries.push(Declaration { name: "n$i", statement: nat.clone() })
+        let count = if i < 3 { MAX_SOURCE } else { MAX_SOURCE - 6 }
+        proofs.push(Terms { nodes: Vec.filled(count,Node.Const(.Zero)) })
+    }
+    (move m, move proofs)
+}
+
+test "evidence fitting the exact aggregate node budget can be encoded and replayed" {
+    let (m,proofs) = full_module()
+    let bytes = m.certificate(proofs)?
+    let _ = replay_module(m,bytes.view_of())?
+}
+
+test "the writer and checker charge statements, definitions and evidence together" {
+    let (m,proofs) = full_module()
+    // No single table exceeds MAX_SOURCE, and the proof tables alone
+    // would fit. The fourth claim is one node over the aggregate budget.
+    proofs[3].nodes.push(.Const(.Zero))
+    assert (try check_module(m,proofs)) is .Err(Rejection { slot: 4, reason: .Limit })
+    assert (try m.certificate(proofs)) is .Err(BadFrame { why: "proof node limit exceeded" })
+}
+
+test "the proof decoder rejects a matching frame over the aggregate node budget" {
+    let (m,proofs) = full_module()
+    proofs[3].nodes.push(.Const(.Zero))
+    let raw: Vec<u8> = [79,67,80,1]
+    for byte in m.digest()? { raw.push(byte) }
+    bind.Pack.pack(proofs,mut raw.items)
+    let sum = std.crypto.sha256(raw.view_of())
+    for byte in sum { raw.push(byte) }
+    let refused = try { let _ = replay_module(m,raw.view_of())?; false } catch {
+        BadFrame { why } => why.contains("malformed evidence")
+        _ => ?
+    }
+    assert refused
 }

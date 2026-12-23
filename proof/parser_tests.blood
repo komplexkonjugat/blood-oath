@@ -55,3 +55,66 @@ test "bad syntax, giant numerals, duplicate names, and excessive nesting are dia
     for _i in 0..MAX_NESTING { deep = "Succ($deep)" }
     assert (try parse("def n -> Nat { $deep }", false)) is .Err(Diagnostic { code: "limit" })
 }
+
+test "boundary lengths, numerals and UTF-8 get precise source diagnostics" {
+    let name = "abcdefghijklmnopqrstuvwxyz_0123456789_ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    assert name.len == 64
+    let ok = "// Π 🩸\r\ndef $name -> Nat { 64 }"
+    let c = elaborate(ok)?
+    c.check()?
+    assert c.locations[0].line == 2 && c.locations[0].column == 5
+    let .Err(long) = try parse("def ${name}x -> Nat { 0 }",false) else { assert false; return }
+    assert long.code == "limit" && long.at.offset == 4 && long.message.contains("64 bytes")
+    for bad in ["65","18446744073709551615","18446744073709551616"] {
+        assert (try elaborate("def num -> Nat { $bad }")) is .Err(Diagnostic { code: "limit" })
+    }
+    for suffix in ["λ", "🩸", "1", "extra", "; ;", ")", "theorem"] {
+        for mode in [false,true] {
+            assert (try parse("$ok $suffix",mode)) is .Err(Diagnostic { code: "syntax" })
+        }
+    }
+    let .Err(d) = try parse("// 雪\n  λ",false) else { assert false; return }
+    assert d.code == "syntax" && d.at.line == 2 && d.at.column == 3 && d.at.offset == 9
+}
+
+test "parentheses, binder depth, context length and long application spines are bounded" {
+    let parens = "0"
+    let lambda = "0"
+    let pi = "Nat"
+    let params = ""
+    let spine = "f"
+    for i in 0..MAX_NESTING {
+        parens = "($parens)"
+        lambda = "fn(x$i: Nat) => $lambda"
+        pi = "Nat -> $pi"
+        spine = "$spine(0)"
+    }
+    for expr in [parens,lambda,pi] {
+        assert (try parse("def n -> Nat { $expr }",false)) is .Err(Diagnostic { code: "limit" })
+    }
+    for i in 0..MAX_LOCALS { params = "${params}n$i: Nat, " }
+    let limit = "def at_limit($params) -> Nat { n0 }"
+    elaborate(limit)?.check()?
+    let many = "def many(${params}x: Nat) -> Nat { x }"
+    assert (try parse(many,false)) is .Err(Diagnostic { code: "limit", message: "too many parameters" })
+    let extra = "def extra($params) -> Nat { let x = 0; x }"
+    assert (try elaborate(extra)) is .Err(Diagnostic { code: "limit", message: "local context limit exceeded" })
+    let flat = "def run(f: Nat -> Nat) -> Nat { $spine }"
+    let _ = parse(flat,false)?
+    assert (try elaborate(flat)) is .Err(Diagnostic { code: "limit", message: "elaboration nesting limit exceeded" })
+}
+
+test "shadowing never captures an earlier binder or abbreviation" {
+    for s in [
+        "def f(x: Nat, x: Nat) -> Nat { x }",
+        "def f(x: Nat) -> Nat { let x = 1; x }",
+        "def f -> Nat -> Nat { let x = 1; fn(x) => x }",
+        "def f -> Nat { let x = 1; let x = 2; x }",
+        "def f(n: Nat) -> Nat { induction n { Zero => 0 Succ(x,x) => x } }"
+    ] {
+        let .Err(d) = try elaborate(s) else { assert false; return }
+        assert d.code == "name" && d.message == "duplicate local `x`"
+    }
+    let c = elaborate("def x -> Bool { False } def f(x: Nat) -> Nat { x } theorem t -> f(1) == 1 { refl }")?
+    c.check()?
+}

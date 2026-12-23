@@ -67,12 +67,14 @@ fn Elab.rewrite_goal(mut e: Elab, tree: Syntax, at: Position, args: Vec<u64>, go
             let lhs = e.render(p.left, e.locals.len())
             fail e.issue(tree.nodes[args[i]].at, "rewrite", "no occurrence of `$lhs` in the goal", .Some(ty), .None)
         }
+        let frontier = e.k.sig.terms.nodes.len()
         let motive = e.k.emit(.Lam { domain: p.carrier, body: fiber })?
         try { let _ = e.k.infer(motive, 0)? } catch {
             oath.core.Refusal.Limit => fail oath.core.Refusal.Limit
             _ => fail e.issue(tree.nodes[args[i]].at, "motive",
                 "rewriting would invalidate a dependent type; give an explicit transport", .Some(ty), .None)
         }
+        e.k.sig.terms.nodes.truncate(frontier)
         paths.push(p)
         fibers.push(fiber)
         ty = e.subst(fiber, p.right)?

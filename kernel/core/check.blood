@@ -14,6 +14,7 @@ struct Kernel {
     globals: Vec<Binding> = []
     context: Vec<u32> = []
     fuel: u64 = 250000
+    peak_nodes: u64 = 0
 }
 
 fn Kernel.tick(mut k: Kernel, depth: u64) fails { Refusal } {
@@ -22,7 +23,9 @@ fn Kernel.tick(mut k: Kernel, depth: u64) fails { Refusal } {
 }
 
 fn Kernel.emit(mut k: Kernel, node: Node) -> u32 fails { Refusal } {
-    if k.sig.terms.nodes.len() >= MAX_NODES { fail Refusal.Limit }
+    let size = k.sig.terms.nodes.len()
+    if size >= MAX_NODES { fail Refusal.Limit }
+    if size + 1 > k.peak_nodes { k.peak_nodes = size + 1 }
     k.sig.terms.add(node)
 }
 
@@ -103,8 +106,12 @@ fn Kernel.infer(mut k: Kernel, expr: u32, depth: u64) -> u32 fails { Refusal } {
             let ty = k.infer(callee, depth + 1)?
             let wh = k.weak(ty, depth + 1)?
             let .Pi { domain, body } = k.at(wh) else { fail Refusal.ExpectedFunction }
+            // Only the original argument enters the result. Its inferred
+            // type and the scratch used to synthesize it are temporary.
+            let frontier = k.sig.terms.nodes.len()
             let actual = k.infer(argument, depth + 1)?
             k.equal(actual, domain, depth + 1)?
+            k.sig.terms.nodes.truncate(frontier)
             k.rewrite(body, .Substitute(argument), 0, depth + 1)?
         }
     }

@@ -69,6 +69,34 @@ test "conversion and sorting release scratch without restoring fuel" {
     k.equal(actual,n,0)?
 }
 
+test "a large beta step at the largest prefix refuses at the arena limit and rolls back" {
+    let k = Kernel { sig: signature(), fuel: MODULE_FUEL }
+    let base = k.sig.terms.nodes.len()
+    let g = Terms {}
+    let n = g.add(.Const(.Nat))
+    let z = g.add(.Const(.Zero))
+    let x = g.add(.Var(0))
+    let y = g.add(.Var(1))
+    let first = g.lam([n,n],y)
+    // The body shares both children of first at each level. Substituting
+    // for x without a memo table constructs 2*(2^14-1) fresh applications.
+    let body = x
+    for _i in 0..14 { body = g.apply(first,[body,body]) }
+    let f = g.lam([n],body)
+    let _ = g.apply(f,[z])
+    let zeros = Terms { nodes: Vec.filled(MAX_SOURCE,Node.Const(.Zero)) }
+    for _i in 0..3 { let _ = k.load(zeros)? }
+    let last = Terms { nodes: Vec.filled(MAX_SOURCE - g.nodes.len(),Node.Const(.Zero)) }
+    let zero = k.load(last)?
+    let applied = k.load(g)?
+    let frontier = base + MAX_MODULE_NODES
+    assert k.sig.terms.nodes.len() == frontier
+    assert (try k.equal(applied,zero,0)) is .Err(.Limit)
+    assert k.peak_nodes == MAX_NODES && k.fuel > 0
+    assert k.sig.terms.nodes.len() == frontier
+    k.equal(zero,zero,0)?
+}
+
 test "substitution under binders avoids capture" {
     // (A : U0) -> (x : A) -> Nat -> A
     let s = Terms {}
