@@ -1,0 +1,69 @@
+/// Select functions with the same rule the compiler applies at resolution.
+/// The compiler always receives the original source.
+namespace oath
+
+struct Target { name: str, file: str }
+struct Capture {
+    root: str
+    single_file: bool = false
+    marked: Vec<Target> = []
+    held: Map<str, blood_core.ContentDigest> = Map.new()
+}
+
+fn Capture.include(mut capture: Capture, path: str, source: str) fails { Problem } {
+    capture.held.insert(path.clone(), blood.query.as_digest(blood.ingest.source_digest(source)))
+    if !source.contains("@oath") { return }
+    let tree = blood.parse(source) ?? fail Problem { why: "cannot parse $path to identify @oath targets" }
+    for item in tree.items {
+        let marked = blood.resolve.oath_marked(item) ?? fail Problem { why: "$path: write @oath once, without arguments" }
+        if marked {
+            let file = if capture.single_file { "" } else { path.clone() }
+            capture.marked.push(Target { name: blood.surface_binding(tree, item), file })
+        }
+    }
+}
+
+/// Do not select targets from one revision and prove another.
+fn Capture.matches(capture: Capture, observed: Map<str, blood_core.ContentDigest>) -> bool {
+    if capture.held.len() != observed.len() { return false }
+    for path in capture.held.keys_view() {
+        if capture.held.get_cloned(path) != observed.get_cloned(path) { return false }
+    }
+    true
+}
+
+/// A standalone file receives a private one-file package. Use the same
+/// compiler path as a workspace, with no synthetic caller.
+fn standalone(source: str, dir: str) -> Capture needs { std.sys.Fs } fails { Problem } {
+    let input = Capture { root: "$dir/input", single_file: true }
+    input.include("main.blood", source)?
+    try {
+        std.sys.Fs.make_dir_all(input.root)?
+        std.sys.Fs.write_atomic("${input.root}/package.blood", "Package { name: \"oath_input\" }\n")?
+        std.sys.Fs.write_atomic("${input.root}/main.blood", source)?
+    } catch { _ => fail Problem { why: "cannot create the temporary Blood package" } }
+    input
+}
+
+priv fn read_source(path: str) -> str needs { std.sys.Fs } fails { Problem } {
+    try { std.sys.Fs.read_text(path)? }
+    catch { _ => fail Problem { why: "cannot read UTF-8 source at $path" } }
+}
+
+fn capture_path(path: str, dir: str) -> Capture needs { std.os.Libc, std.sys.Fs } fails { Problem } {
+    let root = std.sys.Fs.resolve(path) ?? fail Problem { why: "cannot resolve $path" }
+    let info = std.sys.Fs.stat(root) ?? fail Problem { why: "cannot read $path" }
+    if info.kind is .File { return standalone(read_source(root)?, dir)? }
+    if !(info.kind is .Dir) { fail Problem { why: "expected a file or directory at $path" } }
+    let disk = blood.drive_core.system_disk()
+    let program = try { blood.drive_core.pkg_discover(mut disk, root)? }
+        catch {
+            blood.drive_core.WorkspaceFault.Malformed { path: file, at } => fail Problem { why: "$file: $at" }
+            _ => fail Problem { why: "cannot discover a Blood package or workspace at $path" }
+        }
+    let input = Capture { root }
+    for file in program.files {
+        input.include(file.path, read_source("${input.root}/${file.path}")?)?
+    }
+    input
+}
