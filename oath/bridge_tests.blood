@@ -1,6 +1,6 @@
 namespace oath
 
-/// Repack the actual v29 envelope. If the returned register changes,
+/// Repack the actual v31 envelope. If the returned register changes,
 /// update its mandatory ownership annotation too. The unedited control
 /// must reproduce the linked bytes exactly.
 fn repack(mut p: Program) fails { std.Malformed } {
@@ -9,6 +9,7 @@ fn repack(mut p: Program) fails { std.Malformed } {
     for i in 0..m.functions.len() {
         let at = 0u64
         let original = compiler.unpack_function_checked(decoded.frames[i].view_of(),mut at,m.refs,m.types,true)?
+        assert at == decoded.frames[i].len()
         let bytes: Vec<u8> = [compiler.FRAME_PACK_TAG]
         bind.Pack.pack(m.functions[i].function,mut bytes.items)
         let .Some(fr) = move original.frames else { fail std.Malformed { at } }
@@ -85,6 +86,13 @@ test "both real linked widths produce the same general theorem and cold replay t
         let p = compile(src,name)?
         let key = p.key
         let bir = p.bir
+        let bytes = p.module.bytes.slice_u8(0,p.module.bytes.len())
+        assert compiler.WIRE_VERSION == 31 && bytes[4] == 31
+        let stale: Vec<u8> = [x for x in bytes]
+        for old in [29u8,30u8] {
+            stale[4] = old
+            assert (try compiler.decode_version(stale.view_of(),compiler.WIRE_VERSION)) is .Err(std.Malformed { at: 4 })
+        }
         repack(mut p)?
         assert p.key == key && p.bir == bir
         let t = trace(p)?
@@ -157,6 +165,21 @@ test "changing either real contract or body rejects relabeled and rechecksummed 
         let split = compile(src.replace("&& result < hi","} ensures { result => result < hi"),target)?
         assert split.sources[0].checks.len() == 4 && verified(split)? is .Proved
         assert (try replay(split,e)) is .Err(_)
+    }
+}
+
+test "runtime contracts can truncate integers but the unsigned extension rule cannot" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let head = "fn f(x: u16) -> u16"
+    let p = compile("$head ensures { r => r == x } { x }","f")?
+    let e = generate(p,MAX_SEARCH)?
+    assert replay(p,e)? is .Proved
+    for clause in ["requires x.to_u8() < 3","ensures { r => r.to_u8() == x.to_u8() }"] {
+        let q = compile("$head $clause { x }","f")?
+        repack(mut q)?
+        let blocks = q.module.functions[0].function.blocks
+        assert blocks.any(|b| b.insts.any(|i| i.op is .Cast { kind: .IntTrunc, .. }))
+        assert (try generate(q,MAX_SEARCH)) is .Err(Problem { why: "unsupported BIR instruction: Cast" })
+        assert (try replay(q,relabel(q,e)?)) is .Err(Problem { why: "unsupported BIR instruction: Cast" })
     }
 }
 

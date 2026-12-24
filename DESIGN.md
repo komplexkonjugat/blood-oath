@@ -1,6 +1,6 @@
 # Blood Oath design
 
-[Blood Oath](README.md) 0.2.0 has two ways to specify a claim and one positive judgment. This document distinguishes the [current implementation](docs/PROGRESS.md) from the long-term design for dependent types in Blood programs and verified compilation.
+[Blood Oath](README.md) 0.2.1 has two ways to specify a claim and one positive judgment. This document distinguishes the [current implementation](docs/PROGRESS.md) from the long-term design for dependent types in Blood programs and verified compilation.
 
 | Commands | Consumer supplies | Current guarantee |
 |---|---|---|
@@ -11,9 +11,9 @@ The [Lean project](lean/README.md) certifies the calculus and a separate checkin
 
 ## Extending Blood
 
-**Every valid Blood program should remain valid unchanged.** New forms such as `@oath` and types indexed by values would make Blood Oath a strict superset. The implementation should extend Blood's compiler and tools directly, building on its type checker, ownership rules, standard library, and [package format](https://github.com/anomalyco/blood/blob/v0.0.19/docs/guide/packages.md).
+**Every valid Blood program should remain valid unchanged.** New forms such as `@oath` and types indexed by values would make Blood Oath a strict superset. The implementation should extend Blood's compiler and tools directly, building on its type checker, ownership rules, standard library, and [package format](https://github.com/anomalyco/blood/blob/v0.0.21/docs/guide/packages.md).
 
-Blood is evolving rapidly. The first experiment pins [Blood 0.0.19](https://github.com/anomalyco/blood/tree/v0.0.19) so that results refer to a specific compiler and set of semantics. Each supported revision should have tests that exercise existing Blood packages unchanged, including code that uses identifiers the extension might otherwise reserve.
+Blood is evolving rapidly. This version pins [Blood 0.0.21](https://github.com/anomalyco/blood/tree/v0.0.21) so that results refer to a specific compiler and set of semantics. Each supported revision should have tests that exercise existing Blood packages unchanged, including code that uses identifiers the extension might otherwise reserve.
 
 ### Program validity and verification policy
 
@@ -106,9 +106,9 @@ together.
 
 Ordinary Blood programs can loop, mutate state, perform I/O, and fail. The kernel must be able to compare types without running an arbitrary Blood program. A diverging computation cannot serve as a proof of an arbitrary proposition. Reasoning about such a computation requires a model of its behavior.
 
-Blood's [typed effects](https://github.com/anomalyco/blood/blob/v0.0.19/docs/guide/effects.md) and [linear resources](https://github.com/anomalyco/blood/blob/v0.0.19/docs/guide/ownership.md#linear-types) give that model a starting point. For an upload function, `needs { std.sys.Fs }` identifies the service. A proof about permitted writes also needs a specification of the filesystem operations and the authority attached to each path.
+Blood's [typed effects](https://github.com/anomalyco/blood/blob/v0.0.21/docs/guide/effects.md) and [linear resources](https://github.com/anomalyco/blood/blob/v0.0.21/docs/guide/ownership.md#linear-types) give that model a starting point. For an upload function, `needs { std.sys.Fs }` identifies the service. A proof about permitted writes also needs a specification of the filesystem operations and the authority attached to each path.
 
-A cleanup proof must distinguish normal returns, declared failures, and traps. Blood runs `defer` on structured exits, but [traps skip it](https://github.com/anomalyco/blood/blob/v0.0.19/docs/guide/effects.md#defer-and-errdefer). A proof about a file's state must also respect ownership: reasoning about a handle twice cannot grant permission to close it twice.
+A cleanup proof must distinguish normal returns, declared failures, and traps. Blood runs `defer` on structured exits, but [traps skip it](https://github.com/anomalyco/blood/blob/v0.0.21/docs/guide/effects.md#defer-and-errdefer). A proof about a file's state must also respect ownership: reasoning about a handle twice cannot grant permission to close it twice.
 
 ## Checking Blood contracts
 
@@ -125,7 +125,7 @@ The model also requires exact agreement between claimed admission and normal ret
 
 For the [bounded scan](docs/BRIDGE.md#one-bounded-loop), the consumer checks a fixed preheader, preserves an immutable array and a cursor and requires a newly defined value for any other register or slot read in a visit. The reconstructed step must preserve the invariant and decrease the measure on each continuation. The [induction proof](math/iteration.proof) treats exhaustion as a fault. This rule introduces no general recursion in the logic.
 
-Blood [lowers a failed postcondition to a trap](https://github.com/anomalyco/blood/blob/v0.0.19/compiler/check/contracts/requires.blood#L588-L697). Consider:
+Blood [lowers a failed postcondition to a trap](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/check/contracts/requires.blood#L626-L735). Consider:
 
 ```blood
 fn broken() -> u8
@@ -194,7 +194,7 @@ The long-term goal includes verifying Blood's self-hosted compiler. A proof abou
 
 A proof of `midpoint` alone leaves its callers unchecked. A whole-program verdict would require evidence for `main` and all reachable code, including dependencies and the standard library. An ordinary build without proofs carries only Blood's existing guarantees.
 
-The compiler should derive routine safety proofs from Blood's ownership checks. The kernel must check that evidence, including proofs for operations that require [`std.Unsafe`](https://github.com/anomalyco/blood/blob/v0.0.19/docs/guide/ffi.md#imports-extern-service).
+The compiler should derive routine safety proofs from Blood's ownership checks. The kernel must check that evidence, including proofs for operations that require [`std.Unsafe`](https://github.com/anomalyco/blood/blob/v0.0.21/docs/guide/ffi.md#imports-extern-service).
 
 Given a correct trusted base and the stated machine and runtime assumptions, the goal for a verified executable is:
 
@@ -204,7 +204,7 @@ Given a correct trusted base and the stated machine and runtime assumptions, the
 
 Resource exhaustion can still abort a run, including at a call that runs out of stack. A verdict alone gives no bounds on time or memory use and no protection against side channels. A proof about I/O describes the requests and responses in the model. For example, a successful write need not mean the bytes survived a power failure.
 
-If a program relies on an unverified [foreign function](https://github.com/anomalyco/blood/blob/v0.0.19/docs/guide/ffi.md), its contract becomes an explicit axiom. The verdict must list that assumption and stop at BIR. The linked foreign implementation and its interaction with the executable remain outside the proof.
+If a program relies on an unverified [foreign function](https://github.com/anomalyco/blood/blob/v0.0.21/docs/guide/ffi.md), its contract becomes an explicit axiom. The verdict must list that assumption and stop at BIR. The linked foreign implementation and its interaction with the executable remain outside the proof.
 
 ## First milestones
 

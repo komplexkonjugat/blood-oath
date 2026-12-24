@@ -167,7 +167,7 @@ test "linked scan cannot drop or mutate the array or depend on a second carried 
     // The evaluator uses a projected ownership row for a partial drop.
     // Changing only the instruction's slot cannot hide an array write.
     let partial = dropped.clone()
-    // v29 permits Field in a solved drop. MakeTuple is a Cell.Record in
+    // v31 permits Field in a solved drop. MakeTuple is a Cell.Record in
     // the evaluator, so field zero aliases the first array element.
     let item = compiler.BirPlace { root: s.array, projections: [.Field { field_idx: 0, field_ty: s.elem }] }
     partial.module.functions[0].function.blocks[5].insts[4].op = .DropSlot { slot: 0 }

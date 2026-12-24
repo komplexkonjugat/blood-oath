@@ -1,6 +1,6 @@
 # Independent certification of `oath.core`
 
-Blood Oath 0.2.0 uses Lean 4.37.1 and its standard library in this
+Blood Oath 0.2.1 uses Lean 4.37.1 and its standard library in this
 standalone project. The
 [toolchain](lean-toolchain) and [CI archive](../.github/workflows/lean.yml)
 are pinned. There are no package dependencies. The ordinary Blood Oath
@@ -46,11 +46,11 @@ starts each standalone replay with an empty inherited environment and an
 unusable program search path. It checks all 21 pairs and repeats them at
 zero fuel. Only the optional last argument starts a separate Blood checker
 for each differential test. The [workflow](../.github/workflows/lean.yml)
-uses Blood 0.0.19 to generate the corpus, verifies the archive, compares
+uses Blood 0.0.21 to generate the corpus, verifies the archive, compares
 the mathematical pairs to [pinned hashes](../integration/proofs.sha256)
 and checks the compiler-specific `proofs/LINKED.sha256` manifest.
 
-The local 0.2.0 run compared **1,218** pairs, including 13 matching-digest
+The local 0.2.1 run compared **1,218** pairs, including 13 matching-digest
 forgeries. The audit covered **1,187** declarations in the imported Oath
 modules, with **39** named formal results and **22** additional reports
 for kernel replay. The only dependencies reported as axioms were
@@ -185,6 +185,13 @@ conversion mismatch with fuel left, and checks rejection by both CLIs.
 | `framing_tests` | [Framing](Checks/Framing.lean): minimal encodings, overlong fields, truncations, malformed tags, checksums, all 256 byte values in both identifier positions, UTF-8, duplicates, maximum length and full transparent prefix with β/δ. |
 | `module_tests` | Ordered witnesses, transparent and opaque aliases, equivalent but changed goals, proof count, 512 declarations, mixed prefix with exactly 32,762 proof nodes and one more. |
 | `check_tests` | All 25 signatures, universes through explicit `U 31`, scope, self-application, capture, depth, gas and dependent projections. Blood's arena rollback and peak live nodes are specific to its implementation. |
+
+The Blood 0.0.21 conversion test and its Lean counterpart agree on all
+1,833 draws. Their byte sequence has SHA-256
+`77647ecc4353f95f68d2d41bc91a711df1204e5da42f35f3021f86f7b9a2263a`.
+The 18 mathematical pairs match the 0.2.0 manifest byte for byte.
+The linked pairs carry new program identities in their `entry_` and
+`live_` labels. The same kernel reduction scripts check the new tables.
 
 The two midpoint modules each have 128 declarations with 83 proofs.
 Their measured Lean costs are 281,091 and 285,939 ticks respectively.

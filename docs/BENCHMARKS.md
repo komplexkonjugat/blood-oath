@@ -1,26 +1,28 @@
-# Blood Oath 0.2.0 measurements
+# Blood Oath 0.2.1 measurements
 
 The [u32 midpoint](goals/midpoint_u32.txt) covers 2⁶⁴ input pairs. Its
 proof uses **7,947 nodes and 275,765 Blood fuel units**. Median replay
-took **1.955 ms** against the supplied core statements and **369.547 ms**
+took **1.944 ms** against the supplied core statements and **402.367 ms**
 starting from Blood source. The latter also rebuilds the linked program
 and checks that the proof addresses that exact program. The
-[index](../math/index.proof) took **9.315 ms** and **11.143 ms** respectively.
+[index](../math/index.proof) took **8.253 ms** and **9.851 ms** respectively.
 These are verification costs. The [comparison bound](PROOFS.md#reading-the-binary-search-and-index-proofs)
 inside the search theorem counts pivot tests on a mathematical input.
 
 ## Reproduce the measurements
 
-These measurements used commit `f2db02da8875d514b7375b6d57f0c65f66bd1d15`
-(tree `877e03ebffc59c9ed04a33f8db8902e9dcfab180`). The follow-up commit
-updates only this report and [PROGRESS.md](PROGRESS.md#reproduction).
+The timing tables use commit `a6be2e59ea3a7d39f1bc8d3735b211ab024a230c`
+(tree `bad4ed1e2437b1dd28aec419c75b6a5f26d39ded`). Subsequent changes
+cover only this report and [PROGRESS.md](PROGRESS.md#reproduction).
 Record the exact commit and tree for a repeat run with `git log -1 --format='%H %T'`.
 
 Host: Linux x86-64, AMD Ryzen 9 9950X3D (16 cores, 32 threads), Blood
-0.0.19, Clang and LLD 21.1.8. The verifier used the release profile.
-From the repository root with the [native prerequisites](../README.md#get-started):
+0.0.21, Clang and LLD 21.1.8. The verifier used the release profile.
+From a clean checkout with the [native prerequisites](../README.md#get-started),
+set the same compiler and runtime worker counts:
 
 ```sh
+export BLOOD_JOBS=6 BLOOD_THREADS=6 BLOOD_NO_VERDICT_CACHE=1
 blood run integration/verify.blood
 ```
 
@@ -54,14 +56,14 @@ outside the timer.
 
 | Module | Input | Median ms | Range ms | Peak RSS MiB | GNU time RSS MiB |
 |---|---|---:|---:|---:|---:|
-| [midpoint](goals/midpoint.txt) | OCS | 1.815 | 1.788–6.301 | 10.08 | 10.16 |
-| midpoint | source | 369.126 | 355.342–373.933 | 316.68 | 317.93 |
-| [midpoint_u32](goals/midpoint_u32.txt) | OCS | 1.955 | 1.806–6.734 | 9.94 | 10.06 |
-| midpoint_u32 | source | 369.547 | 364.468–376.888 | 317.44 | 317.70 |
-| [first](goals/first.txt) | OCS | 2.189 | 2.054–2.309 | 10.04 | 9.73 |
-| first | source | 369.999 | 367.094–380.376 | 314.40 | 316.87 |
-| [index](../math/index.proof) | OCS | 9.315 | 8.665–10.032 | 10.55 | 10.82 |
-| index | source | 11.143 | 10.865–11.353 | 13.21 | 13.35 |
+| [midpoint](goals/midpoint.txt) | OCS | 1.831 | 1.700–2.133 | 9.66 | 9.76 |
+| midpoint | source | 401.702 | 393.922–411.537 | 360.96 | 356.97 |
+| [midpoint_u32](goals/midpoint_u32.txt) | OCS | 1.944 | 1.868–2.315 | 9.61 | 9.54 |
+| midpoint_u32 | source | 402.367 | 388.835–412.322 | 359.82 | 360.79 |
+| [first](goals/first.txt) | OCS | 2.125 | 1.891–2.204 | 9.62 | 9.74 |
+| first | source | 401.650 | 390.263–408.256 | 360.62 | 360.48 |
+| [index](../math/index.proof) | OCS | 8.253 | 7.926–9.425 | 10.06 | 10.15 |
+| index | source | 9.851 | 9.454–10.018 | 13.18 | 13.41 |
 
 - **OCS:** `proof replay FILE.ocs FILE.ocp` reads both files and checks
   the complete ordered module against the chosen specification.
@@ -71,10 +73,11 @@ outside the timer.
 - **Index source:** `proof replay math/index.proof FILE.ocp` reconstructs
   the mathematical statements and definitions, skipping theorem bodies.
 
-The RSS column uses Blood's `std.perf.wait4_rusage`. Linux can include
-memory inherited before `exec`, which can raise the apparent peak for a
-small child. The last column is a separate cross-check with a smaller
-launcher: one warm-up and seven runs of the same commands with
+The RSS column uses Blood's [`std.perf.wait4_rusage`](https://github.com/anomalyco/blood/blob/v0.0.21/std/perf.blood#L584-L614).
+On Linux, [memory inherited before `exec`](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/drive/profile/measure.blood#L174-L189)
+can raise the apparent peak for a small child. The last column is a
+separate cross-check with a smaller launcher: one warm-up and seven runs
+of the same commands with
 `/usr/bin/time -f '%e %M'`, converting KiB to MiB. Those extra observations
 are outside the 105 samples. For example:
 
@@ -92,13 +95,13 @@ to inspect one report.
 
 | Module | Elaborate ms | Check ms | Encode ms | Replay ms | Heap MiB | Peak RSS MiB |
 |---|---:|---:|---:|---:|---:|---:|
-| foundations | 0.446 | 0.253 | 0.024 | 0.247 | 1.00 | 11.13 |
-| paths | 0.173 | 0.074 | 0.012 | 0.070 | 0.43 | 10.08 |
-| sorting | 3.648 | 2.847 | 0.133 | 3.001 | 10.43 | 12.73 |
-| search | 5.789 | 3.939 | 0.169 | 4.088 | 14.26 | 13.42 |
-| access | 6.803 | 5.035 | 0.204 | 5.243 | 18.24 | 13.48 |
-| index | 10.003 | 7.501 | 0.268 | 7.750 | 22.56 | 14.09 |
-| counter_index | 10.502 | 7.956 | 0.274 | 8.258 | 22.85 | 13.98 |
+| foundations | 0.354 | 0.184 | 0.021 | 0.187 | 1.00 | 11.17 |
+| paths | 0.156 | 0.055 | 0.011 | 0.052 | 0.43 | 10.26 |
+| sorting | 3.399 | 2.494 | 0.139 | 2.652 | 10.45 | 13.00 |
+| search | 5.140 | 3.452 | 0.167 | 3.617 | 14.28 | 13.68 |
+| access | 5.911 | 4.415 | 0.213 | 4.655 | 18.26 | 13.93 |
+| index | 8.636 | 6.549 | 0.265 | 6.814 | 22.59 | 14.89 |
+| counter_index | 8.741 | 6.880 | 0.269 | 7.250 | 22.89 | 14.89 |
 
 The [CLI](../proofcli/main.blood#L94-L146) reads source files before
 starting the clock. Elaboration includes tokenization, parsing, type-directed
@@ -152,6 +155,10 @@ The `midpoint` row here is the **linked u8 function**. The mathematical
 source `math/midpoint.proof` belongs to the search library. The exported
 `bridge` and `iteration` prefixes are already included in the applicable
 linked rows. Each check starts from the fixed signature.
+The distribution includes the [singleton](goals/singleton.txt) source.
+We generated its proof separately: 127 declarations, 82 proofs, 7,756
+nodes, 268,313 Blood fuel, 5,920 peak live nodes, 7,637 OCS bytes and
+15,513 OCP bytes.
 
 | Mathematical elaboration | Fuel | Peak nodes |
 |---|---:|---:|
@@ -175,9 +182,9 @@ after extraction of the archive:
 
 | Invocation | Wall seconds | Peak RSS KiB |
 |---|---:|---:|
-| Full clean `Verify.lean --external` | 305.55 | 5,116,496 |
-| Separate `lake env leanexport` for the same roots | 0.85 | 1,788,356 |
-| Separate `nanoda_bin` on that export | 134.64 | 1,481,796 |
+| Full clean `Verify.lean --external` | 341.04 | 5,194,512 |
+| Separate `lake env leanexport` for the same roots | 1.01 | 1,789,408 |
+| Separate `nanoda_bin` on that export | 173.15 | 1,481,740 |
 
 These are individual GNU `time` observations. The first includes
 `lake clean`, compilation, the audit of 1,187 declarations, 21 standalone
@@ -197,16 +204,16 @@ For comparison, these are **standalone Lean CLI** medians for the raw
 OCS/OCP pairs, outside the two Blood runners. Each invocation ran
 `.lake/build/bin/oath-replay FILE.ocs FILE.ocp` with `PATH=/nonexistent`.
 Wall time used a monotonic clock from process creation through `wait4`.
-RSS used a separate GNU `time` pass because all four direct `wait4`
-medians hit the launcher's 14,788 KiB floor. Each pass used one warm-up
-and seven fresh processes per pair.
+RSS used a separate GNU `time` pass to avoid the launcher's inherited
+memory floor. Direct `wait4` medians ranged from 15,056 to 15,360 KiB.
+Each pass used one warm-up and seven fresh processes per pair.
 
 | Module | Wall ms | Peak RSS MiB |
 |---|---:|---:|
-| midpoint | 8.375 | 11.88 |
-| midpoint_u32 | 8.625 | 12.02 |
-| first | 9.119 | 12.09 |
-| index | 40.730 | 13.98 |
+| midpoint | 8.624 | 12.13 |
+| midpoint_u32 | 8.233 | 12.22 |
+| first | 9.376 | 12.16 |
+| index | 39.253 | 14.15 |
 
 The executable checks decoded statements. The [kernel reductions](../lean/README.md#real-proofs-by-lean-kernel-reduction)
 also prove acceptance and derivability of literal tables for the three
@@ -216,31 +223,76 @@ executable replay. Neither check reconstructs the Blood source binding.
 ## Release build
 
 Two checkouts with separate homes, stock Blood installations and empty
-build databases produced a byte-identical **123,123,975-byte** archive with 153
+build databases produced a byte-identical **129,335,033-byte** archive with 153
 members using GNU tar 1.35 and gzip 1.14. Both checked the archive and
 the [mathematical and linked manifests](PROGRESS.md#reproduction).
-The full Blood driver took 306.42 s with 8,951,028 KiB peak RSS, including
+The full Blood driver took 729.05 s with 9,298,968 KiB peak RSS, including
 the source download. The second checkout used the pinned source archive
-and ran `blood run integration/build.blood -- --dist` before the clean Lean
-command. These workflow runs overlapped with other builds. Use the
+and ran `blood run integration/build.blood -- --dist` in 139.90 s with
+9,123,524 KiB peak RSS before the clean Lean command. These workflow
+runs overlapped with other builds. Use the
 separate seven-sample measurements above for individual replay costs.
 
 | File in this build | SHA-256 |
 |---|---|
-| `blood-oath-0.2.0-blood-0.0.19-x86_64-unknown-linux-gnu.tar.gz` | `86b166b32abba111de4df1c490f5b1bcc5bb0f6c4a2dda2be400d39228af3a5e` |
-| `bin/blood-oath` | `bc153a3d9c83a506969832a53a57bf9d7955a1416cad4cd3fc3484bfe982673f` |
+| `blood-oath-0.2.1-blood-0.0.21-x86_64-unknown-linux-gnu.tar.gz` | `15c22b4524ee386c0756d201ced7794b196de42e77e67462eb9fdcde9a62cd32` |
+| `bin/blood-oath` | `56fdd5200c3ea123d81c7e2e593b4a9cd8757954dea0bceaf58cc66a1859c752` |
 | `proofs/SHA256SUMS` | `02a3b4a6c210d0b7f0dd3d8bdf9ec5cf9e746a426454dad38a6fa33758a146e3` |
-| `proofs/LINKED.sha256` | `461e44a9bad71e19ebee0ecc4a5b478d766e9452835652aaacf41a03d1283fe1` |
+| `proofs/LINKED.sha256` | `b7a2f962d3945d668db6bd41b95f687cca64597507acd74529c9e0cf019cb1c1` |
 
 The [mathematical hashes](../integration/proofs.sha256) are pinned in
-the repository. The other digests identify this local build. The linked
-subjects bind the compiler image and sealed standard library. Other builds
-may therefore produce different labels and checksums for the same goals.
-For example, building `d999de9` first and reusing that build database
-at `f2db02d` produced a **123,127,935-byte** archive with SHA-256
-`d77d1211cdfbbf58a49611fa8c8257af533b284cc220f593386991a4f2caaa82`.
-The [cross-image tests](PROGRESS.md#reproduction) explain which evidence
-can be reused when the executable changes.
+the repository. The other digests identify this local build. The
+[workflow](../.github/workflows/verify.yml) pins the stock binary archive
+to SHA-256 `d04da5052614a835d88a8b8f8e6a49d1a0351bdb8d20b0428f71d397247ab53c`.
+The [bootstrap](../integration/build.blood#L6-L11) checks source SHA-256
+`2cacf1e623235352eae8961b144e359e2839106c75a905e5bcf6b4227dfcd4ee`.
+
+**Worker settings affect the archive checksum.** At `388866f` two clean
+six-worker builds reproduced the archive above. With both worker variables
+unset and 32 CPUs available, a clean build produced **129,339,977 bytes**
+(SHA-256 `e14b0f9b2f020b1495996c7d5a90e2679a34f90bfe4fbb542f897521dbb1d8b4`).
+Only [four sealed query files](PROGRESS.md#worker-settings) changed.
+The executable, `compiler_image`, `std_store`, both proof manifests and
+all 42 proof files matched. The next comparison holds both settings at six.
+
+### Build identities
+
+The [database reuse tests](PROGRESS.md#build-history-and-replay) compared
+the same commit with different build histories. Reusing the 0.2.1
+database from `0bb1163` gave the clean result. Reusing the 0.2.0 database
+from `8b492c2` gave a **129,333,353-byte** archive. In the table, `compiler_image`
+and `std_store` are the identities reported by `replay --json`. Archive,
+executable and manifest rows give SHA-256 file digests.
+
+| Build | Field or file | Digest |
+|---|---|---|
+| Clean | `compiler_image` | `f51dfe255b34c331828933a8d0bd456334387ff1f5aa5235330fce5f7bbf9951` |
+| Clean | `std_store` | `10662e73323b8879bf3c62d36e7d9869608f4caa0696d6e181a581a695b6dab2` |
+| Upgrade | `compiler_image` | `49a922100e0310f4fc0327654efbeb94ab2df44d89a800b2b5822717c02c4458` |
+| Upgrade | `std_store` | `e10d7505696c66de45eefebcc7850b30426b587797e9ebfbb402ecd9ffb20b19` |
+| Upgrade | Archive | `6ad11f43095d867cd31e3d97cc071996618bccc49e18991f4f1517d1fff36eae` |
+| Upgrade | `bin/blood-oath` | `20ef32c009f6420c4d242aa9df5f6ab6cbb9b0eb30ed9c8695fea60aeaa4c638` |
+| Upgrade | `proofs/LINKED.sha256` | `ec98994af07c458cd0203c1a4a6d9178928f009a6abdcb01d5504ae3fa93c260` |
+| Packaging | `compiler_image` | `8a12182034db29a0a20fcb8edebd9c6951b185c13ed304ac38ca18112f0551ea` |
+| Packaging | `std_store` | `e902553b4cf7461398b409ecf5522e45877761d3abb5577a3a8416be4f4ce5bb` |
+| Packaging | Archive | `7b3ef2063d240610f0e58a2467a9f619bc682b2c9d2cbda5c39ecaea87f4ab45` |
+| Packaging | `bin/blood-oath` | `86f7afc3461c2fb2319d4796d9923ce250de5c8c711fa206056d974578b23743` |
+| Packaging | `proofs/LINKED.sha256` | `0031715af66fe4a621bec53509a06d857e8045b17fd95eb86a1e5a355c1a50a7` |
+
+The separate packaging experiment used Blood 0.0.21 for both builds.
+The packaging rows describe the **129,333,296-byte** archive after restoring
+the tracked build script. All three builds reported the same `store_vintage`:
+`84dcf7445d8a47634e96467e03f39ebcd7bcd6cde9613bd79f09e4d38e971638`.
+
+All three images produced these [linked program digests](../oath/link.blood#L147-L166).
+The `bir` field covers the entire BIR v31 envelope, including its frames.
+
+| Function | Bytes | `bir` |
+|---|---:|---|
+| [midpoint](goals/midpoint.txt) | 1,392 | `668cae32727f08d046844b2299b84a20bcd209a1927590fadc027b1ae99c0caf` |
+| [midpoint_u32](goals/midpoint_u32.txt) | 1,395 | `27c0d84d4716d2574928be21547c9572bff1f66677dd717fd5da07a044825289` |
+| [singleton](goals/singleton.txt) | 1,606 | `261646e2dc14346135832acdc599b5f1821e090720a6c8f7a9e4eed6cdddf24b` |
+| [first](goals/first.txt) | 1,466 | `b13470cc4ddc3becf9b0333f12523b25a13b4c09550694fd91d94ece96096884` |
 
 ## Failure boundaries
 

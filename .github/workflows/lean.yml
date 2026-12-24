@@ -29,15 +29,15 @@ jobs:
           echo '4f5226680a15811444273975284fcb78cf7f8e6af7afa6312ab41a5b945b8542  leanexport' | sha256sum -c -
           echo '5c34d6124b19dfd23c7d0377b520893cf8adec5c23fa0c809dde9e38eb201ffe  nanoda_bin' | sha256sum -c -
           echo "$RUNNER_TEMP/lean-4.37.1-linux/bin" >> "$GITHUB_PATH"
-      - name: Generate the release pairs with Blood 0.0.19
+      - name: Generate the release pairs with Blood 0.0.21
         env:
           BLOOD_NO_VERDICT_CACHE: "1"
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends clang-21 lld-21 libclang-rt-21-dev
           curl --proto '=https' -fsSL --retry 3 --max-time 600 -o "$RUNNER_TEMP/blood.tar.gz" \
-            https://github.com/anomalyco/blood/releases/download/v0.0.19/blood-0.0.19-linux-x86_64.tar.gz
-          echo "1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c -
+            https://github.com/anomalyco/blood/releases/download/v0.0.21/blood-0.0.21-linux-x86_64.tar.gz
+          echo "d04da5052614a835d88a8b8f8e6a49d1a0351bdb8d20b0428f71d397247ab53c  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c -
           mkdir "$RUNNER_TEMP/blood"
           tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
           export PATH="$RUNNER_TEMP/blood:/usr/lib/llvm-21/bin:$PATH"

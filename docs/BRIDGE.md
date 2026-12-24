@@ -2,18 +2,20 @@
 
 What would go wrong if `example.midpoint_u32` returned `lo` instead of
 the average? It would still return an index inside every nonempty range.
-Checking only that weaker promise would miss the bug. Blood Oath 0.2.0
+Checking only that weaker promise would miss the bug. Blood Oath 0.2.1
 checks the actual contract branches **and** an independent specification
 of the returned value and input domain for each published midpoint.
 
 See the complete checked goals for [u8](goals/midpoint.txt),
-[u32](goals/midpoint_u32.txt) and the [first-true scan](goals/first.txt).
+[u32](goals/midpoint_u32.txt), [adjacent inputs](goals/singleton.txt)
+and the [first-true scan](goals/first.txt).
 To print the goals for your own build, run from the repository root after
 the [distribution build](../README.md#replay-a-proof-offline):
 
 ```sh
 build/bin/blood-oath replay examples example.midpoint build/bin/proofs/midpoint.ocp --dump
 build/bin/blood-oath replay examples example.midpoint_u32 build/bin/proofs/midpoint_u32.ocp --dump
+build/bin/blood-oath prove examples example.singleton --dump
 build/bin/blood-oath replay examples example.first build/bin/proofs/first.ocp --dump
 ```
 
@@ -21,9 +23,11 @@ The [printer](../oath/dump.blood) expands the checked declaration tables
 after verifying the indicated library prefix. It refuses to abbreviate an
 oversized term. `v0`, `v1`, … name binders from the outside in. `entry_`
 and `live_` carry the two halves of the subject digest, so these labels can
-change across builds. The [release check](../integration/replay.blood)
-checks them against the current subject and compares the remaining lines
-with the published dumps.
+change across builds. The [replay driver](../integration/replay.blood)
+checks both labels against the current subject and compares the remaining lines
+with the published dumps for the three archived pairs. The
+[CLI test](../integration/cli_tests.blood) makes the same comparison for
+`singleton` on a zero-budget cache hit.
 
 ## What replay establishes
 
@@ -32,8 +36,9 @@ with the published dumps.
    must observe that snapshot. Marked functions can share a read-only
    checkout. For each target, [link](../oath/link.blood) the actual reachable
    units without external bodies or gap stubs. Serialize and strictly decode
-   Blood's BIR v29 envelope, including its frames. Check the entry and recover
-   the source item and ordered contract sites of every linked function.
+   Blood 0.0.21's BIR v31 envelope, including its frames. Check the entry
+   and recover the source item and ordered contract sites of every linked
+   function.
 2. **Rebuild the question.** Symbolically [execute](../oath/trace.blood) the
    decoded program, choose the [consumer policy](../oath/policy.blood) and
    [construct the statements](../oath/bridge.blood). The `oath.subject.v2`
@@ -61,6 +66,16 @@ during generation; the verifier can replay without them. The 32-bit
 dependency graph. Neither a diagram verdict nor a legacy `OATH1` file
 can authorize a proof.
 
+In v31 each [slot](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/bir/types.blood#L96-L97)
+has an optional `pres_local` field. Blood uses [run-length encoding](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/bir/types.blood#L763-L845)
+for ownership states at block entry and [bounds their expansion](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/bir/bir.blood#L365-L381)
+when decoding. Oath hashes the entire envelope and derives the program
+from the decoded functions. The [mutation fixtures](../oath/bridge_tests.blood)
+read each frame to its end, preserve the ownership annotations, update
+the return annotation when the register changes and decode the rebuilt
+envelope again. Unmodified controls reproduce the original bytes. The
+decoder rejects v29 and v30 tags at byte offset 4.
+
 | Prefix | Declarations | SHA-256 of the entire encoded prefix |
 |---|---:|---|
 | [bridge](../math/bridge.proof) | 125 | `71d0f7e6618b2c68e53ec300418fbc31ea8a3625184208c64830cc0c6de9f575` |
@@ -80,6 +95,13 @@ Loads, stores, takes, copies, drops, register destinations, slot and block
 indices, scalar literal tags and values are checked locally. Uninitialized
 reads fail. Positive translation limits unsigned literals to 64; diagnostic
 evaluation can still find traps involving larger literals.
+
+Blood 0.0.21 permits [integer truncation in runtime contracts](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/check/contracts/requires.blood#L125-L135).
+The [translator](../oath/trace.blood#L216-L225) accepts only casts that
+extend an unsigned integer to a strictly wider unsigned type. A
+[regression test](../oath/bridge_tests.blood) links `u16` to `u8`
+conversions in both `requires` and `ensures` and checks that generation
+and replay refuse the `IntTrunc` instructions.
 
 A branch saves the complete calling stack and the other successor on a
 last-in, first-out stack. A call saves the caller's next instruction. A
@@ -149,7 +171,12 @@ ordered domain **and** `Mean`. These names set a minimum claim in the
 consumer. They never select a proof. [Proof production](../oath/automation.blood)
 uses the expressions actually present. Changing the contract to admit
 only adjacent inputs cannot discharge the original claim. The separate
-`example.singleton` legitimately proves its smaller domain.
+[`example.singleton`](goals/singleton.txt) proves its smaller domain.
+Its 20 blocks and 42 instructions include a short-circuited precondition:
+block 2 computes `hi - lo` only after `lo < hi` succeeds. Block 6 tests
+the joined Boolean, with a precondition trap at 17. The body returns
+`lo`; blocks 18 and 19 trap on failed postconditions. Subtraction, widened
+addition and division each carry an inferred guard.
 
 ## Both linked midpoints
 
@@ -204,6 +231,12 @@ of eight Boolean arguments, then advances a `u64` cursor while
 `FirstHit` goal additionally requires every earlier flag to be false and,
 when the result is below 8, the flag at that position to be true. Stopping
 at 7 would pass the written promise on every input but miss this goal.
+
+The linked example has 11 blocks and 35 instructions. Block 0 loads the
+eight arguments in order, builds and stores the array, sets the cursor
+to zero and jumps to block 1. Its bound test guards the `.Proved` read
+in block 3. Block 5 increments the cursor with `IntAddNoWrap` and jumps
+back to 1. Block 8 checks the result before returning in 9 or trapping in 10.
 
 The [scan translator](../oath/scan.blood) recognizes a single function
 with one to eight flags, no preconditions and a fixed preheader. It
