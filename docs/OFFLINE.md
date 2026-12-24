@@ -1,9 +1,9 @@
-# Blood Oath 0.2.1 offline checks
+# Blood Oath 0.2.2 offline checks
 
 Run these commands from the extracted `blood-oath/` directory. Keep the
 binary together with its `bin/std-store-oath`. No network access, separate
 Blood installation or Lean installation is required. `--version --json` should
-report Blood Oath `0.2.1`, Blood `0.0.21` and BIR version `31`. Regenerate
+report Blood Oath `0.2.2`, Blood `0.0.22` and BIR version `31`. Regenerate
 linked proofs and caches when changing compiler images.
 
 ```sh

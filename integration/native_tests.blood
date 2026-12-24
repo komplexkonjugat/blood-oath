@@ -48,12 +48,12 @@ test "stock and marked native midpoints match widened arithmetic and trap on inv
         let temp = std.r#test.TempDir.with_prefix("oath-native")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let dir = temp.path()
-        std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"example\", toolchain: \"0.0.21\", caps: [.Env,.Stdio] }")?
+        std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"example\", toolchain: \"0.0.22\", caps: [.Env,.Stdio] }")?
         std.sys.Fs.write_atomic("$dir/driver.blood",DRIVER)?
         if tool == "blood" { std.sys.Fs.write_atomic("$dir/midpoint.blood",plain)? }
         else { std.sys.Fs.write_atomic("$dir/midpoint.blood",src)? }
         let version = invoke(tool,dir,["--version"],0)?
-        assert version.stdout.contains("0.0.21")
+        assert version.stdout.contains("0.0.22")
         for name in ["example.midpoint","example.midpoint_u32"] {
             let r = report(exe,dir,["prove",".",name.clone()],0)?
             let digest = r.get("bir")?.as_str() ?? ""
@@ -97,7 +97,7 @@ test "native scan finds the first true flag in every array with marked and stock
         let temp = std.r#test.TempDir.with_prefix("oath-scan")?
         defer std.r#test.TempDir.close_quiet(move temp)
         let dir = temp.path()
-        std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"example\", toolchain: \"0.0.21\", caps: [.Env] }")?
+        std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"example\", toolchain: \"0.0.22\", caps: [.Env] }")?
         std.sys.Fs.write_atomic("$dir/driver.blood",FLAG_DRIVER)?
         if tool == "blood" { std.sys.Fs.write_atomic("$dir/first.blood",plain)? }
         else { std.sys.Fs.write_atomic("$dir/first.blood",src)? }
