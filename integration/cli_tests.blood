@@ -65,6 +65,11 @@ test "prove and replay the example in independent processes" provide { std.sys.S
     assert mid.get("contracts")?.at(0)?.get("clauses")?.len() == 3
     assert mid.get("axioms")?.len() == 0
     assert batch.at(1)?.get("proof")?.get("admitted")?.as_str() == .Some("255")
+    let single = report(exe,dir,["prove",".","example.singleton","--cache","cache","--budget","0","--dump"],0)?
+    assert single.get("cached")?.as_bool() == .Some(true)
+    assert single.get("subject")? == batch.at(1)?.get("subject")?
+    assert playback.same_goals(std.sys.Fs.read_text("docs/goals/singleton.txt")?,
+                               single.get("goals")?.as_str() ?? "",single.get("subject")?.as_str() ?? "")
     let wide = batch.at(2)?
     assert wide.get("target")?.as_str() == .Some("example.midpoint_u32")
     assert wide.get("proof")?.get("admitted")?.as_str() == .Some("9223372034707292160")
@@ -202,9 +207,13 @@ test "both compilers pass Blood's unmodified core package suite" provide { std.s
         }
         let _ = invoke(compiler, dir, ["check", "--all-errors"], 0)?
         let result = report(compiler, dir, ["test", "--engine", "native"], 0)?
+        assert result.get("requested_engine")?.as_str() == .Some("native")
         assert result.get("picked")?.as_u64() == .Some(26u64)
         assert result.get("executed")?.as_u64() == .Some(26u64)
         assert result.get("passed")?.as_u64() == .Some(26u64)
+        for field in ["cached", "failed", "skipped", "refused", "omitted"] {
+            assert result.get(field)?.as_u64() == .Some(0u64)
+        }
     }
 }
 

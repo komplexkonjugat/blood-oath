@@ -141,7 +141,7 @@ Both [linked goals](docs/BRIDGE.md#both-linked-midpoints) use one derivation for
 
 We [ran every byte pair](#testing-the-verifier) to double-check. The original addition overflowed on 16,256 admitted pairs. The `u32` proof is symbolic; its counts follow from the ordered domain.
 
-[Require a single-element range](examples/midpoint.blood#L19-L28) and `lo` really is the midpoint. That proof covers just 255 pairs.
+[Require a single-element range](examples/midpoint.blood#L19-L26) and `lo` really is the midpoint. [That proof](docs/goals/singleton.txt) covers just 255 pairs.
 
 ## Get started
 

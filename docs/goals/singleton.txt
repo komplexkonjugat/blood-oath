@@ -1,0 +1,39 @@
+base OCS SHA-256 71d0f7e6618b2c68e53ec300418fbc31ea8a3625184208c64830cc0c6de9f575
+
+entry_5db1858dbe43ad9dc4a150bd5768e6a4:
+  forall (v0: Nat) ->
+  forall (v1: Nat) ->
+  forall (v2: Fits(8,v0)) ->
+  forall (v3: Fits(8,v1)) ->
+  Correct(both(lt(v0,v1),same(sub(v1,v0),1)),AnyValue,
+    branch(lt(v0,v1),
+      guard(le(v0,v1),
+        branch(same(sub(v1,v0),1),
+          branch(le(v0,v0),
+            branch(lt(v0,v1),
+              guard(le(add(v0,v1),capacity(add(8,8))),
+                guard(lt(0,2),
+                  branch(same(v0,right_size(add(v0,v1))),
+                    returned(v0),
+                    fault))),
+              fault),
+            fault),
+          denied)),
+      denied))
+
+live_6144cd0c32abe854de9d990f15ac6f16:
+  Admitted(both(lt(0,1),same(sub(1,0),1)),
+    branch(lt(0,1),
+      guard(le(0,1),
+        branch(same(sub(1,0),1),
+          branch(le(0,0),
+            branch(lt(0,1),
+              guard(le(add(0,1),capacity(add(8,8))),
+                guard(lt(0,2),
+                  branch(same(0,right_size(add(0,1))),
+                    returned(0),
+                    fault))),
+              fault),
+            fault),
+          denied)),
+      denied))
