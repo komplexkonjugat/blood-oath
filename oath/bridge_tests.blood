@@ -1,6 +1,6 @@
 namespace oath
 
-/// Repack the actual v29 envelope. If the returned register changes,
+/// Repack the actual v31 envelope. If the returned register changes,
 /// update its mandatory ownership annotation too. The unedited control
 /// must reproduce the linked bytes exactly.
 fn repack(mut p: Program) fails { std.Malformed } {

@@ -218,9 +218,10 @@ test "read the target project's toolchain pin before compiling or reusing a proo
         let opt = Options { file: root.clone(), marked: true, cache: .Some("$root/cache") }
         let before = verify_batch(mut tool, input, "$root/db1", opt, input.marked)
         assert before.len() == 1 && before[0].code() == 0
-        std.sys.Fs.write_atomic(path, "$prefix, toolchain: \"0.0.18\" }")?
+        // A pin accepted by Blood's checkout policy must still match our compiler exactly.
+        std.sys.Fs.write_atomic(path, "$prefix, toolchain: \"0.0.20\" }")?
         let after = verify_batch(mut tool, input, "$root/db2", opt, input.marked)
         assert after.len() == 1 && after[0].code() == 2 && !after[0].cached
-        assert after[0].reason.contains("pins Blood 0.0.18")
+        assert after[0].reason.contains("pins Blood 0.0.20")
     }
 }

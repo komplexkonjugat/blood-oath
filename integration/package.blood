@@ -1,6 +1,6 @@
 Package {
     name: "oath_integration"
-    version: "0.2.0"
+    version: "0.2.1"
     caps: [.Env, .Fs, .Stdio, .Process]
     test_deps: [Dep { name: "oath_prover" }, Dep { name: "oath_kernel" }]
 }

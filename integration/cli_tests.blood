@@ -39,7 +39,10 @@ test "prove and replay the example in independent processes" provide { std.sys.S
     let _ = invoke(exe, dir, ["test", "--engine", "native"], 0)?
     let info = report(exe, dir, ["--version"], 0)?
     let .Some(release) = info.get("version")?.as_str() else { assert false; return }
-    assert info.get("blood_version")?.as_str() == .Some("0.0.19")
+    assert release == "0.2.1"
+    assert info.get("blood_version")?.as_str() == .Some("0.0.21")
+    assert info.get("blood_revision")?.as_str() == .Some("37743b769c9addf5c6ed0357caede6d6e8979992")
+    assert info.get("bir_version")?.as_u64() == .Some(31u64)
     assert invoke(exe, dir, ["-V"], 0)?.stdout.starts_with("blood-oath $release ")
     let batch = report(exe, dir, ["prove", "--cache", "cache"], 0)?
     assert batch.len() == 3
