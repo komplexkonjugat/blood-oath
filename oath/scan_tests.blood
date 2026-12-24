@@ -245,6 +245,37 @@ test "linked scan guards the actual index with checked and inferred bounds" prov
     }
 }
 
+test "a false IndexMax on an in-bounds scan read is an evaluator gap" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let p = compile(std.sys.Fs.read_text("examples/first.blood")?,"example.first")?
+    let t = trace(p)?
+    let e = generate(p,MAX_SEARCH)?
+    let q = p.clone()
+    let .LoadPlace { dst, place } = q.module.functions[0].function.blocks[3].insts[1].op else { assert false; return }
+    let .Index { index, elem_ty, .. } = place.projections[0] else { assert false; return }
+    let changed = place.clone()
+    changed.projections[0] = .Index { index, elem_ty, bounds: .IndexMax { max: 0 } }
+    q.module.functions[0].function.blocks[3].insts[1].op = .LoadPlace { dst, place: changed.clone() }
+    q.module.functions[0].function.blocks[3].insts[1].ownership = .Some(.Copy { dst, access: .Root { at: changed } })
+    repack(mut q)?
+
+    // Both indices are within the array. Only the second exceeds the claimed maximum.
+    assert execute(q,t,[1,0,0,0,0,0,0,0])? is .Bits { bits: 0 }
+    let second: Vec<u64> = [0,1,0,0,0,0,0,0]
+    assert execute(p,t,second)? is .Bits { bits: 1 }
+    let gap = try {
+        let _ = execute(q,t,second)?
+        false
+    } catch {
+        blood.eval.Gap { what } => what == "place index violates index_max proof"
+        blood.eval.Trap { .. } => false
+    }
+    assert gap
+    let violation = Evidence { body: encode(q.key,move Claim.Violation(second)) }
+    for claim in [relabel(q,e)?,violation] {
+        assert (try replay(q,claim)) is .Err(Problem { why: "unsupported place projection" })
+    }
+}
+
 test "linked scan stopping at seven meets the written bound but fails FirstHit on a normal return" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let src = std.sys.Fs.read_text("examples/first.blood")?
     let p = compile(src,"example.first")?

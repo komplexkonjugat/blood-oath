@@ -1,11 +1,11 @@
-/// Run from the repository root with Blood 0.0.21. Only the initial source
+/// Run from the repository root with Blood 0.0.22. Only the initial source
 /// download needs a network connection. The executable and optional
 /// distribution archive go in build/.
 namespace bootstrap
 
-const RELEASE: str = "0.0.21"
+const RELEASE: str = "0.0.22"
 const SOURCE: str = "https://codeload.github.com/anomalyco/blood/tar.gz/refs/tags/v$RELEASE"
-const SHA256: str = "2cacf1e623235352eae8961b144e359e2839106c75a905e5bcf6b4227dfcd4ee"
+const SHA256: str = "ea5e116076cce0174282de8d9c7b2ba24ef6f4e2511085ef8c5291ae9c4f0fcb"
 const PATCH: str = "integration/blood-$RELEASE.patch"
 const ARCHIVE: str = "build/blood-$RELEASE.tar.gz"
 const OUTPUT: str = "build/bin"

@@ -217,11 +217,18 @@ test "read the target project's toolchain pin before compiling or reusing a proo
         let input = capture_path(root, dir)?
         let opt = Options { file: root.clone(), marked: true, cache: .Some("$root/cache") }
         let before = verify_batch(mut tool, input, "$root/db1", opt, input.marked)
-        assert before.len() == 1 && before[0].code() == 0
-        // A pin accepted by Blood's checkout policy must still match our compiler exactly.
-        std.sys.Fs.write_atomic(path, "$prefix, toolchain: \"0.0.20\" }")?
-        let after = verify_batch(mut tool, input, "$root/db2", opt, input.marked)
-        assert after.len() == 1 && after[0].code() == 2 && !after[0].cached
-        assert after[0].reason.contains("pins Blood 0.0.20")
+        assert before.len() == 1 && before[0].code() == 0 && !before[0].cached
+        // Even a previous compiler with the same BIR version cannot authorize a cache hit.
+        opt.budget = 0
+        for pin in ["0.0.20","0.0.21"] {
+            std.sys.Fs.write_atomic(path, "$prefix, toolchain: \"$pin\" }")?
+            let after = verify_batch(mut tool, input, "$root/db2", opt, input.marked)
+            assert after.len() == 1 && after[0].code() == 2 && !after[0].cached
+            assert after[0].reason.contains("pins Blood $pin")
+        }
+        std.sys.Fs.write_atomic(path, "$prefix, toolchain: \"${blood.BLOOD_VERSION}\" }")?
+        let restored = verify_batch(mut tool, input, "$root/db3", opt, input.marked)
+        assert restored.len() == 1 && restored[0].code() == 0 && restored[0].cached
+        assert restored[0].subject == before[0].subject
     }
 }

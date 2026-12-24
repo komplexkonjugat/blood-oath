@@ -8,7 +8,7 @@ open Oath Oath.Term
 
 private abbrev Gen := StateT (UInt64 × ByteArray) Option
 
--- SplitMix64 and std.Tape.pick in Blood 0.0.21. This fixed tape never
+-- SplitMix64 and std.Tape.pick in Blood 0.0.22. This fixed tape never
 -- needs a second draw; fail if a word would have to be discarded.
 private def pick (n : Nat) : Gen Nat := do
   let (s,tape) ← get
@@ -95,7 +95,7 @@ def conversion (r : Runner) : IO Unit := do
     r.computes s!"conversion {i}" ty a b slow
   let digest := ByteArray.mk #[0x77,0x64,0x7e,0xcc,0x43,0x53,0xf9,0x5f,0x68,0xd2,0xd4,0x1b,0xc9,0x1a,0x71,0x1d,
     0xf1,0x20,0x4e,0x5d,0xa4,0x2f,0x35,0xf3,0x02,0x1f,0x86,0xf7,0xb9,0xa2,0x26,0x3a]
-  require "Blood 0.0.21 tape" (tape.2.size == 1833 && sha256 tape.2 == digest && hits == 65)
+  require "Blood 0.0.22 tape" (tape.2.size == 1833 && sha256 tape.2 == digest && hits == 65)
   IO.println "Checked 128 generated conversions (65 equal, 63 unequal; seed 27483)"
 
 end Checks

@@ -10,19 +10,19 @@
 
 Blood Oath is an experimental extension of [Blood](https://github.com/anomalyco/blood) for proving that functions meet their contracts on **every permitted input**. It works with ordinary `requires` and `ensures` clauses. When a function breaks a promise, Blood Oath can give you an input and the expression that trapped.
 
-**Blood Oath 0.2.1 uses one proof kernel.** The same [718 lines of Blood](docs/PROGRESS.md#code-to-review) check proofs for a [stable index over arbitrary finite lists](math/index.proof), two [executable midpoint functions](examples/midpoint.blood) and a [bounded loop](examples/first.blood). The verifier derives the function claims from linked Blood intermediate representation (BIR). Every positive result, including a cache hit, requires fresh `oath.core` checking of every definition and proof.
+**Blood Oath 0.2.2 uses one proof kernel.** The same [718 lines of Blood](docs/PROGRESS.md#code-to-review) check proofs for a [stable index over arbitrary finite lists](math/index.proof), two [executable midpoint functions](examples/midpoint.blood) and a [bounded loop](examples/first.blood). The verifier derives the function claims from linked Blood intermediate representation (BIR). Every positive result, including a cache hit, requires fresh `oath.core` checking of every definition and proof.
 
 The `u32` midpoint proof classifies **all 2⁶⁴ input pairs**. It proves exactly which pairs pass the precondition, checks each intermediate arithmetic bound and shows that every admitted call returns the floor average. [Inspect the complete goal](docs/goals/midpoint_u32.txt).
 
 ### How to check these results
 
-From a clean checkout with [Blood 0.0.21 and native tools](#get-started):
+From a clean checkout with [Blood 0.0.22 and native tools](#get-started):
 
 ```sh
 blood run integration/verify.blood
 ```
 
-This builds the verifier with a [49-line compiler patch](integration/blood-0.0.21.patch), checks the extracted distribution offline, runs both test engines and lint, and [measures proof costs](docs/BENCHMARKS.md). The tests cover forged evidence, changed contracts and actual native returns and traps. The [mathematical counterexamples](docs/PROOFS.md#checking-defective-implementations) include 14 constructive refutations and 13 false claims tested with fresh, matching digests.
+This builds the verifier with a [49-line compiler patch](integration/blood-0.0.22.patch), checks the extracted distribution offline, runs both test engines and lint, and [measures proof costs](docs/BENCHMARKS.md). The tests cover forged evidence, changed contracts and actual native returns and traps. The [mathematical counterexamples](docs/PROOFS.md#checking-defective-implementations) include 14 constructive refutations and 13 false claims tested with fresh, matching digests.
 
 For the independent check, install the [pinned Lean 4 toolchain](lean/lean-toolchain) and run after the Blood command:
 
@@ -36,21 +36,21 @@ Normal Blood Oath builds and use require no Lean installation. The formal result
 
 ## Why Blood?
 
-Blood puts [ownership](https://github.com/anomalyco/blood/blob/v0.0.21/docs/guide/ownership.md#call-sites) and [typed effects](https://github.com/anomalyco/blood/blob/v0.0.21/docs/guide/effects.md#signatures) in function signatures. Take the [UTF-8 validator](https://github.com/anomalyco/blood/blob/v0.0.21/std/bytes.blood#L1993-L2004) in Blood's standard library:
+Blood puts [ownership](https://github.com/anomalyco/blood/blob/v0.0.22/docs/guide/ownership.md#call-sites) and [typed effects](https://github.com/anomalyco/blood/blob/v0.0.22/docs/guide/effects.md#signatures) in function signatures. Take the [UTF-8 validator](https://github.com/anomalyco/blood/blob/v0.0.22/std/bytes.blood#L1993-L2004) in Blood's standard library:
 
 ```blood
 pub fn std.bytes.validate_utf8(bytes: [u8]) fails { std.Malformed }
 ```
 
-Blood checks that `validate_utf8` borrows `bytes` for reading and that callers handle or propagate `std.Malformed`. The error has an [`at` field](https://github.com/anomalyco/blood/blob/v0.0.21/std/num.blood#L118-L124) for the byte offset. For `[0x41, 0x42, 0xFF]`, the first two bytes spell `AB` and the third is invalid, so `at` should be `2`.
+Blood checks that `validate_utf8` borrows `bytes` for reading and that callers handle or propagate `std.Malformed`. The error has an [`at` field](https://github.com/anomalyco/blood/blob/v0.0.22/std/num.blood#L118-L124) for the byte offset. For `[0x41, 0x42, 0xFF]`, the first two bytes spell `AB` and the third is invalid, so `at` should be `2`.
 
 ## Why Oath?
 
 A validator that reports `at: 0` for every error passes those same compiler checks.
 
-Blood's [fast implementation](https://github.com/anomalyco/blood/blob/v0.0.21/std/bytes.blood#L2082-L2186) uses SIMD and lookup tables. Its tests compare it with a [short loop](https://github.com/anomalyco/blood/blob/v0.0.21/std/bytes_tests.blood#L608-L622) that checks one UTF-8 sequence at a time.
+Blood's [fast implementation](https://github.com/anomalyco/blood/blob/v0.0.22/std/bytes.blood#L2082-L2186) uses SIMD and lookup tables. Its tests compare it with a [short loop](https://github.com/anomalyco/blood/blob/v0.0.22/std/bytes_tests.blood#L608-L622) that checks one UTF-8 sequence at a time.
 
-[One test](https://github.com/anomalyco/blood/blob/v0.0.21/std/bytes_tests.blood#L1212-L1228) tries all 65,536 combinations of the two bytes at offsets 19 and 20 in a 72-byte buffer. There are 2<sup>576</sup> possible buffers of that length alone.
+[One test](https://github.com/anomalyco/blood/blob/v0.0.22/std/bytes_tests.blood#L1212-L1228) tries all 65,536 combinations of the two bytes at offsets 19 and 20 in a 72-byte buffer. There are 2<sup>576</sup> possible buffers of that length alone.
 
 We want you to be able to **review the simple version and ship the fast one**. A [future verifier](#roadmap) could check that the optimized code accepts exactly the same inputs as the loop, reports the same error offsets and never reads out of bounds. Today's [supported fragment](#scope-and-trust) is much smaller. The midpoint example shows how it works.
 
@@ -145,9 +145,9 @@ We [ran every byte pair](#testing-the-verifier) to double-check. The original ad
 
 ## Get started
 
-You'll need [Blood 0.0.21](https://github.com/anomalyco/blood/tree/v0.0.21#get-started) on `PATH`, Git, tar, gzip, curl and Blood's native build tools. We've tested the build on Linux x86-64 with Clang and LLD 21.
+You'll need [Blood 0.0.22](https://github.com/anomalyco/blood/tree/v0.0.22#get-started) on `PATH`, Git, tar, gzip, curl and Blood's native build tools. We've tested the build on Linux x86-64 with Clang and LLD 21.
 
-**Upgrading from 0.2.0:** start with a clean checkout so the build can install the new compiler sources. Rebuild the executable and its standard library together, then regenerate linked proofs and caches. The [18 mathematical proof pairs](integration/proofs.sha256) are unchanged. Linked subjects bind the compiler image, store and BIR v31.
+**Upgrading from 0.2.1:** start with a clean checkout so the build can install the new compiler sources. Update any explicit Blood toolchain pins to `0.0.22`. Rebuild the executable and its standard library together, then regenerate linked proofs and caches. Both releases use BIR v31, but linked proofs also bind the compiler image and standard library. The [18 mathematical proof pairs](integration/proofs.sha256) are unchanged.
 
 <details>
 <summary>Install Blood locally</summary>
@@ -155,8 +155,8 @@ You'll need [Blood 0.0.21](https://github.com/anomalyco/blood/tree/v0.0.21#get-s
 ```sh
 mkdir -p build
 curl -fsSLo build/install-blood.sh \
-  https://raw.githubusercontent.com/anomalyco/blood/v0.0.21/tools/install/install.sh
-sh build/install-blood.sh --version 0.0.21 --root "$PWD/build/toolchain"
+  https://raw.githubusercontent.com/anomalyco/blood/v0.0.22/tools/install/install.sh
+sh build/install-blood.sh --version 0.0.22 --root "$PWD/build/toolchain"
 export PATH="$PWD/build/toolchain/bin:$PATH"
 ```
 
@@ -172,9 +172,9 @@ blood-oath prove examples
 
 The last command proves the four marked functions in the [example package](examples/): `example.first`, `example.midpoint`, `example.singleton` and `example.midpoint_u32`. Follow the [worked example](#a-worked-example) to reproduce an overflow and replay the proof of the corrected function.
 
-The [build](integration/build.blood) verifies the upstream source archive, applies a [small compiler patch](integration/blood-0.0.21.patch) and builds `blood-oath` alongside its own standard library. Your installed `blood` stays unchanged.
+The [build](integration/build.blood) verifies the upstream source archive, applies a [small compiler patch](integration/blood-0.0.22.patch) and builds `blood-oath` alongside its own standard library. Your installed `blood` stays unchanged.
 
-For a development build, run `blood run integration/build.blood`. For an offline build, put the [pinned source archive](https://codeload.github.com/anomalyco/blood/tar.gz/refs/tags/v0.0.21) at `build/blood-0.0.21.tar.gz` first. The build reuses the extracted packages only if they still match the patched sources.
+For a development build, run `blood run integration/build.blood`. For an offline build, put the [pinned source archive](https://codeload.github.com/anomalyco/blood/tar.gz/refs/tags/v0.0.22) at `build/blood-0.0.22.tar.gz` first. The build reuses the extracted packages only if they still match the patched sources.
 
 ### Check a mathematical proof
 
@@ -278,7 +278,7 @@ The [dependent core](kernel/RULES.md#closed-dependent-terms) rejects the [off-by
 
 1. **End-to-end proof checking (first alpha).** Check proofs and counterexamples against linked Blood functions. Validate the [midpoint example](DESIGN.md#midpoint-verification) by exhaustive execution and check length-indexed `append` in a small dependent core.
 2. **Mathematical foundations (alpha.2).** Check [indexed vectors](#types-that-depend-on-values), stable sorting, binary search and exact lookup in a dependent source language. See [validation and limits](docs/PROGRESS.md).
-3. **One calculus (0.2.1).** Check [linked Blood goals](docs/BRIDGE.md) and pure mathematics in the same core. Certify the checking algorithm in Lean and independently replay both kinds of proof.
+3. **One calculus (0.2.2).** Check [linked Blood goals](docs/BRIDGE.md) and pure mathematics in the same core. Certify the checking algorithm in Lean and independently replay both kinds of proof.
 4. **Verified standard library.** Formalize the BIR translation, scale checked imports and extend the loop model to slices and mutable data. Prove that Blood's [optimized UTF-8 validator](#why-oath) agrees with its scalar reference on every input.
 5. **Ownership and effects.** Develop [specifications for services and linear resources](DESIGN.md#computation-ownership-and-effects) so programs can prove guarantees about allocation, filesystem access, and cleanup.
 6. **Verified compilation.** Carry proofs from Blood source through optimization and code generation to [executable machine code](DESIGN.md#from-source-to-machine-code). Ultimately, verify Blood's own compiler.

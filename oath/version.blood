@@ -2,8 +2,8 @@
 /// own versions; a release label alone never identifies an executable.
 namespace oath
 
-pub const VERSION: str = "0.2.1"
-pub const BLOOD_REVISION: str = "37743b769c9addf5c6ed0357caede6d6e8979992"
+pub const VERSION: str = "0.2.2"
+pub const BLOOD_REVISION: str = "0d07ddcf89721ce27cff19f8a346029fc0f28937"
 pub const MODEL: str = "oath-bir-v2"
 pub const CHECKER: str = oath.math.CHECKER
 

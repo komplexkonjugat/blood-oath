@@ -1,12 +1,14 @@
-# Blood Oath 0.2.1: verification report
+# Blood Oath 0.2.2: verification report
 
-Blood Oath 0.2.1 targets Blood **0.0.21** (revision
-`37743b769c9addf5c6ed0357caede6d6e8979992`) and
-[BIR v31](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/bir/bir.blood#L1-L4).
+Blood Oath 0.2.2 targets Blood **0.0.22** (revision
+`0d07ddcf89721ce27cff19f8a346029fc0f28937`) and
+[BIR v31](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/bir/bir.blood#L1-L4).
 All 12 files under `kernel/core/`, the mathematical library and the 18
 mathematical proof pairs are byte-identical to 0.2.0 (`8b492c2`).
-**Regenerate linked proofs and caches when upgrading.** The compiler
-image, sealed standard library and linked BIR all enter the subject.
+**Regenerate linked proofs and caches when upgrading.** The four marked
+functions have the same BIR as in 0.2.1. Their [subjects](../oath/link.blood#L3-L18)
+also bind the release, compiler image and sealed standard library, all
+of which changed.
 
 The [linked verifier](BRIDGE.md) and the [mathematical proof
 language](PROOFS.md) use one positive judgment. A proof carries
@@ -43,7 +45,7 @@ admission witness in Blood's evaluator. Only this path constructs a
 positive program verdict. Counterexamples use a separate input-only
 format (`OCV1`) and require a [matching evaluator trap](../oath/replay.blood#L76-L105).
 For a callee's failed `requires`, Blood [attributes the fault to the
-call site](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/eval/interp.blood#L2562-L2570).
+call site](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/eval/interp.blood#L2562-L2570).
 Oath checks the kind, function and origin and also reports the failing clause.
 
 The [kernel package](../kernel/package.blood) has no dependencies or
@@ -85,26 +87,30 @@ proof candidates for small Boolean circuits. Diagram search, the old
 
 ## Tested
 
-We ran the 0.2.1 verification commands in two clean checkouts of
-`a6be2e59ea3a7d39f1bc8d3735b211ab024a230c`
-(tree `bad4ed1e2437b1dd28aec419c75b6a5f26d39ded`). We used Linux
-x86-64, stock Blood 0.0.21, Clang and LLD 21.1.8 and Lean 4.37.1.
+We tested the 0.2.2 port at `197775f67c288e4d9624dd44e97ad70f1b382893`
+(tree `db563745dd529ebfdf38f03ccbb5e6e8aaecf35b`) on Linux
+x86-64 with stock Blood 0.0.22, Clang and LLD 21.1.8 and Lean 4.37.1.
 The [Blood driver](../integration/verify.blood) passed
-**83/83 VM** and **178/178 native** tests. No tests were cached, omitted,
+**83/83 VM** and **179/179 native** tests. No tests were cached, omitted,
 skipped or refused. Lint reported zero findings. These are local results.
 Hosted runs of the [Blood job](../.github/workflows/verify.yml) and
 separate [Lean job](../.github/workflows/lean.yml) remain unverified
 for this branch.
 
-- **Compiler compatibility.** The [49-line patch](../integration/blood-0.0.21.patch)
+- **Compiler compatibility.** The [49-line patch](../integration/blood-0.0.22.patch)
   still changes just `cli_entry` and `oath_marked`. Both stock and patched
   compilers executed all [26 unmodified `pkg/core` native tests](../integration/cli_tests.blood#L194-L218)
-  with no cached verdicts. Blood's [minimum checkout pin](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/drive_core/toolchain/dispatch.blood#L27-L31)
+  with no cached verdicts. Both rejected a field read from another
+  package after its visibility changed from `pub` to `priv`, then
+  accepted the same read after restoration.
+- **Toolchain selection.** Blood's [minimum checkout pin](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/drive_core/toolchain/dispatch.blood#L27-L31)
   is 0.0.20. [Proof commands](../oath/selection.blood#L77-L92) require any
-  explicit pin to match exactly. With a populated proof cache, both package
-  and workspace tests gave `UNKNOWN` for 0.0.20 and 0.0.19. Restoring
-  0.0.21 restored successful cache replay. A version query alone cannot
-  test the pin: Blood can [report its own version](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/drive_core/toolchain/dispatch.blood#L249-L274)
+  explicit pin to match exactly. We populated a cache, then tested package
+  and workspace pins of 0.0.19, 0.0.20, 0.0.21 and 0.0.23. Both explicit
+  replay and `--budget 0` cache lookup returned `UNKNOWN` in every case.
+  [Restoring 0.0.22](../oath/compiler_tests.blood#L203-L234) restored a hit
+  for the original subject. A version query alone cannot test the pin:
+  Blood can [report its own version](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/drive_core/toolchain/dispatch.blood#L249-L274)
   when the requested installation is unavailable.
 - **Linked programs.** We inspected the [four linked graphs](BRIDGE.md#control-flow-and-arithmetic)
   including the unsigned extensions, inferred arithmetic guards,
@@ -112,7 +118,10 @@ for this branch.
   All four envelopes survived a byte-for-byte round trip. Truncation,
   trailing bytes and stale version tags failed decoding. Blood accepts
   integer narrowing in runtime contracts. Oath [refuses `IntTrunc`](../oath/bridge_tests.blood#L171-L184)
-  in either clause during generation and replay.
+  in either clause during generation and replay. In a separate set of
+  78 contract examples, fresh, explicit and cached checks each proved
+  ten supported unsigned cases and returned `UNKNOWN` for 12 unsigned
+  truncations and 56 signed cases.
 - **Independent checks.** The compiled Lean CLI replayed all 21 pairs
   without a working `PATH`, including `index` and the three linked pairs.
   Its test suite checked exact fuel and one tick less. Both CLIs agreed
@@ -129,7 +138,7 @@ for this branch.
   binary. System call traces of its 21 standalone replays showed only
   system and proof-pair files, with no child programs or network calls.
   An instrumented copy of the Blood conversion test recorded every
-  [`Tape.pick`](https://github.com/anomalyco/blood/blob/v0.0.21/std/tape.blood#L149-L175)
+  [`Tape.pick`](https://github.com/anomalyco/blood/blob/v0.0.22/std/tape.blood#L149-L175)
   result. Both VM and native runs matched the
   [Lean tape](../lean/Checks/Conversion.lean#L81-L99):
   seed 27483, 1,833 draws, 65 equal and 63 unequal pairs, SHA-256
@@ -160,12 +169,14 @@ for this branch.
   variants: the terms still refer to the same declaration slots.
   The marked `--budget 0` cache check rejected every variant because the
   rebuilt OCS differed. In four mixed batches, only the altered function
-  returned `UNKNOWN`.
+  returned `UNKNOWN`. Explicit replay and named cache lookup with `--out`
+  also refused all 1,024 changes. Failed checks left the cache intact,
+  preserved 512 existing output pairs and created none of the other 512.
 - **Concrete execution.** [Exhaustive enumeration](../oath/exhaustive_tests.blood)
   compares nine byte implementations and contracts with the evaluator on
   all 65,536 pairs each. Arithmetic tests check every byte pair separately.
   [Guard tests](../oath/guards_tests.blood) include all four inferred
-  arithmetic premises. A [false inferred fact](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/eval/scalar.blood#L207-L251)
+  arithmetic premises. A [false inferred fact](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/eval/scalar.blood#L209-L253)
   gives an evaluator gap. A rejected proof or exhaustion of the
   100,000-step witness budget gives `UNKNOWN`.
   The overflowing addition in `example.naive` gives `REFUTED` at `(2,254)`,
@@ -175,7 +186,10 @@ for this branch.
   preheaders, extra state, array writes, ownership drops and changed
   projections. Stopping at seven meets the written bound on all inputs
   but fails `FirstHit`. Search can still find a fault after an earlier
-  inconclusive visit.
+  inconclusive visit. Blood 0.0.22 now [checks `IndexMax`](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/eval/interp_place.blood#L177-L192)
+  even for reads inside the array. In the [new regression](../oath/scan_tests.blood#L248-L277),
+  reading element 1 with a claimed maximum of 0 produces an evaluator
+  gap. Oath refuses this projection for both proofs and counterexamples.
 - **Native code.** The [binary comparison](../integration/native_tests.blood)
   uses the actual example files with the patched compiler and removes
   just the function markers for stock Blood. Both use `--dev` and
@@ -208,7 +222,7 @@ for this branch.
    No theorem identifies these executable implementations with one another
    or proves completeness. Source mathematics also depends on correct
    import resolution and elaboration of the intended statements.
-3. **Program claim.** Blood 0.0.21 lowering and linking, the selected
+3. **Program claim.** Blood 0.0.22 lowering and linking, the selected
    closure, contract origins and clause matching, symbolic path and call
    coverage, term generation and the pinned definitions. In particular,
    the bridge must correctly represent unsigned values by guarded naturals,
@@ -218,7 +232,7 @@ for this branch.
 4. **Scan frame.** The preheader must build the array from the arguments
    in order and set the cursor to zero. The array must remain immutable
    and live, with no hidden loop-carried state. Each read must guard the
-   actual index even for [`.Proved` bounds](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/eval/interp_place.blood#L173-L190).
+   actual index even for [`.Proved` bounds](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/eval/interp_place.blood#L177-L192).
    The BIR interpretation of ownership and projections and of all back
    edges and exits is trusted.
 5. **Machine behavior.** Native lowering, optimization, ABI, linking,
@@ -280,7 +294,7 @@ The 36 accepted [mathematical sources](../math/) contain **2,478/2,161**
 lines, 206 definitions and 296 theorems. The eight-file `bridge` closure
 uses 518/447 lines; `iteration` includes that closure and totals 621/538.
 The rejected `append_length` fixture adds 13/11. The 33 Blood test files
-total 4,549/4,161: kernel 936/860, linked verifier 1,658/1,527, mathematical
+total 4,587/4,196: kernel 936/860, linked verifier 1,696/1,562, mathematical
 frontend 369/336, mathematical CLI 57/47, producer 683/607, integration
 838/777 and examples 8/7.
 
@@ -304,7 +318,7 @@ blood run integration/verify.blood
 ```
 
 The first build downloads the tagged Blood source and checks its SHA-256.
-To build offline, supply that exact archive at `build/blood-0.0.21.tar.gz`.
+To build offline, supply that exact archive at `build/blood-0.0.22.tar.gz`.
 The driver builds and unpacks a distribution, exercises all packaged pairs,
 runs lint and both suites with verdict caching disabled, regenerates the
 linked artifacts and [readable goals](goals/), checks zero-budget cache hits
@@ -340,7 +354,7 @@ See the [offline guide](OFFLINE.md) for individual replays. The
 The latter bind the compiler image and standard store. Their digests can
 change with the build even when the BIR and proof terms are unchanged.
 
-Both clean checkouts at `a6be2e5` used separate homes, empty build databases
+Both clean checkouts at `197775f` used separate homes, empty build databases
 and independent Blood installations. They produced the same executable,
 sealed store, 42 proof files and compressed archive. Each executable accepted
 the other build's three distributed linked pairs and the separately generated
@@ -354,95 +368,94 @@ also passed with BusyBox tar.
 
 ### Worker settings
 
-We repeated the two workflow command sequences locally at `388866f` with
-`BLOOD_JOBS` and `BLOOD_THREADS` unset. With CPU affinity limited to four
-CPUs the archive matched the six-worker build. With 32 CPUs it had a
-[different checksum](BENCHMARKS.md#release-build). Only `intern.pack`,
-`memo.pack`, `std.front` and `std.proof` under `bin/std-store-oath/` changed.
-These are Blood's standard-library query files. The executable, K2 manifest,
-`std_store` [row key](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/drive/std_sysroot/model.blood#L225-L232)
-and every Oath proof were identical. Raw and source replay succeeded in
-both directions for all four functions.
+We repeated the distribution build with `BLOOD_JOBS` and `BLOOD_THREADS`
+unset. With CPU affinity limited to four CPUs, the archive matched the
+six-worker build. With 32 CPUs, the full Blood driver passed and produced
+a [different archive checksum](BENCHMARKS.md#release-build).
 
-We then [sealed the library](../integration/build.blood#L260-L265) 29 times
-with the same executable and fresh output directories. With `BLOOD_THREADS`
-set to 1, 6 or 29, changing `BLOOD_JOBS` from 15 to 16 switched between
-the same two sets of files. Blood distinguishes the [compiler job count](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/drive_core/host.blood#L364-L369)
-from the runtime pool size. Its [query batch size](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/query/wave.blood#L3033-L3039)
-changes at 16 jobs. In the [summary table](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/query/cache/std_proofs.blood#L821-L844)
-93,714 offsets changed, but all 96,735 populated values matched by slot.
-These observations apply to this toolchain and host.
+We [sealed the library](../integration/build.blood#L260-L265) 15 times
+with the same executable and fresh output directories. Blood distinguishes
+the [compiler job count](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/drive_core/host.blood#L364-L369)
+from the runtime pool size. With `BLOOD_THREADS` set to 1, 6 or 29,
+changing `BLOOD_JOBS` from 15 to 16 switched between two layouts. Blood's
+[query batch size](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/query/wave.blood#L3052-L3058)
+also changes at 16 jobs. Both runs with the variables unset and 32 CPUs
+available produced the second layout.
+
+Only `intern.pack`, `memo.pack`, `std.front` and `std.proof` under
+`bin/std-store-oath/` changed. In the [summary table](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/query/cache/std_proofs.blood#L821-L844),
+94,125 offsets changed. All 97,100 populated values matched by slot.
+Packaging each layout with the same executable reproduced the corresponding
+archive byte for byte.
+The K2 manifest, `std_store` [row key](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/drive/std_sysroot/model.blood#L225-L232)
+and every proof were identical. Raw and source replay succeeded in both
+directions for all four functions. These observations apply to this host
+and toolchain.
 
 ### Build history and replay
 
-We rebuilt `a6be2e5` in two additional checkouts with populated `.blood/`
-directories. In each we moved the old output aside and used the pinned
-0.0.21 source. The upgrade also required setting aside the old generated
-compiler packages. The [builder](../integration/build.blood#L42-L89)
-refuses to overwrite a different source tree.
+**Use a clean checkout for a release build.** The compiler database in
+`.blood/` can change the executable and therefore the subject of a proof.
+The [builder](../integration/build.blood#L42-L89) also refuses to overwrite
+an older or edited compiler source tree. We checked this with the 0.0.21
+sources and with separate edits to each of the six downloaded packages.
 
-| First build | Second build compared with a clean `a6be2e5` |
-|---|---|
-| `0bb1163` (0.2.1, Blood 0.0.21) | Identical executable, sealed store, archive, BIR and subjects. |
-| `8b492c2` (0.2.0, Blood 0.0.19) | Different executable, sealed store, archive and subjects. Same v31 BIR for all four functions. |
+At `197775f` we tested two upgrades from 0.2.1. One used a copy of the
+6,446-file `.blood/` directory from a development checkout. The other
+started with a clean `--dist` build at `39baefd` and carried only its
+2,458-file `.blood/` directory across the upgrade. Both used the same
+0.0.22 compiler and source archives as the clean builds, with six jobs
+and six runtime threads. They produced the same [upgrade archive](BENCHMARKS.md#build-identities),
+which differed from the clean archive. An immediate rebuild reproduced
+the upgrade archive byte for byte.
 
-In the upgrade checkout we held the path, home directory, compiler and
-sources fixed and set aside the build outputs before each run. An empty
-`.blood/` reproduced the clean archive byte for byte. Restoring the
-populated database reproduced the upgrade archive and passed the full
-Blood driver again. **Use a clean checkout for release builds and
-regenerate linked evidence with its own executable.**
+We isolated the difference by restoring subsets of the 6,446 files in
+disposable checkouts. Each run reused the same paths and started with an
+empty home. Keeping only the five files in Blood's [private build
+cursor](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/drive/session/execute.blood#L688-L708)
+(`.blood/store-main/k2-cache/build/cursor/`) reproduced the upgrade archive.
+Keeping the other 6,441 files reproduced the clean archive. The full and
+empty database controls confirmed both results. All four passed offline
+replay. These tests identify which saved inputs were sufficient to change
+the executable. The reason for the change inside the compiler remains open.
 
-We checked this explicitly because the linker now uses
-[source-derived symbols for specializations](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/link/symbol.blood#L339-L365).
-An [argument digest](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/link/symbol.blood#L625-L628)
-can still fall back to a definition ID when a symbol is unavailable.
-These rules alone give no guarantee of identical compiler images.
+We repeated the 650,128-call native comparison with the upgrade compiler.
+The four example binaries matched their clean-build counterparts byte for
+byte. The return values, precondition traps and source locations agreed.
 
-We also repeated the older packaging change on Blood 0.0.21 alone.
-In a separate checkout we temporarily used the `d999de9` build script
-with only its compiler pin and source hash updated. We then restored
-`a6be2e5` and rebuilt with that database. The archive metadata changed;
-all 134 extracted files matched the first build. This produced a third
-image, distinct from both results above. The difference already existed
-in the executable before archiving.
-
-We isolated the two directories under `.blood/store-main/` in disposable
-copies of both the upgrade and packaging experiments at `388866f`. Each
-rebuild started with an empty home and the same project path. Retaining
-only [`k2-cache`](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/drive/session/execute.blood#L635-L652)
-reproduced the corresponding history-dependent image and archive, just
-like retaining both directories. Retaining only
-[`k2-objects`](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/drive/qv2/artifacts.blood#L632-L645)
-or neither directory reproduced the clean build. The exact compiler
-mechanism behind these differences remains open.
-
-Blood exposes both a [compiler identity and an image digest](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/emit/stage_ids.blood#L472-L522).
+Blood exposes both a [compiler identity and an image digest](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/emit/stage_ids.blood#L477-L522).
 [Oath uses the image](../oath/compiler.blood#L48-L65) to open the
-[sealed store](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/drive/std_sysroot/model.blood#L209-L239).
-All three executables reported the same [store format vintage](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/drive_core/identity/stage_identity.blood#L124-L139).
-Each accepted its own store for `example.midpoint`. All six swaps
-returned `UNKNOWN`. See the [build measurements](BENCHMARKS.md#release-build)
-for the exact identities.
+[sealed store](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/drive/std_sysroot/model.blood#L209-L239).
+The two 0.2.2 images have the same [store format vintage](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/drive_core/identity/stage_identity.blood#L124-L139).
+Both the image digest and the standard-library row key changed.
 
-Across the three 0.2.1 images, all 36 mathematical files and all four
-linked proof bodies matched. Only the two subject labels in each linked
-OCS and the corresponding OCS digest and checksum in its OCP changed.
-For each pair of distinct images, we exchanged evidence in both directions
-for both midpoints, `first` and `singleton`. All 24 raw replays succeeded.
-All 24 source replays returned `UNKNOWN` at the statement comparison.
-We also compared clean builds of 0.2.0 and 0.2.1: v29 and v31 BIR digests
-differed, proof bodies matched, and the eight cross-release replays
-succeeded raw and refused against source.
+We compared three compiler images pairwise: clean 0.2.1, clean 0.2.2
+and upgraded 0.2.2. The 36 mathematical proof files, all four
+linked BIR envelopes and all four proof bodies matched. Only the two
+subject labels in each linked OCS and the corresponding OCS digest and
+checksum in its OCP changed. We exchanged evidence in both directions for
+both midpoints, `first` and `singleton`:
+
+| Check with the other image's data | Result |
+|---|---|
+| Raw replay of the supplied OCS/OCP | 24 `REPLAYED` |
+| Source replay of the same proof | 24 `UNKNOWN` at statement comparison |
+| Both files copied under the local cache key, budget zero | 24 `UNKNOWN` |
+| `example.naive` counterexample, explicit and cached | 12 `UNKNOWN` |
+| Standard-library directory swapped, `example.first` | 6 `UNKNOWN` |
+
+Restoring each image's own store and evidence restored successful replay.
+The raw checker accepts an ordered derivation relative to the supplied
+statements. Only source replay connects it to the program being checked.
 
 With the Git history available, record the commit and tree under test.
-The changes since `a6be2e5` update two reports with the results above.
+The changes since `197775f` update two reports with the results above.
 Check every other tracked path against the measured commit, including the
 packaged offline guide:
 
 ```sh
 git log -1 --format='%H %T'
-git diff --exit-code a6be2e5 HEAD -- . ':!docs/BENCHMARKS.md' ':!docs/PROGRESS.md'
+git diff --exit-code 197775f HEAD -- . ':!docs/BENCHMARKS.md' ':!docs/PROGRESS.md'
 git diff --exit-code 8b492c2 HEAD -- kernel/core math integration/proofs.sha256
-git show 8b492c2:integration/blood-0.0.19.patch | cmp - integration/blood-0.0.21.patch
+git show 8b492c2:integration/blood-0.0.19.patch | cmp - integration/blood-0.0.22.patch
 ```
