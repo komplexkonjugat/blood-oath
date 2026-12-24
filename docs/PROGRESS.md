@@ -295,10 +295,11 @@ tasks. A linked verdict also depends on the external systems listed above.
 
 ## Reproduction
 
-Install the [native prerequisites](../README.md#get-started). From a
-clean checkout run:
+Install the [native prerequisites](../README.md#get-started). To reproduce
+the recorded build, start in a clean checkout with the same worker counts:
 
 ```sh
+export BLOOD_JOBS=6 BLOOD_THREADS=6 BLOOD_NO_VERDICT_CACHE=1
 blood run integration/verify.blood
 ```
 
@@ -351,6 +352,27 @@ changes source timestamps, compares archive bytes, checks the gzip header
 and extracts the result. Other tar implementations use `-czf`; extraction
 also passed with BusyBox tar.
 
+### Worker settings
+
+We repeated the two workflow command sequences locally at `388866f` with
+`BLOOD_JOBS` and `BLOOD_THREADS` unset. With CPU affinity limited to four
+CPUs the archive matched the six-worker build. With 32 CPUs it had a
+[different checksum](BENCHMARKS.md#release-build). Only `intern.pack`,
+`memo.pack`, `std.front` and `std.proof` under `bin/std-store-oath/` changed.
+These are Blood's standard-library query files. The executable, K2 manifest,
+`std_store` [row key](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/drive/std_sysroot/model.blood#L225-L232)
+and every Oath proof were identical. Raw and source replay succeeded in
+both directions for all four functions.
+
+We then [sealed the library](../integration/build.blood#L260-L265) 29 times
+with the same executable and fresh output directories. With `BLOOD_THREADS`
+set to 1, 6 or 29, changing `BLOOD_JOBS` from 15 to 16 switched between
+the same two sets of files. Blood distinguishes the [compiler job count](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/drive_core/host.blood#L364-L369)
+from the runtime pool size. Its [query batch size](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/query/wave.blood#L3033-L3039)
+changes at 16 jobs. In the [summary table](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/query/cache/std_proofs.blood#L821-L844)
+93,714 offsets changed, but all 96,735 populated values matched by slot.
+These observations apply to this toolchain and host.
+
 ### Build history and replay
 
 We rebuilt `a6be2e5` in two additional checkouts with populated `.blood/`
@@ -368,9 +390,8 @@ In the upgrade checkout we held the path, home directory, compiler and
 sources fixed and set aside the build outputs before each run. An empty
 `.blood/` reproduced the clean archive byte for byte. Restoring the
 populated database reproduced the upgrade archive and passed the full
-Blood driver again. This isolates a dependency on build history. The
-specific compiler mechanism remains unknown. **Use a clean checkout for
-release builds and regenerate linked evidence with its own executable.**
+Blood driver again. **Use a clean checkout for release builds and
+regenerate linked evidence with its own executable.**
 
 We checked this explicitly because the linker now uses
 [source-derived symbols for specializations](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/link/symbol.blood#L339-L365).
@@ -385,6 +406,16 @@ with only its compiler pin and source hash updated. We then restored
 all 134 extracted files matched the first build. This produced a third
 image, distinct from both results above. The difference already existed
 in the executable before archiving.
+
+We isolated the two directories under `.blood/store-main/` in disposable
+copies of both the upgrade and packaging experiments at `388866f`. Each
+rebuild started with an empty home and the same project path. Retaining
+only [`k2-cache`](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/drive/session/execute.blood#L635-L652)
+reproduced the corresponding history-dependent image and archive, just
+like retaining both directories. Retaining only
+[`k2-objects`](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/drive/qv2/artifacts.blood#L632-L645)
+or neither directory reproduced the clean build. The exact compiler
+mechanism behind these differences remains open.
 
 Blood exposes both a [compiler identity and an image digest](https://github.com/anomalyco/blood/blob/v0.0.21/compiler/emit/stage_ids.blood#L472-L522).
 [Oath uses the image](../oath/compiler.blood#L48-L65) to open the
@@ -405,7 +436,7 @@ differed, proof bodies matched, and the eight cross-release replays
 succeeded raw and refused against source.
 
 With the Git history available, record the commit and tree under test.
-The commit following `a6be2e5` updates two reports with the results above.
+The changes since `a6be2e5` update two reports with the results above.
 Check every other tracked path against the measured commit, including the
 packaged offline guide:
 

@@ -11,16 +11,18 @@ inside the search theorem counts pivot tests on a mathematical input.
 
 ## Reproduce the measurements
 
-These measurements used commit `a6be2e59ea3a7d39f1bc8d3735b211ab024a230c`
-(tree `bad4ed1e2437b1dd28aec419c75b6a5f26d39ded`). The follow-up commit
-updates only this report and [PROGRESS.md](PROGRESS.md#reproduction).
+The timing tables use commit `a6be2e59ea3a7d39f1bc8d3735b211ab024a230c`
+(tree `bad4ed1e2437b1dd28aec419c75b6a5f26d39ded`). Subsequent changes
+cover only this report and [PROGRESS.md](PROGRESS.md#reproduction).
 Record the exact commit and tree for a repeat run with `git log -1 --format='%H %T'`.
 
 Host: Linux x86-64, AMD Ryzen 9 9950X3D (16 cores, 32 threads), Blood
 0.0.21, Clang and LLD 21.1.8. The verifier used the release profile.
-From the repository root with the [native prerequisites](../README.md#get-started):
+From a clean checkout with the [native prerequisites](../README.md#get-started),
+set the same compiler and runtime worker counts:
 
 ```sh
+export BLOOD_JOBS=6 BLOOD_THREADS=6 BLOOD_NO_VERDICT_CACHE=1
 blood run integration/verify.blood
 ```
 
@@ -244,6 +246,14 @@ the repository. The other digests identify this local build. The
 to SHA-256 `d04da5052614a835d88a8b8f8e6a49d1a0351bdb8d20b0428f71d397247ab53c`.
 The [bootstrap](../integration/build.blood#L6-L11) checks source SHA-256
 `2cacf1e623235352eae8961b144e359e2839106c75a905e5bcf6b4227dfcd4ee`.
+
+**Worker settings affect the archive checksum.** At `388866f` two clean
+six-worker builds reproduced the archive above. With both worker variables
+unset and 32 CPUs available, a clean build produced **129,339,977 bytes**
+(SHA-256 `e14b0f9b2f020b1495996c7d5a90e2679a34f90bfe4fbb542f897521dbb1d8b4`).
+Only [four sealed query files](PROGRESS.md#worker-settings) changed.
+The executable, `compiler_image`, `std_store`, both proof manifests and
+all 42 proof files matched. The next comparison holds both settings at six.
 
 ### Build identities
 
