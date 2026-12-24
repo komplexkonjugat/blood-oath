@@ -2,16 +2,20 @@
 
 The [u32 midpoint](goals/midpoint_u32.txt) covers 2⁶⁴ input pairs. Its
 proof uses **7,947 nodes and 275,765 Blood fuel units**. Median replay
-took **1.96 ms** against the supplied core statements and **375 ms**
+took **1.955 ms** against the supplied core statements and **369.547 ms**
 starting from Blood source. The latter also rebuilds the linked program
 and checks that the proof addresses that exact program. The
-[index](../math/index.proof) took **8.93 ms** and **10.97 ms** respectively.
+[index](../math/index.proof) took **9.315 ms** and **11.143 ms** respectively.
 These are verification costs. The [comparison bound](PROOFS.md#reading-the-binary-search-and-index-proofs)
 inside the search theorem counts pivot tests on a mathematical input.
 
 ## Reproduce the measurements
 
-The measured implementation is `8dd28ec26b726cc4dbc85efeda276e8da0548c2a`.
+These measurements used commit `f2db02da8875d514b7375b6d57f0c65f66bd1d15`
+(tree `877e03ebffc59c9ed04a33f8db8902e9dcfab180`). The follow-up commit
+updates only this report and [PROGRESS.md](PROGRESS.md#reproduction).
+Record the exact commit and tree for a repeat run with `git log -1 --format='%H %T'`.
+
 Host: Linux x86-64, AMD Ryzen 9 9950X3D (16 cores, 32 threads), Blood
 0.0.19, Clang and LLD 21.1.8. The verifier used the release profile.
 From the repository root with the [native prerequisites](../README.md#get-started):
@@ -50,14 +54,14 @@ outside the timer.
 
 | Module | Input | Median ms | Range ms | Peak RSS MiB | GNU time RSS MiB |
 |---|---|---:|---:|---:|---:|
-| [midpoint](goals/midpoint.txt) | OCS | 1.837 | 1.755–6.615 | 9.56 | 9.51 |
-| midpoint | source | 373.240 | 368.562–379.937 | 317.14 | 317.89 |
-| [midpoint_u32](goals/midpoint_u32.txt) | OCS | 1.961 | 1.774–6.271 | 9.61 | 9.62 |
-| midpoint_u32 | source | 375.338 | 362.642–378.287 | 317.62 | 314.86 |
-| [first](goals/first.txt) | OCS | 2.002 | 1.936–2.491 | 9.63 | 9.50 |
-| first | source | 374.544 | 366.024–378.104 | 317.79 | 317.68 |
-| [index](../math/index.proof) | OCS | 8.932 | 8.676–10.184 | 10.17 | 10.19 |
-| index | source | 10.970 | 10.635–11.317 | 12.95 | 12.85 |
+| [midpoint](goals/midpoint.txt) | OCS | 1.815 | 1.788–6.301 | 10.08 | 10.16 |
+| midpoint | source | 369.126 | 355.342–373.933 | 316.68 | 317.93 |
+| [midpoint_u32](goals/midpoint_u32.txt) | OCS | 1.955 | 1.806–6.734 | 9.94 | 10.06 |
+| midpoint_u32 | source | 369.547 | 364.468–376.888 | 317.44 | 317.70 |
+| [first](goals/first.txt) | OCS | 2.189 | 2.054–2.309 | 10.04 | 9.73 |
+| first | source | 369.999 | 367.094–380.376 | 314.40 | 316.87 |
+| [index](../math/index.proof) | OCS | 9.315 | 8.665–10.032 | 10.55 | 10.82 |
+| index | source | 11.143 | 10.865–11.353 | 13.21 | 13.35 |
 
 - **OCS:** `proof replay FILE.ocs FILE.ocp` reads both files and checks
   the complete ordered module against the chosen specification.
@@ -88,13 +92,13 @@ to inspect one report.
 
 | Module | Elaborate ms | Check ms | Encode ms | Replay ms | Heap MiB | Peak RSS MiB |
 |---|---:|---:|---:|---:|---:|---:|
-| foundations | 0.440 | 0.250 | 0.023 | 0.250 | 1.00 | 10.10 |
-| paths | 0.201 | 0.071 | 0.011 | 0.068 | 0.43 | 9.27 |
-| sorting | 4.064 | 3.071 | 0.133 | 2.989 | 10.43 | 11.95 |
-| search | 5.495 | 4.013 | 0.172 | 4.164 | 14.26 | 12.57 |
-| access | 6.784 | 5.025 | 0.199 | 5.200 | 18.24 | 12.96 |
-| index | 9.463 | 7.409 | 0.264 | 7.740 | 22.56 | 13.50 |
-| counter_index | 9.913 | 7.993 | 0.269 | 8.233 | 22.85 | 13.74 |
+| foundations | 0.446 | 0.253 | 0.024 | 0.247 | 1.00 | 11.13 |
+| paths | 0.173 | 0.074 | 0.012 | 0.070 | 0.43 | 10.08 |
+| sorting | 3.648 | 2.847 | 0.133 | 3.001 | 10.43 | 12.73 |
+| search | 5.789 | 3.939 | 0.169 | 4.088 | 14.26 | 13.42 |
+| access | 6.803 | 5.035 | 0.204 | 5.243 | 18.24 | 13.48 |
+| index | 10.003 | 7.501 | 0.268 | 7.750 | 22.56 | 14.09 |
+| counter_index | 10.502 | 7.956 | 0.274 | 8.258 | 22.85 | 13.98 |
 
 The [CLI](../proofcli/main.blood#L94-L146) reads source files before
 starting the clock. Elaboration includes tokenization, parsing, type-directed
@@ -171,9 +175,9 @@ after extraction of the archive:
 
 | Invocation | Wall seconds | Peak RSS KiB |
 |---|---:|---:|
-| Full clean `Verify.lean --external` | 247.38 | 5,151,788 |
-| Separate `lake env leanexport` for the same roots | 0.78 | 1,754,456 |
-| Separate `nanoda_bin` on that export | 121.51 | 1,482,284 |
+| Full clean `Verify.lean --external` | 305.55 | 5,116,496 |
+| Separate `lake env leanexport` for the same roots | 0.85 | 1,788,356 |
+| Separate `nanoda_bin` on that export | 134.64 | 1,481,796 |
 
 These are individual GNU `time` observations. The first includes
 `lake clean`, compilation, the audit of 1,187 declarations, 21 standalone
@@ -194,15 +198,15 @@ OCS/OCP pairs, outside the two Blood runners. Each invocation ran
 `.lake/build/bin/oath-replay FILE.ocs FILE.ocp` with `PATH=/nonexistent`.
 Wall time used a monotonic clock from process creation through `wait4`.
 RSS used a separate GNU `time` pass because all four direct `wait4`
-medians hit the launcher's 15,012 KiB floor. Each pass used one warm-up
+medians hit the launcher's 14,788 KiB floor. Each pass used one warm-up
 and seven fresh processes per pair.
 
 | Module | Wall ms | Peak RSS MiB |
 |---|---:|---:|
-| midpoint | 9.667 | 12.32 |
-| midpoint_u32 | 7.821 | 12.25 |
-| first | 8.865 | 12.21 |
-| index | 39.028 | 14.23 |
+| midpoint | 8.375 | 11.88 |
+| midpoint_u32 | 8.625 | 12.02 |
+| first | 9.119 | 12.09 |
+| index | 40.730 | 13.98 |
 
 The executable checks decoded statements. The [kernel reductions](../lean/README.md#real-proofs-by-lean-kernel-reduction)
 also prove acceptance and derivability of literal tables for the three
@@ -211,24 +215,32 @@ executable replay. Neither check reconstructs the Blood source binding.
 
 ## Release build
 
-Two checkouts with separate homes, stock Blood installations and build
-databases produced a byte-identical **123,127,935-byte** archive with 153
+Two checkouts with separate homes, stock Blood installations and empty
+build databases produced a byte-identical **123,123,975-byte** archive with 153
 members using GNU tar 1.35 and gzip 1.14. Both checked the archive and
 the [mathematical and linked manifests](PROGRESS.md#reproduction).
-The full Blood driver took 176.42 s with 7,015,036 KiB peak RSS on a
-checkout with a populated build database and uncached test verdicts.
+The full Blood driver took 306.42 s with 8,951,028 KiB peak RSS, including
+the source download. The second checkout used the pinned source archive
+and ran `blood run integration/build.blood -- --dist` before the clean Lean
+command. These workflow runs overlapped with other builds. Use the
+separate seven-sample measurements above for individual replay costs.
 
 | File in this build | SHA-256 |
 |---|---|
-| `blood-oath-0.2.0-blood-0.0.19-x86_64-unknown-linux-gnu.tar.gz` | `d77d1211cdfbbf58a49611fa8c8257af533b284cc220f593386991a4f2caaa82` |
-| `bin/blood-oath` | `3bc4e84ffda38bf10b8d0b4182852fba3bba09320a7d3f215f2c9f1c4c746200` |
+| `blood-oath-0.2.0-blood-0.0.19-x86_64-unknown-linux-gnu.tar.gz` | `86b166b32abba111de4df1c490f5b1bcc5bb0f6c4a2dda2be400d39228af3a5e` |
+| `bin/blood-oath` | `bc153a3d9c83a506969832a53a57bf9d7955a1416cad4cd3fc3484bfe982673f` |
 | `proofs/SHA256SUMS` | `02a3b4a6c210d0b7f0dd3d8bdf9ec5cf9e746a426454dad38a6fa33758a146e3` |
-| `proofs/LINKED.sha256` | `168c363a97db2e9342b530a52c2c2fd8667a3b4bf473760b9a56bc266669779f` |
+| `proofs/LINKED.sha256` | `461e44a9bad71e19ebee0ecc4a5b478d766e9452835652aaacf41a03d1283fe1` |
 
 The [mathematical hashes](../integration/proofs.sha256) are pinned in
 the repository. The other digests identify this local build. The linked
 subjects bind the compiler image and sealed standard library. Other builds
 may therefore produce different labels and checksums for the same goals.
+For example, building `d999de9` first and reusing that build database
+at `f2db02d` produced a **123,127,935-byte** archive with SHA-256
+`d77d1211cdfbbf58a49611fa8c8257af533b284cc220f593386991a4f2caaa82`.
+The [cross-image tests](PROGRESS.md#reproduction) explain which evidence
+can be reused when the executable changes.
 
 ## Failure boundaries
 

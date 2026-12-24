@@ -73,7 +73,9 @@ proof candidates for small Boolean circuits. Diagram search, the old
 
 ## Tested
 
-Local validation of the 0.2.0 implementation at `8dd28ec` used Linux
+We ran the 0.2.0 verification commands in two clean checkouts of
+`f2db02da8875d514b7375b6d57f0c65f66bd1d15`
+(tree `877e03ebffc59c9ed04a33f8db8902e9dcfab180`). We used Linux
 x86-64, stock Blood 0.0.19, the unchanged [49-line
 patch](../integration/blood-0.0.19.patch), Clang and LLD 21.1.8 and
 Lean 4.37.1. The [Blood driver](../integration/verify.blood) passed
@@ -103,6 +105,16 @@ for this branch.
   [Cache tests](../oath/main_tests.blood) and [independent process
   tests](../integration/cli_tests.blood) exercise both successful replay
   and refusal, including marked batches.
+- **Every proof position.** In an additional local check, we replaced
+  one theorem body at a time with `Zero`, retained the original OCS and
+  recomputed the OCP checksum. Blood and Lean decoded and rejected all
+  1,957 substitutions across the 21 distributed modules. This counts shared
+  imports once per module. Blood identified the changed theorem each time.
+  With the generation libraries removed, explicit source replay and
+  `--budget 0` cache hits each rejected all 343 substitutions across the
+  four marked functions at the exact altered slot. This includes all 261
+  theorem positions in the three distributed linked modules. Restoring
+  the original proofs restored successful replay.
 - **Concrete execution.** [Exhaustive enumeration](../oath/exhaustive_tests.blood)
   compares nine byte implementations and contracts with the evaluator on
   all 65,536 pairs each. Arithmetic tests check every byte pair separately.
@@ -274,24 +286,34 @@ See the [offline guide](OFFLINE.md) for individual replays. The
 The latter bind the compiler image and standard store. Their digests can
 change with the build even when the BIR and proof terms are unchanged.
 
-Two local checkouts of `8dd28ec` with separate homes and Blood installations
-produced the same executable, sealed store, 42 proof files and compressed
-archive. Replaying all three linked pairs with a different compiler image
-failed the source binding check. The [archive builder](../integration/build.blood#L178-L187)
+Both clean checkouts at `f2db02d` used separate homes, empty build databases
+and independent Blood installations. They produced the same executable,
+sealed store, 42 proof files and compressed archive. Each executable accepted
+the other build's three linked pairs and produced identical goal dumps.
+The [archive builder](../integration/build.blood#L178-L187)
 uses sorted entries, normalized modes, numeric owner and group zero,
 epoch timestamps and `gzip -n` with GNU tar. The [regression](../integration/build_tests.blood#L23-L44)
 changes source timestamps, compares archive bytes, checks the gzip header
 and extracts the result. Other tar implementations use `-czf`; extraction
-also passed with BusyBox tar. See the [build measurements](BENCHMARKS.md)
-for the exact revision and archive digest.
+also passed with BusyBox tar.
 
-With the Git history available, record the checkout under test and check
-for changes since the measured implementation. The comparison excludes
-the eight documentation updates and includes the packaged offline guide:
+**Build history matters.** Starting at `8dd28ec` and switching to
+`f2db02d` reproduced the clean archive. A separate checkout built `d999de9` first,
+then switched to `f2db02d` and reused its Blood build database. The compiler
+image and sealed store differed from the clean builds. All 18 mathematical
+pairs, all three linked BIR digests and the actual proof bodies still
+matched. The two subject labels in each linked OCS changed, as did the
+OCS digest and checksum in its OCP. Both executables could replay the
+other image's raw core statements. All six attempts to use those pairs
+as source proofs across images failed the subject check. See the
+[build measurements](BENCHMARKS.md#release-build) for both archive digests.
+
+With the Git history available, record the commit and tree under test.
+The commit following `f2db02d` updates two reports with the results above.
+Check every other tracked path against the measured commit, including the
+packaged offline guide:
 
 ```sh
-git rev-parse HEAD
-git diff --exit-code 8dd28ec HEAD -- . ':!README.md' ':!DESIGN.md' \
-  ':!docs/BENCHMARKS.md' ':!docs/BRIDGE.md' ':!docs/PROGRESS.md' \
-  ':!docs/PROOFS.md' ':!kernel/RULES.md' ':!lean/README.md'
+git log -1 --format='%H %T'
+git diff --exit-code f2db02d HEAD -- . ':!docs/BENCHMARKS.md' ':!docs/PROGRESS.md'
 ```
