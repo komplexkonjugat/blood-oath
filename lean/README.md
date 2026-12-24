@@ -1,6 +1,7 @@
 # Independent certification of `oath.core`
 
-This standalone project uses Lean 4.37.1 and its standard library. The
+Blood Oath 0.2.0 uses Lean 4.37.1 and its standard library in this
+standalone project. The
 [toolchain](lean-toolchain) and [CI archive](../.github/workflows/lean.yml)
 are pinned. There are no package dependencies. The ordinary Blood Oath
 build, tests and verifier work without Lean.
@@ -26,7 +27,14 @@ neither Blood nor an external hash program or proof server.
 
 ## Reproduce the full comparison
 
-Given a distribution unpacked as `/path/to/blood-oath`, run:
+After `blood run integration/verify.blood` at the repository root, run
+from `lean/`:
+
+```sh
+lean --run Verify.lean --external ../build/bin/proofs ../build/bin/blood-oath
+```
+
+For a distribution unpacked as `/path/to/blood-oath`, the equivalent is:
 
 ```sh
 lean --run Verify.lean --external /path/to/blood-oath/proofs /path/to/blood-oath/bin/blood-oath
@@ -41,6 +49,13 @@ for each differential test. The [workflow](../.github/workflows/lean.yml)
 uses Blood 0.0.19 to generate the corpus, verifies the archive, compares
 the mathematical pairs to [pinned hashes](../integration/proofs.sha256)
 and checks the compiler-specific `proofs/LINKED.sha256` manifest.
+
+The local 0.2.0 run compared **1,218** pairs, including 13 matching-digest
+forgeries. The audit covered **1,187** declarations in the imported Oath
+modules, with **39** named formal results and **22** additional reports
+for kernel replay. The only dependencies reported as axioms were
+`propext`, `Classical.choice` and `Quot.sound` in Lean. The Oath modules
+themselves contain no axiom declaration.
 
 ## What is proved
 
@@ -107,8 +122,8 @@ definitional equality. The scan shares the first 125, then checks the
 iteration rule, the linked `visit` definition, progress for an arbitrary
 flag array, the entry theorem and a witness. The loop bound and the
 decreasing measure are part of the decoded object terms. None of these
-steps uses `native_decide`. The
-declaration boundaries and fuel values are checked claims in the proof
+steps uses `native_decide`. The declaration boundaries and fuel values
+are checked claims in the proof
 script. If the corpus changes, examine the change before updating them.
 
 ## Independent kernel check
@@ -170,6 +185,14 @@ conversion mismatch with fuel left, and checks rejection by both CLIs.
 | `framing_tests` | [Framing](Checks/Framing.lean): minimal encodings, overlong fields, truncations, malformed tags, checksums, all 256 byte values in both identifier positions, UTF-8, duplicates, maximum length and full transparent prefix with β/δ. |
 | `module_tests` | Ordered witnesses, transparent and opaque aliases, equivalent but changed goals, proof count, 512 declarations, mixed prefix with exactly 32,762 proof nodes and one more. |
 | `check_tests` | All 25 signatures, universes through explicit `U 31`, scope, self-application, capture, depth, gas and dependent projections. Blood's arena rollback and peak live nodes are specific to its implementation. |
+
+The two midpoint modules each have 128 declarations with 83 proofs.
+Their measured Lean costs are 281,091 and 285,939 ticks respectively.
+The scan has 150 declarations, 95 proofs and costs 318,564 ticks. The
+282-declaration `index` (169 proofs, 1,825,012 ticks) is checked by the
+standalone executable and the differential tests. It is outside the ten
+literal kernel reductions. See [measurements](../docs/BENCHMARKS.md)
+for the distinct Blood costs.
 
 ## Boundary
 

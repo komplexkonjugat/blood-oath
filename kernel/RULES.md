@@ -6,7 +6,9 @@ closed term against a type. `check_module` repeats the same declaration
 rule in order, starting with the fixed signature and an empty prefix.
 All positive CLI verdicts require this module check, including cache hits.
 Decision diagram search lives in a separate package outside the verifier's
-dependencies. Its results cannot establish a judgment.
+dependencies. Its [optional compiler](../prover/README.md) emits candidate
+core terms. A diagram verdict, an old `OATH1` file or a checksum cannot
+establish a judgment.
 
 ## What the consumer checks
 
@@ -22,6 +24,8 @@ digest. [Replay](../oath/replay.blood) compares the whole expected OCS byte
 for byte and checks every definition and proof, including the prefix.
 The [source and BIR translation](../oath/trace.blood) is a separate trust
 assumption: the core checks terms and does not interpret BIR.
+See the [linked goals](../docs/BRIDGE.md) for the precise subject fields,
+the scalar and iteration prefix digests, and the complete generated terms.
 
 For each assignment in range, the [run](../math/run.proof) must return
 normally exactly when the specified domain holds, and be excluded exactly
@@ -250,3 +254,19 @@ allow out-of-range references, which the checker will reject. The signature
 plus a fully transparent prefix leaves over 24,576 arena nodes for scratch.
 One substitution into a shared term can nevertheless expand past that
 space. The arena limit then refuses conversion regardless of fuel.
+
+## Independent certification
+
+The [Lean model](../lean/README.md) proves confluence, typed preservation
+and consistency for the empty environment and each valid extension. An
+opaque slot has a checked witness for the consistency proof and remains
+stuck in conversion. [`checkModule_sound`](../lean/Oath/Module.lean)
+establishes that acceptance of bounded tables implies the ordered
+derivation above. It gives no completeness result on refusal.
+
+The compiled Lean checker reads the same OCS and OCP independently.
+[Kernel replay](../lean/KernelReplay.lean) also proves acceptance and
+derivability of ten concrete decoded modules by ordinary Lean kernel
+reduction. Byte decoding, the binding between those terms and the files,
+the Blood implementation, exact work accounting and BIR translation
+remain separate obligations.

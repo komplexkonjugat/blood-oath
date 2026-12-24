@@ -1,96 +1,249 @@
-# A proposed refinement contract for Blood functions
+# From linked Blood code to a core statement
 
-**Design for a later milestone.** There is currently no rule connecting an
-`oath.core` theorem to executable code. A successful `proof replay` says
-nothing about an `@oath` function, even if the functions share a name.
-Likewise, a finite verification result cannot introduce a mathematical axiom.
+What would go wrong if `example.midpoint_u32` returned `lo` instead of
+the average? It would still return an index inside every nonempty range.
+Checking only that weaker promise would miss the bug. Blood Oath 0.2.0
+checks the actual contract branches **and** an independent specification
+of the returned value and input domain for each published midpoint.
 
-## First target
+See the complete checked goals for [u8](goals/midpoint.txt),
+[u32](goals/midpoint_u32.txt) and the [first-true scan](goals/first.txt).
+To print the goals for your own build, run from the repository root after
+the [distribution build](../README.md#replay-a-proof-offline):
 
-Use the existing [midpoint example](../examples/midpoint.blood). The first
-contract should relate the exact linked, loop-free BIR for `example.midpoint`
-to a natural-number specification. Restrict parameters and results to owned
-scalar values with a checked representation relation. Require no services,
-declared failures, mutable references, arenas, foreign calls or unlinked
-bodies anywhere in the call graph. Reject unsupported instructions before
-constructing a claim. This matches the narrow boundary of the current
-[finite model](../oath/model.blood).
-
-Write `repr8(b,n)` for the unsigned decoding of the eight bits `b` as
-`n : Nat`, with `n < 256`. The specification for a permitted pair is
-
-```text
-lo < hi
-lo <= m < hi
-m + m <= lo + hi < m + m + 2
+```sh
+build/bin/blood-oath replay examples example.midpoint build/bin/proofs/midpoint.ocp --dump
+build/bin/blood-oath replay examples example.midpoint_u32 build/bin/proofs/midpoint_u32.ocp --dump
+build/bin/blood-oath replay examples example.first build/bin/proofs/first.ocp --dump
 ```
 
-The sums here are mathematical. The relation to the machine result must
-cover the actual widths and overflow modes at every instruction, including
-contract evaluation. A proof of these inequalities for an ideal midpoint
-cannot justify computing `(lo + hi) / 2` in a checked byte. That program
-traps on `(128,192)` despite the mathematical result fitting.
+The [printer](../oath/dump.blood) expands the checked declaration tables
+after verifying the indicated library prefix. It refuses to abbreviate an
+oversized term. `v0`, `v1`, … name binders from the outside in. `entry_`
+and `live_` carry the two halves of the subject digest, so these labels can
+change across builds. The [release check](../integration/replay.blood)
+checks them against the current subject and compares the remaining lines
+with the published dumps.
 
-### Required judgment
+## What replay establishes
 
-The consumer supplies a linked BIR envelope `M`, entry `f`, source clause
-mapping, model version, declared input domain `D`, representation relations
-and mathematical specification `S`. For every well-represented argument:
+1. **Identify the program.** [Capture](../oath/selection.blood) and
+   [prepare](../oath/compiler.blood) the selected Blood source. The compiler
+   must observe that snapshot. Marked functions can share a read-only
+   checkout. For each target, [link](../oath/link.blood) the actual reachable
+   units without external bodies or gap stubs. Serialize and strictly decode
+   Blood's BIR v29 envelope, including its frames. Check the entry and recover
+   the source item and ordered contract sites of every linked function.
+2. **Rebuild the question.** Symbolically [execute](../oath/trace.blood) the
+   decoded program, choose the [consumer policy](../oath/policy.blood) and
+   [construct the statements](../oath/bridge.blood). The `oath.subject.v2`
+   binding covers the Oath and Blood versions, Blood revision, compiler
+   image, model `oath-bir-v2`, checker, both library pins, standard store,
+   empty axiom list, selected target, linked definition identities and text,
+   and digest of the linked envelope. The goal includes the instructions'
+   actual operands, branch conditions, failure edges and returned value.
+3. **Compare and check.** Recover the required number of declarations
+   from the supplied OCS, re-encode that prefix and [verify its pin](../oath/evidence.blood).
+   Append only the reconstructed suffix. [Compare the entire OCS](../oath/replay.blood#L107-L132)
+   byte for byte, decode the matching OCP and start
+   [`check_module`](../kernel/core/module.blood) with empty globals. It
+   checks all types, transparent definitions and opaque theorem proofs
+   in order. Even a further *true* declaration changes the expected OCS.
+4. **Check a concrete return.** Replay the exact admission witness in
+   the symbolic model and Blood's evaluator. Check the returned type and
+   value. Only then report `PROVED` and the domain counts.
 
-1. Evaluate entry preconditions in order with the actual short-circuit
-   behavior. Show that each reached guard terminates without a trap, and
-   that the conjunction admits **exactly** `D`. Include one admitted witness.
-2. On admitted inputs, show that evaluation from the actual entry block
-   terminates. Every reached instruction, branch, jump and direct call must
-   have a rule. Account for both successors of every reachable conditional,
-   including paths that cannot return normally. Infeasibility needs proof.
-3. Distinguish normal return, precondition exclusion, declared failure and
-   trap. A failed callee precondition is a violation. Check all postcondition
-   computations. Prove that every admitted execution returns a represented
-   value `m` satisfying `S`. No stuck execution or exceptional exit qualifies.
-4. Bind the exact BIR, function and reachable callees, clause identities and
-   source spans, overflow modes, model, proof statements and representation
-   definitions into one reviewed subject. Preserve the compiler revision,
-   wire version, target, image identity, inputs and standard library identity.
-   The checker must independently recover the objects referred to by hashes.
+Fresh proofs, named and marked cache hits and explicit source replay all
+use these steps. `--budget 0` can disable new search while retaining the
+entire replay check. The installed library proofs are candidates used
+during generation; the verifier can replay without them. The 32-bit
+[decision diagram library](../prover/README.md) is outside the verifier's
+dependency graph. Neither a diagram verdict nor a legacy `OATH1` file
+can authorize a proof.
 
-One route is a bounded decoder for the supported BIR subset, plus a small
-step relation and a total evaluator for acyclic graphs in mathematical source.
-Replay would reconstruct the syntax of `M`, check a coverage and evaluation
-theorem about **that syntax**, and apply its refinement lemma. If translation
-to that syntax is trusted initially, enumerate the trusted adapter and test
-each constructor. Longer term, prove a decoding relation to the envelope.
-Keep the mathematical kernel independent of the compiler and filesystem.
+| Prefix | Declarations | SHA-256 of the entire encoded prefix |
+|---|---:|---|
+| [bridge](../math/bridge.proof) | 125 | `71d0f7e6618b2c68e53ec300418fbc31ea8a3625184208c64830cc0c6de9f575` |
+| [iteration](../math/iteration.proof) | 146 | `613e28947be352f768c29c728a5c022299f3f38fb87a6fe18a2875f12978839a` |
 
-The finite verifier may supply candidate lemmas about bit operations. To
-use one inside the dependent judgment, provide a rechecked derivation about
-the same circuit and prove that the circuit denotes the BIR operation. An
-alternative is to check a combined external judgment with both premises and
-an explicitly reviewed composition rule. There is no `proved_by_hash` rule.
+`proof replay SPEC.ocs CERT.ocp` and the [independent Lean
+replayer](../lean/README.md) check the supplied statement alone. They can
+check the same mathematical judgment without access to the source. Use
+`replay PATH FUNCTION CERT.ocp` to also establish the source binding.
 
-## Deliberate exclusions
+## Control flow and arithmetic
 
-- **Ownership.** The pinned [upstream security policy](https://github.com/anomalyco/blood/blob/v0.0.19/.github/SECURITY.md#what-blood-does-and-doesnt-protect)
-  documents gaps in the ownership checker. Compiler acceptance cannot serve
-  as memory-safety evidence. Adding borrows, allocation or mutation requires
-  a state model, a representation invariant and explicit proofs of aliasing,
-  permissions, lifetime, move and cleanup obligations.
-- **Effects and failures.** In a later contract, `needs` must identify a
-  service model and admissible responses and traces. Each `fails` variant
-  needs an exceptional postcondition. Include cleanup on structured exits,
-  traps that skip cleanup, and authority to use each resource. Adding
-  concurrency also requires a scheduler and interference semantics.
-- **Compilation.** A BIR theorem still relies on extraction and lowering.
-  Proving source elaboration, erasure, optimization, instruction selection,
-  linking, runtime behavior and native execution are separate projects.
+The translator accepts a pure fragment of `()`, `bool`, `u8`, `u16`,
+`u32` and `u64`, with at most **64 input bits** in total. Blood's reporting
+entry ABI further restricts parameter types. Scalars carry their widths.
+Loads, stores, takes, copies, drops, register destinations, slot and block
+indices, scalar literal tags and values are checked locally. Uninitialized
+reads fail. Positive translation limits unsigned literals to 64; diagnostic
+evaluation can still find traps involving larger literals.
 
-## Upgrade and rejection gates
+A branch saves the complete calling stack and the other successor on a
+last-in, first-out stack. A call saves the caller's next instruction. A
+nested return assigns its value to that caller's destination. Only an
+outermost return ends the run. Each path tracks active blocks in each
+frame, and each call checks the active functions. A join can jump to a
+lower-numbered block. Re-entering an active block requires the specific
+[scan rule](#one-bounded-loop); recursion is refused.
 
-Pin Blood, its archive digest, the small [integration patch](../integration/blood-0.0.19.patch)
-and the supported BIR version. At any upgrade review the changes in
-[linking](../oath/link.blood), clause lowering, instruction semantics,
-evaluation and wire decoding. Require the ordinary Blood and BIR regressions
-and new fixtures for every admitted operation. Mutate a reachable trap,
-branch target, guard, span, call target, overflow flag, width and effect row.
-Each mismatch must block reuse. An unsupported version, unavailable callee,
-uncovered path or resource refusal leaves the proposed claim unproved.
+The compiler lowers contracts to branches and traps. Matching the set of
+trap locations alone would miss a jump around an `ensures`. For each such
+branch the failure block must be empty before its trap, the kind and span
+must match the next source clause, and the condition's last definition in
+the branching block must carry the same origin. On a success edge the
+clause count advances. A return must have passed every clause. This handles
+split promises and short-circuit conditions. These checks still rely on
+Blood to lower the source expressions faithfully.
+
+The [arithmetic library](../math/unsigned.proof) represents a word by
+`n : Nat` with `Fits(w,n)`, meaning `n ≤ capacity(w)`. The
+[capacity lemmas](../math/capacity.proof) give `capacity(w) + 1 = 2^w`.
+A zero extension preserves the represented value. A Boolean return uses
+its bit; unit uses zero. Comparisons, Boolean negation and branches act
+on the represented operands. A guard belongs to the path reaching the
+instruction, including instructions in contract checks.
+
+| BIR operations | Value in the model | Obligation on that path |
+|---|---|---|
+| `IntAddChecked`, `IntAddNoWrap` | `add(x,y)` | `x + y ≤ capacity(w)` |
+| `IntSubChecked`, `IntSubNoWrap` | truncated `sub(x,y)` | `y ≤ x` |
+| `IntDivChecked`, `IntDivNonZero` | `right_size(x)` for literal 2, otherwise `quotient(x,y)` | `0 < y` |
+| `IntRemChecked`, `IntRemNonZero` | `remainder(x,y)` | `0 < y` |
+| `IntAddWrap`, `IntSubWrap` | `wrap_add` subtracts the modulus on overflow; `wrap_sub` adds it before a borrow | operands already represented at `w` |
+
+The widening proof below uses **nonwrapping** arithmetic. Only the two
+explicit wrapping operations above have rules. Multiplication (including
+`IntMulWrap`), signed or bitwise arithmetic, arbitrary casts, mutable
+parameters, effects and unsupported control flow give `UNKNOWN`. Even in
+the translated subset, automation is incomplete and resource-bounded.
+See the [concrete limits](../kernel/RULES.md#what-the-consumer-checks).
+
+## Domain, safety and result
+
+The [execution library](../math/run.proof) distinguishes `returned(n)`,
+`denied` and `fault`. Only a failed **entry** precondition can produce
+`denied`. A trap evaluating that precondition, a failed callee requirement,
+a failed promise or a false arithmetic guard produces `fault`. In the
+following equations, `d` is the proposed domain predicate, `P` the result
+specification and `t` the run derived from the program:
+
+```text
+Total(d,t)     = (normal(t) = d) ∧ (excluded(t) = ¬d)
+Correct(d,P,t) = Total(d,t) ∧ (d = True → P(value(t)))
+Admitted(d,t)  = (d = True) ∧ (normal(t) = True)
+```
+
+`fault` satisfies neither possible classification in `Total`. An
+`Admitted` theorem on a specific assignment prevents an empty domain.
+Ordinary functions use `AnyValue` in addition to the promises checked
+by their execution. Candidate domains include all inputs, a Boolean
+flag, a positive or bounded word, and ordered or adjacent pairs. Only
+conditions seen during entry preconditions guide this inference.
+The candidate must be proved equivalent to the whole execution.
+
+The two published midpoint targets require their declared widths, the
+ordered domain **and** `Mean`. These names set a minimum claim in the
+consumer. They never select a proof. [Proof production](../oath/automation.blood)
+uses the expressions actually present. Changing the contract to admit
+only adjacent inputs cannot discharge the original claim. The separate
+`example.singleton` legitimately proves its smaller domain.
+
+## Both linked midpoints
+
+The [two Blood implementations](../examples/midpoint.blood) each link
+to one function with 14 blocks, 38 instructions, five branches and three
+contract traps. The observed paths explain the printed terms:
+
+| Blocks | Contribution |
+|---|---|
+| 0, 11 | Test `lo < hi`; a false result excludes the pair. |
+| 1 | Guard subtraction `hi - lo`, division by 2 and the final narrow addition. |
+| 2, 4, 5, 6, 7, 3, 8, 12 | Short-circuit the two interval tests. Both 5 → 3 and 7 → 3 are acyclic. A failed promise faults. |
+| 9, 10, 13 | Widen result, `lo` and `hi`; guard widened addition and division; compare the returned register with the widened average, then return or fault. |
+
+All five arithmetic guards are required even though the linked compiler
+marks the operations `NoWrap` or `NonZero`. A false inferred fact is an
+evaluator gap. A false checked guard can instead yield a concrete trap.
+
+For `w ≥ 2`, `all_widths` quantifies over bounded naturals `lo` and `hi`.
+The lower bound on `w` makes the literal divisor 2 representable. On the
+admitted path, `restore` gives `lo + sub(hi,lo) = hi`. The difference is
+positive; its floor half is smaller than the difference. Adding `lo` back
+therefore gives `lo ≤ m < hi`, so the narrow addition fits. `half_shift`
+and `translate_half` relate that value to the floor half of `lo + hi`.
+`half_sum` and `balanced` in [halves](../math/halves.proof) give
+`m + m ≤ lo + hi < m + m + 2`. The widened contract uses
+`sum_bound`, `double_width`, `capacity_power` and `capacity_mono`:
+
+```text
+lo + hi < 2^w + 2^w = 2^(w+1) ≤ 2^(w+w).
+```
+
+The proof uses symbolic capacities. It needs no multiplication primitive,
+unary machine maxima, index proof or per-input enumeration. Each entry
+proof applies the same general derivation at its concrete width. The kernel
+checks conversion to the separately generated entry statement. The
+`live_` proof uses `(0,1)`. With `N = 2^w` the number admitted is
+`N(N−1)/2`; the remainder of `N²` is excluded. The [reporter](../oath/report.blood)
+emits decimal strings so even the full `u32 × u32` count is lossless.
+
+| Entry | Total | Admitted | Excluded |
+|---|---:|---:|---:|
+| `example.midpoint` | 65,536 | 32,640 | 32,896 |
+| `example.midpoint_u32` | 18,446,744,073,709,551,616 | 9,223,372,034,707,292,160 | 9,223,372,039,002,259,456 |
+| `example.singleton` | 65,536 | 255 | 65,281 |
+
+## One bounded loop
+
+[`example.first`](../examples/first.blood) builds an immutable local array
+of eight Boolean arguments, then advances a `u64` cursor while
+`i < 8 && !xs[i]`. Its written promise is `result ≤ 8`. The independent
+`FirstHit` goal additionally requires every earlier flag to be false and,
+when the result is below 8, the flag at that position to be true. Stopping
+at 7 would pass the written promise on every input but miss this goal.
+
+The [scan translator](../oath/scan.blood) recognizes a single function
+with one to eight flags, no preconditions and a fixed preheader. It
+checks array construction in parameter order and initialization of the
+cursor to zero. At header entry it erases the other registers and slots.
+The array stays separate and immutable: projected writes, array drops,
+projected ownership drops and extra loop-carried state are refused.
+Every indexed read requires a guard on the **actual index**, including
+`.Proved` bounds. An explicit jump back to the header calls a continuation
+on the stored cursor; a branch directly to the header is unsupported.
+
+The consumer reconstructs the transparent `visit` function. `progress`
+must hold for arbitrary `xs : Nat → Bool` with the following invariant
+and measure:
+
+```text
+Skipped(n,xs,i) = i ≤ n ∧ (∀ j < i, xs(j) = False)
+measure(i)      = sub(n,i)
+```
+
+The continuation is available only for states satisfying the invariant
+and having strictly smaller measure. Each exit must establish `FirstHit`.
+`loop_total` proves termination by induction on a bound for the measure:
+`n + 1` visits suffice starting at zero, including the final exit. Running
+out of visits faults. `scan_total` instantiates this proof for the actual
+array. The all-false assignment witnesses a return of 8. This induction
+uses the existing core and its ordinary limits.
+
+## Failure and trust
+
+The [diagnostic search](../oath/observe.blood) probes concrete inputs.
+It can keep looking after an inconclusive scan visit or inferred guard.
+`OCV1` contains only a subject-bound input. To report `REFUTED`, Blood
+must reproduce the predicted trap kind, function and site within 100,000
+steps. A failed callee precondition records caller blame and the failed
+clause separately. A gap, budget refusal, unsupported input or rejected
+proof alone gives `UNKNOWN`.
+
+The formal judgment concerns the reconstructed terms. Source lowering,
+identity and contract matching, BIR path coverage, the unsigned representation
+and arithmetic rules, and the scan's preheader, immutable frame and index
+guards are trusted translation steps. See [validation and remaining
+assumptions](PROGRESS.md) and [measured costs](BENCHMARKS.md).
