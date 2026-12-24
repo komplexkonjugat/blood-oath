@@ -1,0 +1,201 @@
+/// Translate the linked execution into applications of the pinned library.
+/// The proof producer never participates in statement reconstruction.
+namespace oath
+
+struct Obligation {
+    domains: Vec<u32>
+    inputs: Vec<u32>
+    domain: u32
+    post: u32
+    run: u32
+}
+
+struct Goals {
+    tree: Tree
+    spec: oath.core.Module
+    general: Option<Obligation>
+    step: Option<u32>
+    entry: Obligation
+    live: Obligation
+    policy: Policy
+}
+
+// Where a pair of like words is widened to twice its width, the same
+// graph supports a stronger theorem for every w >= 2. At the concrete
+// instance keep the doubled width symbolic as add(w,w).
+@derive(Copy)
+priv struct Widths { narrow: u64, w: u32, double: u32 }
+
+priv fn Widths.term(ws: Widths, mut g: Tree, width: u64) -> u32 {
+    if ws.narrow != 0 && width == ws.narrow { return ws.w }
+    if ws.narrow != 0 && width == 2*ws.narrow { return ws.double }
+    g.num(width)
+}
+
+priv fn operation(mut g: Tree, t: Trace, ws: Widths, ids: Vec<u32>, op: compiler.BirBinOp, x: u64, y: u64)
+    -> u32 fails { Problem }
+{
+    let a = ids[x]
+    let b = ids[y]
+    match op {
+        .Lt => g.call("lt",[a,b])
+        .Le => g.call("le",[a,b])
+        .Gt => g.call("lt",[b,a])
+        .Ge => g.call("le",[b,a])
+        .Eq | .Ne => {
+            let eq = g.call(if t.values[x].width == 1 { "equal_bool" } else { "same" },[a,b])
+            if op is .Ne { g.call("neg",[eq]) } else { eq }
+        }
+        .IntAddChecked | .IntAddNoWrap => g.call("add",[a,b])
+        .IntSubChecked | .IntSubNoWrap => g.call("sub",[a,b])
+        .IntAddWrap | .IntSubWrap => {
+            let w = ws.term(mut g,t.values[x].width)
+            g.call(if op is .IntAddWrap { "wrap_add" } else { "wrap_sub" },[w,a,b])
+        }
+        .IntDivChecked | .IntDivNonZero => {
+            if t.values[y].expr is .Literal(2) { g.call("right_size",[a]) }
+            else { g.call("quotient",[a,b]) }
+        }
+        .IntRemChecked | .IntRemNonZero => g.call("remainder",[a,b])
+        _ => fail Problem { why: "unsupported scalar expression" }
+    }
+}
+
+priv fn guard_term(mut g: Tree, t: Trace, ws: Widths, ids: Vec<u32>, i: u64) -> u32 fails { Problem } {
+    let v = t.values[i]
+    if v.expr is .Read(index) {
+        let n = g.num(t.inputs)
+        return g.call("lt",[ids[index],n])
+    }
+    let .Binary { op, x, y } = v.expr else { fail Problem { why: "missing arithmetic operation" } }
+    match op {
+        .IntAddChecked | .IntAddNoWrap => {
+            let w = ws.term(mut g,v.width)
+            let bound = g.call("capacity",[w])
+            g.call("le",[ids[i],bound])
+        }
+        .IntSubChecked | .IntSubNoWrap => g.call("le",[ids[y],ids[x]])
+        .IntDivChecked | .IntDivNonZero | .IntRemChecked | .IntRemNonZero => {
+            let zero = g.num(0)
+            g.call("lt",[zero,ids[y]])
+        }
+        _ => fail Problem { why: "unsupported arithmetic guard" }
+    }
+}
+
+priv fn execution(mut g: Tree, t: Trace, ws: Widths, xs: Vec<u32>) -> u32 fails { Problem } {
+    let ids = xs.clone()
+    for i in t.inputs..t.values.len() {
+        let v = t.values[i]
+        let id = match v.expr {
+            .Input => fail Problem { why: "unexpected input expression" }
+            // scan_step binds xs, i and the continuation at levels 0,1,2.
+            .Cursor => g.var(1)
+            .Read(index) => { let array = g.var(0); g.app(array,ids[index]) }
+            .Literal(n) => if v.width == 1 { g.prim(if n == 1 { .True } else { .False }) } else { g.num(n) }
+            .Not(x) => if g.args(ids[x],"neg",1) is .Some(a) { a[0] } else { g.call("neg",[ids[x]]) }
+            .Extend(x) => ids[x]
+            .Binary { op, x, y } => operation(mut g,t,ws,ids,op,x,y)?
+        }
+        ids.push(id)
+    }
+    // Fold from leaves to root. Both branch subtrees include the entire
+    // remaining call stack. Only a *literal* branch can be cut here.
+    let n = t.events.len()
+    let runs = Vec.filled(n+1,g.call("fault",[]))
+    for j in 0..n {
+        let i = n-1-j
+        let next = runs[i+1]
+        runs[i] = match t.events[i] {
+            .Guard { result, .. } => {
+                let c = guard_term(mut g,t,ws,ids,result)?
+                g.call("guard",[c,next])
+            }
+            .Branch { condition, other } => {
+                if t.values[condition].expr is .Literal(b) { if b == 1 { next } else { runs[other] } }
+                else { g.call("branch",[ids[condition],next,runs[other]]) }
+            }
+            .Return(value) => {
+                let r = if t.result_width == 1 { g.call("bit",[ids[value]]) } else { ids[value] }
+                g.call("returned",[r])
+            }
+            .Continue(next_index) => { let k = g.var(2); g.app(k,ids[next_index]) }
+            .Trap { kind: .RequiresViolation, caller: .None, .. } => g.call("denied",[])
+            .Trap { .. } => g.call("fault",[])
+        }
+    }
+    runs[0]
+}
+
+@derive(Copy)
+priv enum Instance { General, Entry, Witness }
+
+priv fn obligation(mut g: Tree, t: Trace, pol: Policy, narrow: u64, kind: Instance)
+    -> Obligation fails { Problem }
+{
+    let nat = g.prim(.Nat)
+    let domains: Vec<u32> = []
+    let w = if kind is .General { g.var(0) } else { g.num(narrow) }
+    let ws = Widths { narrow, w, double: g.call("add",[w,w]) }
+    if kind is .General {
+        domains.push(nat)
+        let two = g.num(2)
+        domains.push(g.call("Le",[two,w]))
+    }
+    let xs: Vec<u32> = []
+    for i in 0..t.inputs {
+        let bits = t.values[i].width
+        if kind is .Witness || bits == 0 {
+            xs.push(if bits == 1 { g.prim(if pol.witness[i] == 1 { .True } else { .False }) } else { g.num(pol.witness[i]) })
+        } else {
+            xs.push(g.var(domains.len()))
+            domains.push(if bits == 1 { g.prim(.Bool) } else { nat })
+        }
+    }
+    if !(kind is .Witness) {
+        for i in 0..t.inputs {
+            if t.values[i].width < 8 { continue }
+            let size = ws.term(mut g,t.values[i].width)
+            domains.push(g.call("Fits",[size,xs[i]]))
+        }
+    }
+    if t.scan is .Some { return scan_instance(mut g,move domains,move xs) }
+    let (domain,post) = pol.predicates(mut g,xs)
+    let run = execution(mut g,t,ws,xs)?
+    Obligation { domains, inputs: xs, domain, post, run }
+}
+
+priv fn declare(mut g: Tree, mut m: oath.core.Module, name: str, o: Obligation, witness: bool) fails { Problem } {
+    let claim = if witness { g.call("Admitted",[o.domain,o.run]) } else { g.call("Correct",[o.domain,o.post,o.run]) }
+    let root = g.bind_all(o.domains,claim,true)
+    m.entries.push(oath.core.Declaration { name: name.clone(), statement: g.close(root)? })
+    g.register(name)
+}
+
+fn reconstruct(p: Program, t: Trace, move base: oath.core.Module) -> Goals fails { Problem } {
+    require_base(base,t)?
+    if t.values.any(|v| v.expr is .Literal(n) && n > 64) { fail Problem { why: "unsigned constant exceeds 64" } }
+    let pol = policy(p,t)?
+    let g = Tree {}
+    for d in base.entries { g.register(d.name) }
+    let narrow = 0u64
+    let general: Option<Obligation> = .None
+    let step: Option<u32> = if t.scan is .Some { .Some(scan_step(mut g,mut base,t)?) } else { .None }
+    if t.inputs == 2 && t.values[0].width >= 8 && t.values[0].width == t.values[1].width {
+        narrow = t.values[0].width
+    }
+    // Only the independent mean policy asks for a theorem at every width.
+    // Other functions may be safe only at their declared machine width.
+    if pol.mean {
+        let o = obligation(mut g,t,pol,narrow,.General)?
+        declare(mut g,mut base,"all_widths",o,false)?
+        general = .Some(move o)
+    }
+    let entry = obligation(mut g,t,pol,narrow,.Entry)?
+    let live = obligation(mut g,t,pol,narrow,.Witness)?
+    // Two labels carry all 256 subject bits, within the 64-byte label limit.
+    let key = p.key.hex()
+    declare(mut g,mut base,"entry_${key[0..32]}",entry,false)?
+    declare(mut g,mut base,"live_${key[32..64]}",live,true)?
+    Goals { tree: g, spec: base, general, step, entry, live, policy: pol }
+}

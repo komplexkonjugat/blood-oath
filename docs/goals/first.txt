@@ -1,0 +1,38 @@
+base OCS SHA-256 613e28947be352f768c29c728a5c022299f3f38fb87a6fe18a2875f12978839a
+
+visit:
+  ((Nat -> Bool) -> Step)
+  := fn (v0: (Nat -> Bool)) =>
+  fn (v1: Nat) =>
+  fn (v2: (Nat -> Run)) =>
+  branch(lt(v1,8),
+    guard(lt(v1,8),
+      branch(neg(v0(v1)),
+        guard(le(add(v1,1),capacity(u64_bits)),
+          v2(add(v1,1))),
+        branch(le(v1,8),
+          returned(v1),
+          fault))),
+    branch(le(v1,8),
+      returned(v1),
+      fault))
+
+progress:
+  forall (v0: (Nat -> Bool)) ->
+  Progress(Skipped(8,v0),sub(8),FirstHit(8,v0),visit(v0))
+
+entry_e46a6ab7210d8dbc55758dbd93a68186:
+  forall (v0: Bool) ->
+  forall (v1: Bool) ->
+  forall (v2: Bool) ->
+  forall (v3: Bool) ->
+  forall (v4: Bool) ->
+  forall (v5: Bool) ->
+  forall (v6: Bool) ->
+  forall (v7: Bool) ->
+  Correct(True,FirstHit(8,prepend(v0,prepend(v1,prepend(v2,prepend(v3,prepend(v4,prepend(v5,prepend(v6,prepend(v7,no_flags))))))))),
+    visits(visit(prepend(v0,prepend(v1,prepend(v2,prepend(v3,prepend(v4,prepend(v5,prepend(v6,prepend(v7,no_flags))))))))),9,0))
+
+live_7da740b474f4ed0c7b89b1447e40f89b:
+  Admitted(True,
+    visits(visit(prepend(False,prepend(False,prepend(False,prepend(False,prepend(False,prepend(False,prepend(False,prepend(False,no_flags))))))))),9,0))

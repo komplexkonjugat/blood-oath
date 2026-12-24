@@ -3,4 +3,6 @@ namespace example
 test "midpoint of a high interval" {
     assert midpoint(200, 250) == 225
     assert singleton(254, 255) == 254
+    assert midpoint_u32(4294967294, 4294967295) == 4294967294
+    assert midpoint_u32(2147483648, 2147483650) == 2147483649
 }

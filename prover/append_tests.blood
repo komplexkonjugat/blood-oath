@@ -23,9 +23,16 @@ priv fn length_claim(off_by_one: bool) -> oath.core.Terms {
 }
 
 test "append has length n + m for arbitrary lengths, never n + m + 1" {
-    let proof = append_term().encode()
-    oath.core.replay(length_claim(false), proof.view_of())?
-    assert (try oath.core.replay(length_claim(true), proof.view_of())) is .Err(.TypeMismatch)
+    for wrong in [false,true] {
+        let goal = oath.core.Declaration { name: "append", statement: length_claim(wrong) }
+        let m = oath.core.Module { entries: [goal] }
+        let proof = m.certificate([append_term()])?
+        let mismatch = try { let _ = oath.core.replay_module(m, proof.view_of())?; false } catch {
+            oath.core.Rejection { slot: 0, reason: .TypeMismatch } => true
+            _ => ?
+        }
+        assert mismatch == wrong
+    }
 }
 
 priv fn numbers(mut g: oath.core.Terms, nat: u32, ns: Vec<u32>, items: Vec<u32>) -> u32 {

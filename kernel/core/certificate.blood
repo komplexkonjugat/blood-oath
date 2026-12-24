@@ -84,7 +84,9 @@ pub fn decode_module(bytes: [u8]) -> Module fails { BadFrame } {
     m
 }
 
-pub fn replay_module(m: Module, bytes: [u8]) -> Usage fails { BadFrame, Rejection } {
+/// A decoded table is untrusted syntax. In particular the digest does not
+/// justify using any declaration as a checked prefix.
+pub fn decode_proofs(m: Module, bytes: [u8]) -> Vec<Terms> fails { BadFrame } {
     if bytes.len < 69 || bytes.len > MAX_FRAME { fail BadFrame { why: "invalid proof file size" } }
     let end = bytes.len - 32
     let payload = bytes[0..end]
@@ -108,5 +110,9 @@ pub fn replay_module(m: Module, bytes: [u8]) -> Usage fails { BadFrame, Rejectio
         for _i in 0..count { proofs.push(table(payload, mut r, mut remaining)?) }
         bind.finished(payload, r)?
     } catch { _ => fail BadFrame { why: "malformed evidence (expected OCP version 1)" } }
-    check_module(m, proofs)?
+    proofs
+}
+
+pub fn replay_module(m: Module, bytes: [u8]) -> Usage fails { BadFrame, Rejection } {
+    check_module(m, decode_proofs(m, bytes)?)?
 }

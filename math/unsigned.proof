@@ -1,0 +1,152 @@
+import capacity
+import halves
+
+// An unsigned word of width w represents a natural <= capacity(w).
+// capacity_power identifies the next natural with 2^w. Widening is the
+// identity on represented values. NoWrap has the same premise as Checked.
+def Fits(w: Nat, n: Nat) -> Type { Le(n,capacity(w)) }
+def twice(n: Nat) -> Nat { n + n }
+
+theorem wider(w: Nat, v: Nat, x: Nat, h: Fits(w,x), wv: Le(w,v)) -> Fits(v,x) {
+    le_trans(x,capacity(w),capacity(v),h,capacity_mono(w,v,wv))
+}
+theorem wide_sum(w: Nat, v: Nat, x: Nat, y: Nat, hx: Fits(w,x), hy: Fits(w,y),
+                 wv: Lt(w,v)) -> Fits(v,x+y) {
+    wider(Succ(w),v,x+y,raise(x+y,twice(capacity(w)),plus_mono(x,y,capacity(w),capacity(w),hx,hy)),wv)
+}
+theorem add_one(x: Nat) -> x+1 == Succ(x) {
+    trans(add_succ(x,0),cong(Succ,add_zero(x)))
+}
+theorem increment(x: Nat, n: Nat, h: Lt(x,n)) -> Le(x+1,n) {
+    rw(add_one(x),h)
+}
+
+// Truncated subtraction. A machine subtraction without wrapping must
+// separately establish that its right operand is at most its left operand.
+def remove(n: Nat) -> Nat -> Nat {
+    induction n {
+        Zero => fn(x) => x
+        Succ(_,ih) => fn(x) => induction x { Zero => 0 Succ(k,_) => ih(k) }
+    }
+}
+def sub(x: Nat, y: Nat) -> Nat { remove(y,x) }
+theorem restore(a: Nat) -> forall(b: Nat) -> Le(a,b) -> a + sub(b,a) == b {
+    induction a {
+        Zero => fn(_,_) => refl
+        Succ(i,ih) => fn(b) => induction b {
+            Zero => fn(h) => void(Succ(i)+sub(0,Succ(i)) == 0,h)
+            Succ(j,_) => fn(h) => cong(Succ,ih(j,h))
+        }
+    }
+}
+theorem sub_self(a: Nat) -> sub(a,a) == 0 {
+    induction a { Zero => refl Succ(_,ih) => ih }
+}
+theorem positive_difference(a: Nat) -> forall(b: Nat) -> Lt(a,b) -> Lt(0,sub(b,a)) {
+    induction a {
+        Zero => fn(_,h) => h
+        Succ(i,ih) => fn(b) => induction b {
+            Zero => fn(h) => void(Lt(0,sub(0,Succ(i))),h)
+            Succ(j,_) => fn(h) => ih(j,h)
+        }
+    }
+}
+
+// A sum of two represented words needs at most one subtraction of 2^w.
+// For a negative difference add the modulus before subtracting.
+def wrap_add(w: Nat, a: Nat, b: Nat) -> Nat {
+    Choose(Nat,le(a+b,capacity(w)),a+b,sub(a+b,pow2(w)))
+}
+def wrap_sub(w: Nat, a: Nat, b: Nat) -> Nat {
+    Choose(Nat,le(b,a),sub(a,b),sub(pow2(w)+a,b))
+}
+theorem wrap_next(w: Nat, x: Nat, hx: Fits(w,x), h: Fails(lt(x,capacity(w))))
+    -> Holds(same(wrap_add(w,x,1),0)) {
+    let c = capacity(w);
+    let last = le_antisym(x,c,hx,not_lt(x,c,h));
+    let sum = trans(add_one(x),cong(Succ,last));
+    let over: Fails(le(x+1,c)) = rw(sum,lt_irrefl(c));
+    let s = choose_no(Nat,le(x+1,c),x+1,sub(x+1,pow2(w)),over);
+    let zero: sub(x+1,pow2(w)) == 0 = rw(sum,capacity_power(w),sub_self(Succ(c)));
+    eq_same(wrap_add(w,x,1),0,trans(s,zero))
+}
+
+// The two half sizes sum to n and differ by at most one. Characterize
+// division by the literal 2 without computing on a machine-sized numeral.
+theorem floor_half(n: Nat) ->
+    And(Le(twice(right_size(n)),n),Lt(n,Succ(Succ(twice(right_size(n)))))) {
+    let a = left_size(n);
+    let b = right_size(n);
+    let low = plus_mono(b,b,a,b,fst(balanced(n)),le_refl(b));
+    let high = plus_mono(a,b,Succ(b),b,snd(balanced(n)),le_refl(b));
+    pair(rewrite(half_sum(n),Le(twice(b)),low),
+         rewrite(half_sum(n),fn(m) => Le(m,Succ(twice(b))),high))
+}
+theorem half_below(n: Nat) -> Lt(0,n) -> Lt(right_size(n),n) {
+    induction n {
+        Zero => fn(h) => void(Lt(right_size(0),0),h)
+        Succ(k,_) => fn(_) => rewrite(half_sum(k),Le(left_size(k)),le_add(left_size(k),right_size(k)))
+    }
+}
+theorem half_shift(a: Nat, n: Nat) -> a + right_size(n) == right_size(a+(a+n)) {
+    induction a {
+        Zero => refl
+        Succ(k,ih) => trans(cong(Succ,ih),cong(fn(t: Nat) => right_size(Succ(t)),symm(add_succ(k,k+n))))
+    }
+}
+theorem add_strict(a: Nat, b: Nat, c: Nat, h: Lt(b,c)) -> Lt(a+b,a+c) {
+    rewrite(add_succ(a,b),fn(n) => Le(n,a+c),add_mono(a,Succ(b),c,h))
+}
+theorem half_difference(a: Nat, b: Nat, h: Lt(a,b)) -> Lt(a+right_size(sub(b,a)),b) {
+    let n = sub(b,a);
+    let p = add_strict(a,right_size(n),n,half_below(n,positive_difference(a,b,h)));
+    rewrite(restore(a,b,weaken(a,b,h)),Lt(a+right_size(n)),p)
+}
+theorem translate_half(a: Nat, b: Nat, h: Le(a,b)) ->
+    Holds(same(a+right_size(sub(b,a)),right_size(a+b))) {
+    let t = cong(fn(x: Nat) => right_size(a+x),restore(a,b,h));
+    eq_same(a+right_size(sub(b,a)),right_size(a+b),trans(half_shift(a,sub(b,a)),t))
+}
+theorem adjacent_half(a: Nat, b: Nat, h: Le(a,b), one: Holds(same(sub(b,a),1))) ->
+    Holds(same(a,right_size(a+b))) {
+    let s = trans(cong(fn(n: Nat) => a+right_size(n),same_eq(sub(b,a),1,one)),add_zero(a));
+    rewrite(s,fn(n) => Holds(same(n,right_size(a+b))),translate_half(a,b,h))
+}
+
+// The quotient and remainder after one more unit of dividend. Division
+// and remainder, checked or inferred, both require a nonzero divisor.
+def advance(d: Nat, qr: And(Nat,Nat)) -> And(Nat,Nat) {
+    Choose(And(Nat,Nat),lt(Succ(snd(qr)),d),
+           pair(fst(qr),Succ(snd(qr))),pair(Succ(fst(qr)),0))
+}
+def divmod(n: Nat, d: Nat) -> And(Nat,Nat) {
+    induction n { Zero => pair(0,0) Succ(_,ih) => advance(d,ih) }
+}
+def quotient(n: Nat, d: Nat) -> Nat { fst(divmod(n,d)) }
+def remainder(n: Nat, d: Nat) -> Nat { snd(divmod(n,d)) }
+theorem quotient_le(n: Nat, d: Nat) -> Le(quotient(n,d),n) {
+    induction n {
+        Zero => refl
+        Succ(k,ih) => cases lt(Succ(remainder(k,d)),d) {
+            True(t) => rewrite(symm(choose_yes(And(Nat,Nat),lt(Succ(remainder(k,d)),d),
+                                  pair(quotient(k,d),Succ(remainder(k,d))),pair(Succ(quotient(k,d)),0),t)),
+                              fn(q) => Le(fst(q),Succ(k)),raise(quotient(k,d),k,ih))
+            False(f) => rewrite(symm(choose_no(And(Nat,Nat),lt(Succ(remainder(k,d)),d),
+                                   pair(quotient(k,d),Succ(remainder(k,d))),pair(Succ(quotient(k,d)),0),f)),
+                               fn(q) => Le(fst(q),Succ(k)),ih)
+        }
+    }
+}
+theorem remainder_lt(n: Nat, d: Nat, nz: Lt(0,d)) -> Lt(remainder(n,d),d) {
+    induction n {
+        Zero => nz
+        Succ(k,_) => cases lt(Succ(remainder(k,d)),d) {
+            True(t) => rewrite(symm(choose_yes(And(Nat,Nat),lt(Succ(remainder(k,d)),d),
+                                  pair(quotient(k,d),Succ(remainder(k,d))),pair(Succ(quotient(k,d)),0),t)),
+                              fn(q) => Lt(snd(q),d),t)
+            False(f) => rewrite(symm(choose_no(And(Nat,Nat),lt(Succ(remainder(k,d)),d),
+                                   pair(quotient(k,d),Succ(remainder(k,d))),pair(Succ(quotient(k,d)),0),f)),
+                               fn(q) => Lt(snd(q),d),nz)
+        }
+    }
+}

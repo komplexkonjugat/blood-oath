@@ -1,97 +1,76 @@
 # Checking evidence
 
-`oath_kernel` has no package dependencies or host capabilities. It exposes
-two kinds of judgment. `oath.kernel.check` checks a finite Boolean goal
-for the Blood verifier. `oath.core.check` checks a closed term against a
-dependent type; `oath.core.check_module` checks an ordered sequence of
-such judgments. In each case the **consumer supplies the goal**.
+`oath_kernel` contains only `oath.core` and has no package dependencies or
+host capabilities. **The consumer supplies the goal.** `check` checks one
+closed term against a type. `check_module` repeats the same declaration
+rule in order, starting with the fixed signature and an empty prefix.
+All positive CLI verdicts require this module check, including cache hits.
+Decision diagram search lives in a separate package outside the verifier's
+dependencies. Its [optional compiler](../prover/README.md) emits candidate
+core terms. A diagram verdict, an old `OATH1` file or a checksum cannot
+establish a judgment.
 
-## Finite goals
+## What the consumer checks
 
-A [circuit](circuit.blood) numbers `false` and `true` as 0 and 1, then its
-`n` input bits, then gates `ite(c, y, z)` in dependency order. A gate selects
-`y` when `c` is true and `z` otherwise. Two wires specify the judgment:
+For mathematics, the consumer supplies a proof source or an OCS file.
+Source replay uses declarations and transparent definitions, skipping
+theorem bodies. A standalone replay establishes precisely those statements.
 
-```text
-for every n-bit input x, safe(x) = true
-for the supplied n-bit witness w, normal(w) = true
-```
+For a Blood function, the consumer [links](../oath/link.blood) the selected
+source closure again, decodes its BIR, and [rebuilds](../oath/bridge.blood)
+the required suffix. The prefix is pinned by the SHA-256 of its full OCS,
+including the definitions. Two declaration labels bind the complete subject
+digest. [Replay](../oath/replay.blood) compares the whole expected OCS byte
+for byte and checks every definition and proof, including the prefix.
+The [source and BIR translation](../oath/trace.blood) is a separate trust
+assumption: the core checks terms and does not interpret BIR.
+See the [linked goals](../docs/BRIDGE.md) for the precise subject fields,
+the scalar and iteration prefix digests, and the complete generated terms.
 
-The [BIR model](../oath/model.blood) starts with every input at the entry
-block. Branches partition the current path. A checked operation removes
-faulting inputs from that path. A call continues only on paths returning
-from the callee. `normal` is the union of normal entry returns; `safe` is
-`normal` or a false entry precondition. A trap while computing a condition
-and a failed callee precondition both fall outside `safe`. The checker
-relies on this translation, including its coverage of paths and contracts.
+For each assignment in range, the [run](../math/run.proof) must return
+normally exactly when the specified domain holds, and be excluded exactly
+when it fails. Only an entry precondition can exclude an input. An arithmetic
+fault during a check, a failed promise or a failed callee precondition can
+do neither. [Correct](../math/bridge.proof) also constrains the actual
+returned value on admitted inputs. A separate `Admitted` theorem and
+agreement with Blood's evaluator on that witness guard against vacuity.
 
-### Decision diagrams
+The bridge represents unsigned words by bounded naturals. Checked and
+inferred addition, subtraction, division and remainder impose the same
+path-specific guards. Unsigned wrapping addition and subtraction use
+`wrap_add` and `wrap_sub`; wrapping multiplication and signed arithmetic
+are unsupported. The bridge checks both successors, the order and sites
+of contract failures and coverage at returns. It trusts Blood's lowering
+of the source expressions. Acyclic jumps to lower block numbers are
+allowed. Active recursive calls and all cycles outside the scan rule
+below are refused.
 
-The [checker](check.blood) uses a separate numbering for diagrams. Terminals
-0 and 1 have level `n`. Each subsequent row `fork(i, l, h)` has level `i < n`;
-it selects `l` on bit `i = 0` and `h` on bit `i = 1`. Children must be earlier
-rows at strictly greater levels. The first `n` forks are `fork(i, 0, 1)` in
-input order. These checks give every row a meaning independent of the prover.
+The [scan rule](../oath/scan.blood) requires a straight-line preheader
+that builds one immutable Boolean array from one to eight arguments in
+order and initializes a `u64` cursor to zero. At the header only that
+array and cursor survive. Each index projection, including `.Proved`,
+emits a guard against the array length. A jump to the header calls a
+continuation on the actual stored cursor. The consumer reconstructs a
+transparent `visit` and requires a [progress theorem](../math/iteration.proof)
+for arbitrary arrays. To use the continuation, prove both `Skipped`
+(the cursor is bounded and every earlier flag is false) and a strict
+decrease in `length − cursor`. Each exit must satisfy `FirstHit` and
+the linked promises. The entry uses at most `length + 1` visits; running
+out is a fault. This is ordinary natural-number induction in the core.
 
-Each proof step establishes `ite(c, y, z) = r` on diagrams for all inputs.
-The direct rules are:
+There are at most 64 input bits, 1,024 registers and slots per frame,
+32 active calls, 2,048 block visits and 65,536 scalar expressions.
+Reaching 128 pending alternatives at block entry exhausts the path budget.
+Unsigned literals greater than 64 are excluded from positive translation.
+The diagnostic evaluator can still check concrete failures on larger literals.
 
-```text
-ite(0, y, z) = z             ite(1, y, z) = y
-ite(c, y, y) = y             ite(c, 1, 0) = c
-```
-
-Otherwise split on the least level `i` among `c`, `y`, `z`. For each bit
-value, replace every operand at level `i` by its corresponding child and
-leave deeper operands unchanged. Both resulting triples must have earlier
-derivations. If their results are `l` and `h`, require `r = fork(i, l, h)`,
-or `r = l` when `l = h`. The two cases exhaust bit `i`. Induction on the
-steps therefore justifies every accepted equation. Duplicate left sides
-are refused.
-
-Evaluate the original gates in order by looking up these equations. Every
-gate needs a derivation and the `safe` result must be terminal 1. Evaluate
-`normal(w)` directly in the circuit as a separate check. To count normal
-inputs, assign sizes 0 and 1 to the terminals. At level `i`, sum each child's
-size multiplied by `2^(child level - i - 1)` for skipped bits. Multiply the
-root size by `2^(root level)` for the free prefix.
-
-The limits are 32 input bits, 65,536 gates, 200,000 forks and 200,000 steps.
-The [decoder](pack.blood) bounds both tables before reading their rows.
-
-### Blood evidence files
-
-[`OATH1`](../oath/evidence.blood) is five ASCII bytes, a 32-byte subject,
-one `bind.Pack` claim, and a 32-byte `blood.digest("oath.evidence.v1", …)`
-over all preceding bytes. The entire file must fit in 8 MiB. A claim is
-either `Total(forks, steps, witness)` or `Violation(input)`. The checksum
-detects damage. It carries no authority to establish the claim.
-
-[Replay](../oath/replay.blood) recompiles the selected function, rebuilds
-the [subject](../oath/link.blood) and reconstructs the circuit. Every
-contract trap in the decoded BIR must match the kind and source span of a
-declared clause, and every clause must have a matching trap. This check
-still relies on Blood lowering each condition and its control flow correctly.
-
-A positive claim also needs Blood's evaluator to return the modeled value
-on the witness. A negative claim needs an unsafe input and a matching trap kind,
-function and expression in Blood's evaluator. Any disagreement, unsupported
-operation, exhausted budget or rejected proof leaves the verdict unknown.
-
-The model admits at most 1,024 registers and slots together per function,
-32 active calls and 2,048 block visits across all symbolic paths. A frame
-with 128 other paths pending in its invocation exceeds the path budget.
-Loops and calls back into the active stack are unsupported. Rejoining a
-branch still leaves distinct states: a linear chain of diamonds can exhaust
-the visit budget exponentially quickly. Evaluator replay has its own
-100,000-step limit, including nested calls. An exhausted evaluator cannot
-confirm a counterexample or a normal-return witness.
-
-The reporting ABI accepts Boolean and unsigned scalar entry parameters.
-Unit can appear inside the linked computation. It has zero bits: equality
-is true and inequality is false. Both operand widths must agree and match
-the declared operand type. The counterexample binding format displays
-values as unsigned integers.
+`OCV1` is a [counterexample-only format](../oath/evidence.blood): four
+ASCII bytes, a 32-byte subject, a packed `Violation` with unsigned arguments
+and SHA-256 of the preceding bytes. The file is limited to 16 KiB. Replay
+requires the exact trap kind, function and site in Blood's evaluator,
+including caller blame for failed preconditions. Evaluator gaps and the
+100,000-step limit leave either kind of witness unconfirmed. Refusing
+a proof never establishes a counterexample.
 
 ## Closed dependent terms
 
@@ -209,15 +188,14 @@ a universe level escapes those judgments. After checking an argument, its
 original term enters substitution; the temporary type can also be dropped.
 No fuel is refunded. No inferred type is cached across binder contexts.
 
-### Term replay
+### Standalone term checking
 
-`oath.core.replay` takes a separate statement and a file containing ASCII
-`OCT`, byte `1`, and one `bind.Pack` vector of nodes. Each reference must
-point to an earlier node in its own table. The last node is the root.
+`oath.core.check` takes a statement table and a proof table in memory.
+Each reference must point to an earlier node in its own table. The last node is the root.
 Starting in the empty context, the checker verifies that the statement is
 a type, synthesizes the proof's type and checks conversion to the statement.
 
-Files are limited to 128 KiB. Each input table admits at most 8,192 nodes
+Each input table admits at most 8,192 nodes
 and universe levels 0 through 31. The combined table, including the
 signature and intermediate terms, admits 65,536 nodes. A depth limit of
 128 and 250,000 units of checking fuel bound traversal and reduction.
@@ -255,7 +233,6 @@ a checked prefix, a conversion cache or extra reduction rules.
   SHA-256 of all preceding OCP bytes.
 
 Each table is a vector of `Node` in [declaration order](core/terms.blood).
-Tags for the original OCT primitives are unchanged. OCT has no global prefix.
 OCS and OCP have independent decoders; trailing bytes, nonminimal integer
 encodings, unknown tags and excessive lengths fail. Labels are unique
 ASCII identifiers matching `[A-Za-z_][A-Za-z_0-9]{0,63}`; global references
@@ -277,3 +254,19 @@ allow out-of-range references, which the checker will reject. The signature
 plus a fully transparent prefix leaves over 24,576 arena nodes for scratch.
 One substitution into a shared term can nevertheless expand past that
 space. The arena limit then refuses conversion regardless of fuel.
+
+## Independent certification
+
+The [Lean model](../lean/README.md) proves confluence, typed preservation
+and consistency for the empty environment and each valid extension. An
+opaque slot has a checked witness for the consistency proof and remains
+stuck in conversion. [`checkModule_sound`](../lean/Oath/Module.lean)
+establishes that acceptance of bounded tables implies the ordered
+derivation above. It gives no completeness result on refusal.
+
+The compiled Lean checker reads the same OCS and OCP independently.
+[Kernel replay](../lean/KernelReplay.lean) also proves acceptance and
+derivability of ten concrete decoded modules by ordinary Lean kernel
+reduction. Byte decoding, the binding between those terms and the files,
+the Blood implementation, exact work accounting and BIR translation
+remain separate obligations.

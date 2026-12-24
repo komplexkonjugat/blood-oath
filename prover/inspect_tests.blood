@@ -1,48 +1,6 @@
-/// A proof of a Boolean circuit by Shannon expansion. No search, callbacks,
-/// ambient axioms or execution of the program under review.
-namespace oath.kernel
-
-pub const MAX_ROWS: u64 = 200000
-
-/// Diagrams have their own numbering: terminals 0 and 1, then these forks.
-/// The first `inputs` forks must be the projections of the input bits.
-@derive(Copy, Eq, Hash, bind.Pack)
-pub struct Fork { bit: u32, zero: u32, one: u32 }
-
-/// For every assignment, the indicated conditional on three diagrams
-/// has the same value as `result`. Premises must precede their conclusion.
-@derive(Copy, bind.Pack)
-pub struct Step { lhs: Ite, result: u32 }
-pub struct Proof { forks: Vec<Fork>, steps: Vec<Step>, witness: u64 }
-
-priv fn level(forks: Vec<Fork>, id: u32, inputs: u32) -> u32 {
-    if id < 2 { inputs } else { forks[id.to_u64() - 2].bit }
-}
-
-priv fn ordered(forks: Vec<Fork>, inputs: u32) -> bool {
-    if forks.len() < inputs.to_u64() || forks.len() > MAX_ROWS { return false }
-    for i in 0..forks.len() {
-        let f = forks[i]
-        if i < inputs.to_u64() && (f.bit != i.to_u32() || f.zero != 0 || f.one != 1) { return false }
-        if f.bit >= inputs || f.zero.to_u64() >= i + 2 || f.one.to_u64() >= i + 2 { return false }
-        if level(forks, f.zero, inputs) <= f.bit || level(forks, f.one, inputs) <= f.bit { return false }
-    }
-    true
-}
-
-priv fn restrict(forks: Vec<Fork>, id: u32, bit: u32, one: bool) -> u32 {
-    if id < 2 { return id }
-    let f = forks[id.to_u64() - 2]
-    if f.bit != bit { id } else if one { f.one } else { f.zero }
-}
-
-priv fn premise(forks: Vec<Fork>, g: Ite, bit: u32, one: bool) -> Ite {
-    Ite {
-        cond: restrict(forks, g.cond, bit, one)
-        yes: restrict(forks, g.yes, bit, one)
-        no: restrict(forks, g.no, bit, one)
-    }
-}
+/// Test oracle for Shannon expansion and model counting. This code is
+/// deliberately absent from the prover library and the executable.
+namespace oath.prover
 
 priv fn justified(forks: Vec<Fork>, earlier: Map<Ite, u32>, s: Step, inputs: u32) -> bool {
     let g = s.lhs
@@ -78,9 +36,7 @@ priv fn count(forks: Vec<Fork>, inputs: u32, root: u32) -> u64 {
     sizes[root.to_u64()] << level(forks, root, inputs).to_u64()
 }
 
-/// On acceptance, return the number of assignments reaching a normal return.
-/// The goal is supplied by the checker, never read from the proof.
-pub fn check(goal: Goal, proof: Proof) -> Option<u64> {
+fn inspect(goal: Goal, proof: Diagram) -> Option<u64> {
     let n = goal.circuit.inputs
     if !goal.valid() || !ordered(proof.forks, n) || proof.steps.len() > MAX_ROWS { return .None }
     let facts = Map.new<Ite, u32>()

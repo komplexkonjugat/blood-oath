@@ -3,7 +3,7 @@ name: Verify Blood Oath
 on:
   pull_request:
   push:
-    branches: [main, mathematical-foundations]
+    branches: [main, unified-core-lean]
   workflow_dispatch:
 
 permissions:
@@ -31,26 +31,22 @@ jobs:
           tar -xzf blood.tar.gz -C blood-toolchain
           echo "$RUNNER_TEMP/blood-toolchain" >> "$GITHUB_PATH"
           echo /usr/lib/llvm-21/bin >> "$GITHUB_PATH"
-      - name: Build release and replay the extracted distribution
+      - name: Build, replay, lint, test both engines and benchmark
+        run: blood run integration/verify.blood
+      - name: Verify the archive and both proof manifests
         run: |
-          blood --version
-          blood run integration/build.blood -- --dist
           cd build
           sha256sum -c blood-oath-*.tar.gz.sha256
           tar -xzf blood-oath-*.tar.gz blood-oath/proofs
           cd blood-oath
           diff -u ../../integration/proofs.sha256 proofs/SHA256SUMS
-          sha256sum -c ../../integration/proofs.sha256
-      - name: Lint
-        run: blood lint kernel proof proofcli prover oath integration --all-errors
-      - name: Pure tests on the Blood VM
-        run: blood test kernel proof prover --engine vm --timeout 120 --all-errors
-      - name: All native suites including independent replay and counterexamples
-        run: blood test kernel proof proofcli prover oath integration --engine native --timeout 240 --all-errors
-      - name: Check proof sizes, fuel and arena usage
+          diff -r ../bin/proofs proofs
+          sha256sum -c proofs/SHA256SUMS proofs/LINKED.sha256
+      - name: Summarize proof and replay costs
         run: |
-          blood run integration/bench.blood
           cat build/bench.md >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          cat build/replay.md >> "$GITHUB_STEP_SUMMARY"
       - name: Save benchmark observations
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
@@ -58,4 +54,7 @@ jobs:
           path: |
             build/bench.md
             build/bench.jsonl
+            build/replay.md
+            build/replay.jsonl
+            build/goals/
           if-no-files-found: error

@@ -1,0 +1,109 @@
+/// The one supported loop frame: a local immutable array made from all
+/// Boolean arguments, in order, and a u64 cursor initially zero. All other
+/// registers and slots must be defined afresh on every visit to the header.
+namespace oath
+
+@derive(Copy)
+struct Scan { header: u32, array: u32, elem: u32, cursor: u32 }
+
+priv fn scan_type(m: compiler.BirModule) -> Option<u32> {
+    if m.functions.len() != 1 { return .None }
+    for local in m.functions[0].function.slots {
+        if m.types.get_cloned(local.ty.to_u64()) is .Some(.Array { .. }) { return .Some(local.ty) }
+    }
+    .None
+}
+
+fn Trace.start_scan(mut t: Trace, p: Program, mut f: Frame, ty: u32) fails { Problem } {
+    let m = p.module
+    let entry = m.functions[0].function
+    let b = entry.blocks[0]
+    let n = t.inputs
+    let bad = Problem { why: "expected an immutable Boolean array in argument order and a zero u64 cursor" }
+    let .Array { elem, len } = m.types[ty.to_u64()] else { fail bad }
+    if n == 0 || n > 8 || len.to_u64() != n || width(m,elem)? != 1 || t.result_width != 64 ||
+       t.values.any(|v| v.width != 1) || p.sources[0].checks.any(|c| !c.promise) ||
+       b.insts.len() != n+4 { fail bad }
+    let .Jump { target } = b.term else { fail bad }
+    if target == 0 { fail bad }
+    for j in 0..n {
+        if !(b.insts[j].op is .LoadPlace { .. }) { fail bad }
+        t.instruction(m,mut f,b.insts[j])?
+    }
+    let .MakeTuple { dst, ty: built, elems } = b.insts[n].op else { fail bad }
+    if built != ty || entry.reg_types.get_cloned(dst.to_u64()) != .Some(ty) || elems.len() != n { fail bad }
+    for j in 0..n { if read(f.regs,elems[j])? != j { fail bad } }
+    let .StorePlace { place, src } = b.insts[n+1].op else { fail bad }
+    let array = slot(place)?
+    if src != dst || array.to_u64() >= entry.slots.len() || entry.slots[array.to_u64()].ty != ty { fail bad }
+    if !(b.insts[n+2].op is .Const { value: .Scalar { scalar: .U64, bits: 0 }, .. }) { fail bad }
+    let .StorePlace { place: index, .. } = b.insts[n+3].op else { fail bad }
+    t.instruction(m,mut f,b.insts[n+2])?
+    t.instruction(m,mut f,b.insts[n+3])?
+    let cursor = slot(index)?
+    let init = read(f.slots,cursor)?
+    if t.values[init].width != 64 || !(t.values[init].expr is .Literal(0)) { fail bad }
+    f.regs = Vec.filled(entry.reg_types.len(),Option<u64>.None)
+    f.slots = Vec.filled(entry.slots.len(),Option<u64>.None)
+    f.slots[cursor.to_u64()] = .Some(t.values.len())
+    t.values.push(Scalar { width: 64, expr: .Cursor })
+    t.scan = .Some(Scan { header: target, array, elem, cursor })
+    f.active.push(0)
+    f.block = target
+}
+
+fn Trace.indexed(mut t: Trace, f: Frame, place: compiler.BirPlace, site: Site) -> Scalar fails { Problem } {
+    let bad = Problem { why: "unsupported place projection" }
+    let s = t.scan ?? fail bad
+    if place.root != s.array || place.projections.len() != 1 { fail bad }
+    let .Index { index, elem_ty, bounds } = place.projections[0] else { fail bad }
+    let i = read(f.regs,index)?
+    if elem_ty != s.elem || t.values[i].width != 64 || bounds is .IndexMax { .. } { fail bad }
+    let trap: Option<compiler.BirTrapKind> = if bounds is .Checked { .Some(.BoundsCheck) } else { .None }
+    t.events.push(.Guard { result: t.values.len(), site, trap })
+    Scalar { width: 1, expr: .Read(i) }
+}
+
+/// Reconstruct the step once as a transparent definition over an arbitrary
+/// array function. Progress is an independent, mandatory theorem: a bounded
+/// evaluation on just the concrete inputs cannot discharge this obligation.
+priv fn scan_step(mut g: Tree, mut m: oath.core.Module, t: Trace) -> u32 fails { Problem } {
+    let nat = g.prim(.Nat)
+    let bool_ty = g.prim(.Bool)
+    let run = g.call("Run",[])
+    let array = g.bind_all([nat],bool_ty,true)
+    let cont = g.bind_all([nat],run,true)
+    let xs = g.var(0)
+    // The preheader erased the individual parameters. Only xs is in scope.
+    let bits = g.call("u64_bits",[])
+    let words = Widths { narrow: 64, w: bits, double: g.call("add",[bits,bits]) }
+    let body = execution(mut g,t,words,Vec.filled(t.inputs,xs))?
+    let step = g.call("Step",[])
+    let ty = g.bind_all([array],step,true)
+    let def = g.bind_all([array,nat,cont],body,false)
+    m.entries.push(oath.core.Declaration { name: "visit", statement: g.close(ty)?, definition: .Some(g.close(def)?) })
+    g.register("visit")
+    let n = g.num(t.inputs)
+    let inv = g.call("Skipped",[n,xs])
+    let rank = g.call("sub",[n])
+    let post = g.call("FirstHit",[n,xs])
+    let visit = g.call("visit",[xs])
+    let progress = g.call("Progress",[inv,rank,post,visit])
+    let claim = g.bind_all([array],progress,true)
+    m.entries.push(oath.core.Declaration { name: "progress", statement: g.close(claim)? })
+    g.register("progress")
+    body
+}
+
+priv fn scan_instance(mut g: Tree, move domains: Vec<u32>, move inputs: Vec<u32>) -> Obligation {
+    let n = g.num(inputs.len())
+    let xs = g.call("no_flags",[])
+    for j in 0..inputs.len() { xs = g.call("prepend",[inputs[inputs.len()-1-j],xs]) }
+    let domain = g.prim(.True)
+    let post = g.call("FirstHit",[n,xs])
+    let visit = g.call("visit",[xs])
+    let fuel = g.num(inputs.len()+1)
+    let zero = g.num(0)
+    let run = g.call("visits",[visit,fuel,zero])
+    Obligation { domains, inputs, domain, post, run }
+}

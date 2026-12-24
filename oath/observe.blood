@@ -1,0 +1,127 @@
+/// Concrete interpretation for diagnostics and the non-vacuity cross-check.
+/// A candidate fault still needs Blood's own evaluator to confirm it.
+namespace oath
+
+@derive(Copy)
+enum Outcome {
+    Normal(u64)
+    Continue(u64)
+    Excluded
+    Fault { kind: Option<compiler.BirTrapKind>, site: Site, caller: Option<Site> = .None }
+}
+
+priv fn flag(b: bool) -> u64 { if b { 1 } else { 0 } }
+
+fn compute(op: compiler.BirBinOp, a: u64, b: u64, w: u64) -> (u64,bool) fails { Problem } {
+    let mask = maximum(w)
+    match op {
+        .Eq => (flag(a == b),true)
+        .Ne => (flag(a != b),true)
+        .Lt => (flag(a < b),true)
+        .Le => (flag(a <= b),true)
+        .Gt => (flag(a > b),true)
+        .Ge => (flag(a >= b),true)
+        .IntAddWrap | .IntAddChecked | .IntAddNoWrap =>
+            (a.wrapping_add(b) & mask,op is .IntAddWrap || a <= mask-b)
+        .IntSubWrap | .IntSubChecked | .IntSubNoWrap =>
+            (a.wrapping_sub(b) & mask,op is .IntSubWrap || a >= b)
+        .IntDivChecked | .IntDivNonZero => (if b == 0 { 0u64 } else { a/b },b != 0)
+        .IntRemChecked | .IntRemNonZero => (if b == 0 { 0u64 } else { a%b },b != 0)
+        _ => fail Problem { why: "unsupported arithmetic observation" }
+    }
+}
+
+fn Trace.observe(t: Trace, input: Vec<u64>) -> Outcome fails { Problem } {
+    t.bounded(input)? ?? fail Problem { why: "scan exceeded its visit bound" }
+}
+
+// A visit bound applies to this input alone. Keep malformed observations
+// distinct from inconclusive trials so search can continue after the latter.
+priv fn Trace.bounded(t: Trace, input: Vec<u64>) -> Option<Outcome> fails { Problem } {
+    if input.len() != t.inputs { fail Problem { why: "wrong witness arity" } }
+    for i in 0..t.inputs {
+        if input[i] > maximum(t.values[i].width) { fail Problem { why: "witness out of range" } }
+    }
+    let cursor = 0u64
+    for _i in 0..(t.inputs+1) {
+        let outcome = t.visit(input,cursor)?
+        if outcome is .Continue(next) { cursor = next } else { return .Some(outcome) }
+    }
+    .None
+}
+
+priv fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64) -> Outcome fails { Problem } {
+    let vs = input.clone()
+    let ok = Vec.filled(t.inputs,true)
+    for i in t.inputs..t.values.len() {
+        let (v,valid) = match t.values[i].expr {
+            .Input => fail Problem { why: "unexpected input" }
+            .Cursor => (cursor,true)
+            .Read(i) => if vs[i] < input.len() { (input[vs[i]],true) } else { (0u64,false) }
+            .Literal(n) => (n,true)
+            .Extend(x) => (vs[x],true)
+            .Not(x) => (1u64-vs[x],true)
+            .Binary { op, x, y } => compute(op,vs[x],vs[y],t.values[x].width)?
+        }
+        vs.push(v)
+        ok.push(valid)
+    }
+    let at = 0u64
+    while at < t.events.len() {
+        let event = t.events[at]
+        at += 1
+        match event {
+            .Guard { result, site, trap } => if !ok[result] { return .Fault { kind: trap, site } }
+            .Branch { condition, other } => if vs[condition] == 0 { at = other }
+            .Return(value) => return .Normal(vs[value])
+            .Continue(next) => return .Continue(vs[next])
+            .Trap { kind: .RequiresViolation, caller: .None, .. } => return .Excluded
+            .Trap { kind, site, caller } => return .Fault { kind: .Some(kind), site, caller }
+        }
+    }
+    fail Problem { why: "execution has no outcome" }
+}
+
+/// Probe corners and literal neighbors. Failure to find a counterexample
+/// never authorizes a positive result.
+fn examples(t: Trace, limit: u64) -> Option<Vec<u64>> fails { Problem } {
+    let choices: Vec<Vec<u64>> = []
+    let total = 1u64
+    for i in 0..t.inputs {
+        let hi = maximum(t.values[i].width)
+        let xs: Vec<u64> = [0]
+        if hi > 0 { xs.push(1) }
+        if hi > 1 {
+            for n in [2u64,3u64,hi-1,hi,hi/2,hi/2+1,hi/2+3] { xs.push(n) }
+            for v in t.values {
+                if xs.len() >= 64 { break }
+                if v.expr is .Literal(n) && n <= hi && !xs.contains(n) {
+                    xs.push(n)
+                    if n > 0 { xs.push(n-1) }
+                    if n < hi { xs.push(n+1) }
+                }
+            }
+        }
+        total *= xs.len()
+        if total > limit { total = limit }
+        choices.push(move xs)
+    }
+    let visits = if t.scan is .Some { t.inputs+1 } else { 1u64 }
+    let cap = 2000000u64 / ((t.values.len()+1)*visits)
+    let trials = if total > cap { cap } else { total }
+    let gap: Option<Site> = .None
+    for k in 0..trials {
+        let index = k
+        let args: Vec<u64> = []
+        for xs in choices {
+            args.push(xs[index % xs.len()])
+            index /= xs.len()
+        }
+        if t.bounded(args)? is .Some(.Fault { kind, site, .. }) {
+            if kind is .Some { return .Some(move args) }
+            if gap is .None { gap = .Some(site) }
+        }
+    }
+    if gap is .Some { fail Problem { why: "compiler-inferred guard is false", site: gap } }
+    .None
+}

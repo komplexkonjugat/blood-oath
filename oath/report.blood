@@ -3,8 +3,28 @@ namespace oath
 @derive(std.Json)
 struct Contract { function: str, clauses: Vec<str> }
 
-@derive(Copy, std.Json)
-struct Statistics { admitted: u64, total: u64, steps: u64 }
+@derive(std.Json)
+struct Statistics { admitted: str, excluded: str, total: str, nodes: u64, fuel: u64, peak_nodes: u64, ocs: u64, ocp: u64 }
+
+// Report cardinalities only after checking both Total and Admitted.
+// The two pair policies have equal operand widths, hence w <= 32.
+fn Policy.counts(pol: Policy, t: Trace) -> (str,str,str) {
+    let total = if t.bits == 64 { "18446744073709551616" } else { "${1u64 << t.bits}" }
+    let admitted = match pol.domain {
+        .All => return (total.clone(),"0",total)
+        .Ordered => {
+            let last = maximum(t.values[0].width)
+            ((last + 1) / 2) * last
+        }
+        .Adjacent => maximum(t.values[0].width)
+        .Flag { .. } => 1u64 << (t.bits - 1)
+        .Positive(i) => maximum(t.values[i].width) << (t.bits - t.values[i].width)
+        .Below { input, limit } => limit << (t.bits - t.values[input].width)
+    }
+    // Every nonempty proper domain has at most 2^64-1 exclusions.
+    let excluded = maximum(t.bits) - (admitted - 1)
+    ("$admitted","$excluded",total)
+}
 
 @derive(std.Json)
 struct Report {
@@ -18,6 +38,8 @@ struct Report {
     model: str = MODEL
     checker: str = CHECKER
     evidence_format: str = FORMAT
+    arithmetic_base: str = BASE_SHA256
+    iteration_base: str = SCAN_SHA256
     platform: str = ""
     std_store: str = ""
     bir_version: u8 = compiler.WIRE_VERSION
@@ -26,6 +48,7 @@ struct Report {
     contracts: Vec<Contract> = []
     subject: str = ""
     evidence: str = ""
+    goals: str = ""
     cached: bool = false
     reason: str = ""
     unknown_at: Option<Location> = .None
@@ -46,12 +69,13 @@ fn Report.identify(mut r: Report, p: Program) {
 
 fn Report.accept(mut r: Report, move result: Verdict) {
     match move result {
-        .Proved { admitted, total, steps } => {
+        .Proved { admitted, excluded, total, usage, nodes, ocs, ocp } => {
             r.verdict = "PROVED"
-            r.proof = .Some(Statistics { admitted, total, steps })
+            r.proof = .Some(Statistics { admitted, excluded, total, fuel: usage.fuel, peak_nodes: usage.peak_nodes, nodes, ocs, ocp })
         }
         .Refuted(v) => {
             r.verdict = "REFUTED"
+            r.evidence_format = VIOLATION
             r.counterexample = .Some(move v)
         }
     }
@@ -73,7 +97,8 @@ fn Report.render(r: Report) -> str {
     let out = "${r.verdict}  $label\n"
     let model = if r.platform == "" { r.model } else { "${r.model} ${r.platform}" }
     out = "$out  verifier    Blood Oath ${r.oath_version}\n  compiler    Blood ${r.blood_version} (${r.blood_revision})\n  model       $model\n"
-    out = "$out  checker     ${r.checker} (${r.evidence_format})\n  axioms      none\n"
+    if r.counterexample is .Some { out = "$out  evaluator   blood.eval (${r.evidence_format})\n" }
+    else { out = "$out  checker     ${r.checker} (${r.evidence_format})\n  axioms      none\n" }
     if r.bir != "" { out = "$out  BIR v${r.bir_version}     ${r.bir}\n" }
     if r.std_store != "" { out = "$out  std-store   ${r.std_store}\n" }
     if r.subject != "" { out = "$out  subject     ${r.subject}\n" }
@@ -83,7 +108,8 @@ fn Report.render(r: Report) -> str {
         for clause in contract.clauses { out = "$out              $clause\n" }
     }
     if r.proof is .Some(p) {
-        out = "$out  proof       ${p.steps} steps checked; ${p.admitted} of ${p.total} inputs admitted\n"
+        out = "$out  proof       ${p.admitted} of ${p.total} inputs admitted; ${p.excluded} excluded\n"
+        out = "$out  core        ${p.nodes} nodes, ${p.fuel} fuel, ${p.peak_nodes} peak; ${p.ocs} OCS / ${p.ocp} OCP bytes\n"
     }
     if r.counterexample is .Some(v) {
         let args: Vec<str> = ["${a.name} = ${a.value}" for a in v.input]
@@ -95,5 +121,6 @@ fn Report.render(r: Report) -> str {
     if r.unknown_at is .Some(loc) { out = "$out  at          ${loc.render(r.file)}\n" }
     if r.cached { out = "$out  cache       replayed\n" }
     if r.evidence != "" { out = "$out  evidence    ${r.evidence}\n" }
+    if r.goals != "" { out = "$out\n${r.goals}" }
     out
 }

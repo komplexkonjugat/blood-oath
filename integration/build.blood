@@ -12,14 +12,16 @@ const OUTPUT: str = "build/bin"
 
 // Include only reviewed files. A user's local proof experiments and any
 // preexisting certificates in the checkout must stay out of an archive.
-const ROOTS: [str; 12] = [
+const ROOTS: [str; 18] = [
     "foundations", "paths", "sorting", "ties", "search", "access", "probes", "index",
-    "examples", "counter_sorts", "counter_search", "counter_index"
+    "examples", "counter_sorts", "counter_search", "counter_index",
+    "halves", "unsigned", "execution", "bridge", "flags", "iteration"
 ]
-const LIBRARY: [str; 15] = [
-    "binary", "boundary", "carry", "height", "insertion", "linear", "logic", "merge",
-    "mergesort", "midpoint", "order", "permutation", "sequences", "slice", "unique"
+const LIBRARY: [str; 18] = [
+    "addition", "binary", "boundary", "capacity", "carry", "height", "insertion", "linear", "logic", "merge",
+    "mergesort", "midpoint", "order", "permutation", "run", "sequences", "slice", "unique"
 ]
+const LINKED: [str; 3] = ["midpoint", "midpoint_u32", "first"]
 
 struct Error { message: str }
 
@@ -60,7 +62,8 @@ fn prepare(stage: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fail
     let tarball = "$stage/blood.tar.gz"
     if !std.sys.Fs.exists(ARCHIVE)? {
         std.sys.Stdio.write_out("Downloading Blood $RELEASE source…\n")?
-        let _ = run("curl", ["-fsSL", "--output", tarball.clone(), SOURCE])?
+        let _ = run("curl", ["--proto", "=https", "-fsSL", "--retry", "3", "--max-time", "600",
+                             "--output", tarball.clone(), SOURCE])?
     }
     let path = if std.sys.Fs.exists(ARCHIVE)? { ARCHIVE } else { tarball.clone() }
     let bytes = std.sys.Fs.read_regular_bounded(path, 64 * 1024 * 1024)?
@@ -86,41 +89,47 @@ fn prepare(stage: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fail
 }
 
 /// Use the versions and target reported by the binary that proved the example.
-fn archive_name(json: str) -> str fails { Error } {
+fn archive_name(json: str, target: str) -> str fails { Error } {
     try {
         let report = std.json.Value.parse(json)?
         let version = report.get("oath_version")?.as_str() ?? ""
         let platform = report.get("platform")?.as_str() ?? ""
         let name = "blood-oath-$version-blood-$RELEASE-$platform.tar.gz"
+        let (admitted,excluded,total) = match target {
+            "midpoint" => ("32640","32896","65536")
+            "midpoint_u32" => ("9223372034707292160","9223372039002259456","18446744073709551616")
+            "first" => ("256","0","256")
+            _ => fail Error { message: "unexpected linked target" }
+        }
         if report.get("verdict")?.as_str() != .Some("PROVED") ||
-           report.get("target")?.as_str() != .Some("example.midpoint") ||
+           report.get("target")?.as_str() != .Some("example.$target") ||
            report.get("blood_version")?.as_str() != .Some(RELEASE) ||
-           report.get("proof")?.get("admitted")?.as_u64() != .Some(32640u64) ||
-           report.get("proof")?.get("total")?.as_u64() != .Some(65536u64) ||
+           report.get("checker")?.as_str() != .Some("oath.core") ||
+           report.get("proof")?.get("admitted")?.as_str() != .Some(admitted) ||
+           report.get("proof")?.get("excluded")?.as_str() != .Some(excluded) ||
+           report.get("proof")?.get("total")?.as_str() != .Some(total) ||
            version == "" || platform == "" || name.contains("/") || name.contains("\\") {
-            fail Error { message: "unexpected midpoint verification report" }
+            fail Error { message: "unexpected $target verification report" }
         }
         name
-    } catch { _ => fail Error { message: "unexpected midpoint verification report" } }
+    } catch { _ => fail Error { message: "unexpected $target verification report" } }
 }
 
-/// Exercise the store beside this copy of the verifier. An empty override
-/// disables discovery, so omit the key entirely. Keep Blood's profiling
-/// channel private to the parent as with the default child environment.
+/// Exercise the store beside this copy of the verifier. Leave no other
+/// compiler or proof tool on PATH and omit the host store override.
 fn bundled_command(root: str, move args: Vec<str>) -> std.sys.Command
-    needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError }
+    needs { std.sys.Fs } fails { std.sys.IoError }
 {
     let cmd = std.sys.command(std.sys.Fs.resolve("$root/bin/blood-oath")?)
     std.sys.in_dir(mut cmd, root)
     cmd.args = move args
-    cmd.env = .Some(["$key=$value" for (key, value) in std.sys.Env.vars()
-        if !std.text.eq_ignore_ascii_case(key, "BLOOD_STD_STORE") && !key.starts_with("BLOOD_PROFILE_")])
+    cmd.env = .Some(["PATH=/nonexistent"])
     cmd
 }
 
-priv fn proof_sums(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn proof_sums(root: str, names: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let sums = ""
-    for name in ROOTS {
+    for name in names {
         for suffix in ["ocs", "ocp"] {
             let path = "proofs/$name.$suffix"
             let bytes = std.sys.Fs.read_regular_bounded("$root/$path", 524288)?
@@ -131,7 +140,7 @@ priv fn proof_sums(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoErro
     sums
 }
 
-priv fn package_math(root: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
+priv fn package_math(root: str) needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
     std.sys.Fs.make_dir_all("$root/math/rejected")?
     std.sys.Fs.make_dir_all("$root/proofs")?
     let files: Vec<str> = [name.clone() for name in LIBRARY]
@@ -148,12 +157,12 @@ priv fn package_math(root: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process
         let _ = checked(bundled_command(root, ["proof", "export", source.clone(), "--out", "proofs/$name.ocs"])?)?
         let _ = checked(bundled_command(root, ["proof", "certify", source.clone(), "--out", "proofs/$name.ocp"])?)?
     }
-    std.sys.Fs.write_atomic("$root/proofs/SHA256SUMS", proof_sums(root)?)?
+    std.sys.Fs.write_atomic("$root/proofs/SHA256SUMS", proof_sums(root,ROOTS)?)?
 }
 
-priv fn replay_math(root: str, expected: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
+priv fn replay_math(root: str, expected: str) needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
     let sums = std.sys.Fs.read_regular_bounded("$root/proofs/SHA256SUMS", 4096)?
-    if !std.bytes.eq(sums.view_of(), expected) || proof_sums(root)? != expected {
+    if !std.bytes.eq(sums.view_of(), expected) || proof_sums(root,ROOTS)? != expected {
         fail Error { message: "unpacked mathematics differs from the packaged proof files" }
     }
     for name in ROOTS {
@@ -166,35 +175,72 @@ priv fn replay_math(root: str, expected: str) needs { std.sys.Env, std.sys.Fs, s
     }
 }
 
+/// GNU tar can omit builder identity, filesystem order and build times.
+/// Preserve executable and read-only files, including the sealed store.
+fn create_archive(stage: str, path: str) needs { std.sys.Process } fails { Error } {
+    let args: Vec<str> = if (run("tar", ["--version"]) ?? "").contains("GNU tar") {
+        ["--sort=name", "--format=gnu", "--mtime=@0", "--numeric-owner",
+         "--owner=0", "--group=0", "--mode=go+rX,go-w", "-I", "gzip -n", "-cf"]
+    } else { ["-czf"] }
+    args.append_move([path.clone(), "-C", stage.clone(), "blood-oath"])
+    let _ = run("tar", move args)?
+}
+
 /// Ship the source and a proof that a recipient can check offline. Replay
 /// from the extracted archive to catch missing files and location dependence.
-fn bundle(stage: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
+fn bundle(stage: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
     let root = "$stage/blood-oath"
     std.sys.Fs.make_dir_all("$root/examples")?
-    for file in ["package.blood", "midpoint.blood", "midpoint_tests.blood"] {
+    for file in ["package.blood", "midpoint.blood", "midpoint_tests.blood", "first.blood"] {
         std.sys.Fs.write("$root/examples/$file", std.sys.Fs.read("examples/$file")?)?
     }
-    let prove = bundled_command(root, ["prove", "examples", "example.midpoint", "--out", "midpoint.oath", "--json"])?
-    let report = checked(prove)?
-    let name = archive_name(report)?
-    std.sys.Fs.write_atomic("$root/midpoint.json", report)?
     package_math(root)?
+    let name = ""
+    for t in LINKED {
+        let prove = bundled_command(root, ["prove", "examples", "example.$t", "--out", "proofs/$t.ocp", "--json"])?
+        let report = checked(prove)?
+        let archive = archive_name(report,t)?
+        if name != "" && name != archive { fail Error { message: "inconsistent verifier reports" } }
+        name = move archive
+        std.sys.Fs.write_atomic("$root/$t.json", report)?
+    }
+    // Linked subjects bind this exact compiler image and library. Keep their
+    // checksums separate from the machine-independent mathematical pairs.
+    let linked = proof_sums(root,LINKED)?
+    std.sys.Fs.write_atomic("$root/proofs/LINKED.sha256",linked)?
     let path = "$stage/$name"
-    let _ = run("tar", ["-czf", path.clone(), "-C", stage.clone(), "blood-oath"])?
+    create_archive(stage, path)?
     let copy = "$stage/unpacked"
     std.sys.Fs.make_dir_all(copy)?
     let _ = run("tar", ["-xzf", path.clone(), "-C", copy.clone()])?
-    let replay = bundled_command("$copy/blood-oath", ["replay", "examples", "example.midpoint", "midpoint.oath", "--json"])?
-    let replayed = checked(replay)?
-    if replayed != report { fail Error { message: "the unpacked verifier disagrees with the original proof report" } }
-    replay_math("$copy/blood-oath", proof_sums(root)?)?
+    let unpacked = "$copy/blood-oath"
+    let sums = std.sys.Fs.read_regular_bounded("$unpacked/proofs/LINKED.sha256",4096)?
+    if proof_sums(unpacked,LINKED)? != linked || !std.bytes.eq(sums.view_of(),linked) {
+        fail Error { message: "unpacked linked proof files differ from original" }
+    }
+    for t in LINKED {
+        let replay = bundled_command(unpacked, ["replay", "examples", "example.$t", "proofs/$t.ocp", "--json"])?
+        let report = std.sys.Fs.read_regular_bounded("$root/$t.json",65536)?
+        let copy_report = std.sys.Fs.read_regular_bounded("$unpacked/$t.json",65536)?
+        if !std.bytes.eq(report.view_of(),checked(replay)?) || !std.bytes.eq(copy_report.view_of(),report.view_of()) {
+            fail Error { message: "the unpacked verifier disagrees with the original $t proof report" }
+        }
+        let raw = bundled_command(unpacked, ["proof","replay","proofs/$t.ocs","proofs/$t.ocp"])?
+        let _ = checked(raw)?
+    }
+    let expected = proof_sums(root,ROOTS)?
+    let pinned = std.sys.Fs.read_regular_bounded("integration/proofs.sha256",4096)?
+    if !std.bytes.eq(pinned.view_of(),expected) {
+        fail Error { message: "generated mathematical pairs differ from integration/proofs.sha256" }
+    }
+    replay_math(unpacked,expected)?
     let bytes = std.sys.Fs.read_regular_bounded(path, 512 * 1024 * 1024)?
     let sum = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
     std.sys.Fs.write_atomic("$path.sha256", "$sum  $name\n")?
     name
 }
 
-fn build(profile: str, dist: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Error, std.sys.IoError } {
+fn build(profile: str, dist: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Error, std.sys.IoError } {
     if !std.sys.Fs.exists(PATCH)? || !std.sys.Fs.exists("workspace.blood")? {
         fail Error { message: "run this script from the Blood Oath repository root" }
     }
@@ -217,13 +263,23 @@ fn build(profile: str, dist: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Proc
     let _ = run("blood", ["build", profile.clone(), "oath.main", "-o", exe.clone(), "--all-errors"])?
     std.sys.Stdio.write_out("Sealing the standard library…\n")?
     let _ = run(exe, ["build", "--std-store", "$dest/std-store-oath"])?
+    // Install the untrusted library proofs beside the compiler. Replay of
+    // linked pairs needs only the base digest compiled into the consumer.
+    for (source,file) in [("bridge","bridge"),("iteration","bridge-scan")] {
+        let _ = run(exe, ["proof", "export", "math/$source.proof", "--out", "$dest/$file.ocs"])?
+        let _ = run(exe, ["proof", "certify", "math/$source.proof", "--out", "$dest/$file.ocp"])?
+    }
     for file in ["BLOOD-LICENSE", "BLOOD-THIRD-PARTY-NOTICES.md", "BLOOD-UNICODE-LICENSE.txt"] {
         std.sys.Fs.write("$dest/$file", std.sys.Fs.read("compiler/$file")?)?
     }
     std.sys.Fs.write("$dest/LICENSE", std.sys.Fs.read("LICENSE")?)?
     let archive = if dist {
-        std.sys.Stdio.write_out("Packaging and replaying the midpoint and mathematical proofs…\n")?
-        bundle(stage)?
+        std.sys.Stdio.write_out("Packaging and replaying linked functions and mathematical proofs…\n")?
+        let name = bundle(stage)?
+        // Keep the exact, replayed pairs for the local comparison suites.
+        // The archive itself has just one proofs/ directory at its root.
+        std.sys.Fs.rename("$stage/unpacked/blood-oath/proofs", "$dest/proofs")?
+        name
     } else { "" }
     std.sys.Fs.write_atomic("$dest/.oath-build", RELEASE)?
     // A sysroot is sealed to one compiler image. Publish the pair together.

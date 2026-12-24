@@ -1,49 +1,101 @@
-/// A certificate never supplies its own circuit, assumptions or verdict.
-/// The subject is recomputed by linking the requested function again.
 namespace oath
 
-const MAX_FILE: u64 = 8388608
-const FORMAT: str = "OATH1"
+const FORMAT: str = oath.math.FORMAT
+const BASE_SHA256: str = "71d0f7e6618b2c68e53ec300418fbc31ea8a3625184208c64830cc0c6de9f575"
+const BASE_SIZE: u64 = 125
+const SCAN_SHA256: str = "613e28947be352f768c29c728a5c022299f3f38fb87a6fe18a2875f12978839a"
+const SCAN_SIZE: u64 = 146
+const MAX_SEARCH: u64 = 200000
+const VIOLATION: str = "OCV1"
 
+struct Evidence { spec: Vec<u8> = [], body: Vec<u8> }
+
+fn refusal(reason: oath.core.Refusal) -> str {
+    match reason {
+        .Limit => "resource limit"
+        .TypeMismatch => "type mismatch"
+        .Malformed => "malformed proof"
+        .Unbound => "unbound reference"
+        .ExpectedType => "expected a type"
+        .ExpectedFunction => "expected a function"
+    }
+}
+
+fn statements(m: oath.core.Module) -> Vec<u8> fails { Problem } {
+    try { m.encode()? } catch { oath.core.BadFrame { why } => fail Problem { why } }
+}
+
+fn proof_tables(m: oath.core.Module, bytes: [u8]) -> Vec<oath.core.Terms> fails { Problem } {
+    try { oath.core.decode_proofs(m,bytes)? } catch { oath.core.BadFrame { why } => fail Problem { why } }
+}
+
+fn Trace.base_size(t: Trace) -> u64 { if t.scan is .Some { SCAN_SIZE } else { BASE_SIZE } }
+
+fn require_pin(base: oath.core.Module, size: u64, digest: str) fails { Problem } {
+    let bytes = statements(base)?
+    if base.entries.len() != size || std.enc.hex_str(std.crypto.sha256(bytes.view_of())) != digest {
+        fail Problem { why: "arithmetic and execution definitions differ from the pinned OCS" }
+    }
+}
+
+fn require_base(base: oath.core.Module, t: Trace) fails { Problem } {
+    require_pin(base,t.base_size(),if t.scan is .Some { SCAN_SHA256 } else { BASE_SHA256 })?
+}
+
+fn parse_spec(bytes: [u8]) -> oath.core.Module fails { Problem } {
+    try { oath.core.decode_module(bytes)? } catch { oath.core.BadFrame { why } => fail Problem { why } }
+}
+
+/// Recover only the pinned prefix. All remaining declarations are rebuilt
+/// from the consumer's linked program before comparing the complete bytes.
+fn prefix(bytes: [u8], t: Trace) -> oath.core.Module fails { Problem } {
+    let m = parse_spec(bytes)?
+    if m.entries.len() < t.base_size() { fail Problem { why: "incomplete execution library" } }
+    m.entries.truncate(t.base_size())
+    m
+}
+
+/// A separate negative-only format. No tag in it can carry a proof.
 @derive(bind.Pack)
-enum Claim { Total(oath.kernel.Proof), Violation(u64) }
+enum Claim { Violation(Vec<u64>) }
 
-/// Fixed header, 32-byte subject, one packed claim, 32-byte checksum.
-/// Check the subject before reading any variable-sized proof table.
 fn encode(subject: blood.Hash, move claim: Claim) -> Vec<u8> {
-    let bytes = std.bytes.of_str(FORMAT)
+    let bytes = std.bytes.of_str(VIOLATION)
     for byte in blood.hash_to_bytes(subject) { bytes.push(byte) }
-    bind.Pack.pack(claim, mut bytes.items)
-    let sum = blood.digest("oath.evidence.v1", bytes.view_of())
-    for byte in blood.hash_to_bytes(sum) { bytes.push(byte) }
+    bind.Pack.pack(claim,mut bytes.items)
+    let sum = std.crypto.sha256(bytes.view_of())
+    for byte in sum { bytes.push(byte) }
     bytes
 }
 
 fn decode(subject: blood.Hash, bytes: [u8]) -> Claim fails { Problem } {
-    let start = FORMAT.len + 32
-    if bytes.len <= start + 32 || bytes.len > MAX_FILE { fail Problem { why: "invalid evidence size" } }
-    if !std.bytes.eq(bytes[0..FORMAT.len], FORMAT) { fail Problem { why: "unrecognized evidence format" } }
+    if bytes.len < 70 || bytes.len > 16384 { fail Problem { why: "invalid counterexample size" } }
+    if !std.bytes.eq(bytes[0..4],VIOLATION) { fail Problem { why: "unrecognized counterexample format" } }
     let end = bytes.len - 32
-    let payload = bytes[0..end]
-    let sum = blood.digest("oath.evidence.v1", payload)
-    if !std.bytes.eq(blood.hash_to_bytes(sum), bytes[end..bytes.len]) {
-        fail Problem { why: "evidence checksum mismatch" }
+    if !std.bytes.eq(std.crypto.sha256(bytes[0..end]),bytes[end..bytes.len]) {
+        fail Problem { why: "counterexample checksum mismatch" }
     }
-    if !std.bytes.eq(bytes[FORMAT.len..start], blood.hash_to_bytes(subject)) {
-        fail Problem { why: "evidence does not match the selected program, contract or verification settings" }
+    if !std.bytes.eq(bytes[4..36],blood.hash_to_bytes(subject)) {
+        fail Problem { why: "counterexample does not match the selected subject" }
     }
-    try { blood.codec.unpack_bytes<Claim>(bytes[start..end])? }
+    try { blood.codec.unpack_bytes<Claim>(bytes[36..end])? }
         catch { _ => fail Problem { why: "malformed evidence" } }
 }
 
-/// Only this step needs the search package. The returned bytes still need
-/// to be checked, just like evidence read from a file or a cache.
-fn generate(p: Program, limit: u64) -> Vec<u8> fails { Problem } {
-    let m = model(p.module)?
-    match oath.prover.search(m.goal, limit) {
-        .Positive(proof) => encode(p.key, move Claim.Total(move proof))
-        .Negative(input) => encode(p.key, move Claim.Violation(input))
-        .Vacuous => fail Problem { why: "vacuous contract: no input satisfies the preconditions" }
-        .Exhausted => fail Problem { why: "proof search budget exhausted" }
+fn generate(p: Program, limit: u64) -> Evidence needs { std.sys.Fs } fails { Problem } {
+    let t = trace(p)?
+    if limit < t.events.len() || limit > MAX_SEARCH { fail Problem { why: "proof search budget exhausted" } }
+    if examples(t,limit)? is .Some(input) {
+        return Evidence { body: encode(p.key,move Claim.Violation(move input)) }
     }
+    let path = if t.scan is .Some { "${p.base}-scan" } else { p.base.clone() }
+    let bytes = load("$path.ocs")?
+    let base = parse_spec(bytes.view_of())?
+    let lib = load("$path.ocp")?
+    let proofs = proof_tables(base,lib.view_of())?
+    let goal = reconstruct(p,t,move base)?
+    let spec = statements(goal.spec)?
+    produce(goal,t,mut proofs,limit)?
+    let body = try { goal.spec.certificate(proofs)? } catch { oath.core.BadFrame { why } => fail Problem { why } }
+    Evidence { spec, body }
 }

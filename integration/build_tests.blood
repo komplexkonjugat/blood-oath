@@ -20,6 +20,29 @@ test "a reused Blood package must still match its pinned sources" provide { std.
     assert (try require_same_package(original, local)) is .Err(_)
 }
 
+test "distribution round trips and GNU tar reproduces bytes after timestamps change" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-tar")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let stage = temp.path()
+    let root = "$stage/blood-oath"
+    std.sys.Fs.make_dir_all(root)?
+    std.sys.Fs.write_atomic("$root/example", "same contents")?
+    create_archive(stage, "$stage/a.tar.gz")?
+    for path in [root.clone(), "$root/example"] {
+        std.sys.Fs.set_times(path, .Omit, .At { value: std.time.Timestamp { ns: 1_000_000_000_000_000_000i64 } })?
+    }
+    create_archive(stage, "$stage/b.tar.gz")?
+    if (run("tar", ["--version"]) ?? "").contains("GNU tar") {
+        let archive = std.sys.Fs.read("$stage/a.tar.gz")?
+        assert archive == std.sys.Fs.read("$stage/b.tar.gz")?
+        // Gzip magic, deflate, no optional fields, zero MTIME.
+        assert archive.len() >= 10 && std.bytes.eq(archive.view_of()[0..8], [31u8,139u8,8u8,0u8,0u8,0u8,0u8,0u8])
+    }
+    std.sys.Fs.remove_tree(root)?
+    let _ = run("tar", ["-xzf", "$stage/b.tar.gz", "-C", stage.clone()])?
+    assert std.sys.Fs.read_text("$root/example")? == "same contents"
+}
+
 @timeout(secs: 120)
 test "distribution proof and replay require the bundled standard library" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let temp = std.r#test.TempDir.with_prefix("oath-dist")?
@@ -28,6 +51,7 @@ test "distribution proof and replay require the bundled standard library" provid
     let bin = "$stage/blood-oath/bin"
     std.sys.Fs.make_dir_all(bin)?
     for entry in std.fs_ops.walk_dir(OUTPUT)? {
+        if entry.path == "$OUTPUT/proofs" || entry.path.starts_with("$OUTPUT/proofs/") { continue }
         let dest = "$bin${entry.path[OUTPUT.len()..]}"
         if entry.is_dir { std.sys.Fs.make_dir_all(dest)? }
         else { let _ = std.sys.Fs.copy_file(entry.path, dest)? }
@@ -42,6 +66,17 @@ test "distribution proof and replay require the bundled standard library" provid
     let root = "$stage/unpacked/blood-oath"
     assert std.sys.Fs.read_text("$root/math/index.proof")? == std.sys.Fs.read_text("math/index.proof")?
     assert std.sys.Fs.read_text("$root/proofs/SHA256SUMS")?.contains("  proofs/index.ocp\n")
+    let linked = std.sys.Fs.read_text("$root/proofs/LINKED.sha256")?
+    // Replay reconstructs the base from the pinned prefix inside each
+    // distributed pair. No access to the producer's library is needed.
+    for file in ["bridge","bridge-scan"] {
+        for ext in ["ocs","ocp"] { std.sys.Fs.remove("$root/bin/$file.$ext")? }
+    }
+    for t in LINKED {
+        for ext in ["ocs","ocp"] { assert linked.contains("  proofs/$t.$ext\n") }
+        let replay = bundled_command(root, ["replay","examples","example.$t","proofs/$t.ocp","--json"])?
+        assert checked(replay)? == std.sys.Fs.read_text("$root/$t.json")?
+    }
     // OCS replay needs neither a Blood compiler store nor proof sources.
     std.sys.Fs.remove_tree("$root/math")?
     std.sys.Fs.remove_tree("$root/bin/std-store-oath")?
@@ -54,9 +89,9 @@ test "distribution proof and replay require the bundled standard library" provid
     let external = std.sys.Fs.resolve("$OUTPUT/std-store-oath")?
     let valid = std.sys.Env.snapshot().set("BLOOD_STD_STORE", external)?
     let replay = provide { std.sys.Env.Fixed(move valid) } {
-        bundled_command(root, ["replay", "examples", "example.midpoint", "midpoint.oath", "--json"])?
+        bundled_command(root, ["replay", "examples", "example.midpoint", "proofs/midpoint.ocp", "--json"])?
     }
-    assert replay.env is .Some(_)
+    assert replay.env == .Some(["PATH=/nonexistent"])
     let missing = std.sys.Process.run_status(replay)?
     assert missing.status is .Code { code: 2 }
     assert missing.stdout.contains("missing std-store")

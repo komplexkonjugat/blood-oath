@@ -1,0 +1,74 @@
+/// Untrusted tactics for the progress and entry statements. Every use
+/// of the continuation supplies both proofs demanded by Resume.
+namespace oath
+
+@derive(Copy)
+struct ScanFacts {
+    n: u32, xs: u32, i: u32, k: u32, invariant: u32, resume_proof: u32
+    inside: u32, flag: u32, negated: u32, next: u32, fits: u32
+}
+
+fn ScanFacts.finish(s: ScanFacts, mut g: Tree, c: Context, result: u32) -> u32 fails { Problem } {
+    if result != s.i { fail Problem { why: "unproved first-hit result" } }
+    if c.get(s.inside,false) is .Some(end) {
+        return g.call("scan_end",[s.n,s.xs,s.i,s.invariant,end])
+    }
+    let h = c.get(s.negated,false) ?? fail Problem { why: "unproved flag at exit" }
+    let hit = g.call("from_not_neg",[s.flag,h])
+    g.call("scan_hit",[s.n,s.xs,s.i,s.invariant,hit])
+}
+
+fn ScanFacts.resume(s: ScanFacts, mut g: Tree, c: Context, next: u32) -> u32 fails { Problem } {
+    if next != s.next { fail Problem { why: "unproved scan update" } }
+    let inside = c.get(s.inside,true) ?? fail Problem { why: "missing cursor bound" }
+    let skip = c.get(s.negated,true) ?? fail Problem { why: "unproved skipped flag" }
+    let miss = g.call("from_neg",[s.flag,skip])
+    let inv = g.call("skip_more",[s.n,s.xs,s.i,s.invariant,inside,miss])
+    let lt = g.call("decrease",[s.n,s.i,inside])
+    let at = g.app(s.resume_proof,next)
+    let preserved = g.app(at,inv)
+    g.app(preserved,lt)
+}
+
+priv fn scan_proofs(mut g: Tree, entry: Obligation, body: u32, mut proofs: Vec<oath.core.Terms>, limit: u64)
+    fails { Problem }
+{
+    let nat = g.prim(.Nat)
+    let b = g.prim(.Bool)
+    let run = g.call("Run",[])
+    let n = g.num(entry.inputs.len())
+    let xs = g.var(0)
+    let i = g.var(1)
+    let k = g.var(2)
+    let h = g.var(3)
+    let resume_proof = g.var(4)
+    let flag = g.app(xs,i)
+    let one = g.num(1)
+    let next = g.call("add",[i,one])
+    let width = g.call("u64_bits",[])
+    let cap = g.call("capacity",[width])
+    let s = ScanFacts { n,xs,i,k,invariant: h,resume_proof,flag,next,
+        inside: g.call("lt",[i,n]), negated: g.call("neg",[flag]), fits: g.call("le",[next,cap]) }
+    let c = Context { depth: 5, scan: .Some(s) }
+    let bound = g.call("index_bound",[n,xs,i,h])
+    let le = g.call("le",[i,n])
+    c.add(mut g,le,true,bound)
+    let domain = g.prim(.True)
+    let post = g.call("FirstHit",[n,xs])
+    let budget = limit
+    let step = solve(mut g,c,domain,post,body,mut budget,0)?
+    let inv = g.call("Skipped",[n,xs])
+    let measure = g.call("sub",[n])
+    let resume_ty = g.call("Resume",[inv,measure,post,i,k])
+    let array = g.bind_all([nat],b,true)
+    let cont = g.bind_all([nat],run,true)
+    let ih = g.app(inv,i)
+    let proof = g.bind_all([array,nat,cont,ih,resume_ty],step,false)
+    proofs.push(g.close(proof)?)
+    let spec = g.args(entry.post,"FirstHit",2) ?? fail Problem { why: "expected a first-hit goal" }
+    let visit = g.call("visit",[spec[1]])
+    let progress = g.call("progress",[spec[1]])
+    let total = g.call("scan_total",[n,spec[1],visit,progress])
+    let instance = g.bind_all(entry.domains,total,false)
+    proofs.push(g.close(instance)?)
+}

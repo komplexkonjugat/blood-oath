@@ -77,6 +77,13 @@ priv fn Kernel.declare(mut k: Kernel, statement: Terms, body: Terms, transparent
     k.globals.push(Binding { ty, value: if transparent { .Some(term) } else { .None } })
 }
 
+/// A single, closed goal uses the same declaration rule with the smaller
+/// standalone fuel budget. Certificates always use the ordered module format.
+pub fn check(statement: Terms, proof: Terms) fails { Refusal } {
+    let k = Kernel { sig: signature() }
+    k.declare(statement, proof, false)?
+}
+
 pub fn check_module(m: Module, proofs: Vec<Terms>) -> Usage fails { Rejection } {
     let slot = 0u64
     try {

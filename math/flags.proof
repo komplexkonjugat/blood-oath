@@ -1,0 +1,16 @@
+// Small, self-contained example exercising Nat, Bool and List computation.
+def count_true(xs: List<Bool>) -> Nat {
+    induction xs {
+        Empty => 0
+        Link(b, _, n) => BoolElim(fn(_) => Nat, Succ(n), n, b)
+    }
+}
+
+theorem prepend_true(xs: List<Bool>) ->
+    count_true(Link(Bool,True,xs)) == Succ(count_true(xs)) { refl }
+
+theorem skip_false(xs: List<Bool>) ->
+    count_true(Link(Bool,False,xs)) == count_true(xs) { refl }
+
+theorem two_flags ->
+    count_true(Link(Bool,True,Link(Bool,False,Link(Bool,True,Empty(Bool))))) == 2 { refl }

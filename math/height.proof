@@ -1,35 +1,5 @@
-import order
-
-// Capacity counts records, not gaps. A comparison can distinguish one
-// pivot and two remaining intervals of the preceding capacity.
-def capacity(h: Nat) -> Nat {
-    induction h { Zero => 0 Succ(_, c) => Succ(c + c) }
-}
-def pow2(h: Nat) -> Nat {
-    induction h { Zero => 1 Succ(_, p) => p + p }
-}
-theorem capacity_power(h: Nat) -> pow2(h) == Succ(capacity(h)) {
-    induction h {
-        Zero => refl
-        Succ(k, ih) => trans(cong(fn(n: Nat) => n + n,ih),cong(Succ,add_succ(capacity(k),capacity(k))))
-    }
-}
-
-theorem plus_mono(a: Nat, b: Nat, c: Nat, d: Nat, ac: Le(a,c), bd: Le(b,d))
-    -> Le(a + b,c + d) {
-    let mid: Le(a + d,c + d) = rw(add_comm(a,d),add_comm(c,d),add_mono(d,a,c,ac));
-    le_trans(a + b,a + d,c + d,add_mono(a,b,d,bd),mid)
-}
-theorem capacity_mono(i: Nat) -> forall(j: Nat) -> Le(i,j) -> Le(capacity(i),capacity(j)) {
-    induction i {
-        Zero => fn(_,_) => refl
-        Succ(a, ih) => fn(j) => induction j {
-            Zero => fn(bad) => void(Le(capacity(Succ(a)),0),bad)
-            Succ(b, _) => fn(h) =>
-                plus_mono(capacity(a),capacity(a),capacity(b),capacity(b),ih(b,h),ih(b,h))
-        }
-    }
-}
+import foundations
+import capacity
 
 // Reuse the previous height while there is room. At a full level one
 // further level always suffices. Both claims are proved below.

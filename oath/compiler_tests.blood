@@ -140,7 +140,7 @@ test "an unchanged package can use the std library outside the proof closure" pr
     let tool = test_compiler(dir)?
     let p = tool.checkout(input, "$dir/db", "p.call")?
     assert p.sources[0].file == "main.blood" && p.sources[1].file == "other.blood"
-    assert verified(p)? is .Proved { admitted: 256, .. }
+    assert verified(p)? is .Proved { admitted: "256", .. }
     assert std.sys.Fs.read_text("$dir/main.blood")? == body
 }
 
@@ -152,23 +152,23 @@ test "a workspace resolves imported predicates and invalidates their clients" pr
     std.sys.Fs.write_atomic("$dir/workspace.blood", "Workspace { members: [\"app\", \"lib\"] }")?
     std.sys.Fs.write_atomic("$dir/app/package.blood", "Package { name: \"app\", deps: [Dep { name: \"lib\" }] }")?
     std.sys.Fs.write_atomic("$dir/lib/package.blood", "Package { name: \"lib\" }")?
-    let client = "namespace app\n@oath fn next(x: u8) -> u8 requires lib.valid(x) { x + 1 }\n"
+    let client = "namespace app\n@oath fn next(x: u8) -> u8 requires lib.valid(x) { x - 1 }\n"
     std.sys.Fs.write_atomic("$dir/app/main.blood", client)?
-    let predicate = "namespace lib\npub fn valid(x: u8) -> bool { x < 255 }"
+    let predicate = "namespace lib\npub fn valid(x: u8) -> bool { x > 0 }"
     std.sys.Fs.write_atomic("$dir/lib/check.blood", predicate)?
     let tool = test_compiler(dir)?
     let src = capture_path(dir, dir)?
     assert src.marked.len() == 1 && src.marked[0].file == "app/main.blood"
     let good = tool.checkout(src, "$dir/one", "app.next")?
-    let bytes = generate(good, oath.kernel.MAX_ROWS)?
-    assert replay(good, bytes.view_of())? is .Proved { admitted: 255, .. }
-    std.sys.Fs.write_atomic("$dir/lib/check.blood", "namespace lib\npub fn valid(x: u8) -> bool { x > 0 }")?
+    let bytes = generate(good,MAX_SEARCH)?
+    assert replay(good,bytes)? is .Proved { admitted: "255", .. }
+    std.sys.Fs.write_atomic("$dir/lib/check.blood", "namespace lib\npub fn valid(x: u8) -> bool { x < 1 }")?
     let .Err(problem) = (try tool.checkout(src, "$dir/stale", "app.next")) else { assert false; return }
     assert problem.why.contains("source changed")
     let now = tool.checkout(capture_path(dir, dir)?, "$dir/two", "app.next")?
-    assert now.key != good.key && (try replay(now, bytes.view_of())) is .Err(_)
+    assert now.key != good.key && (try replay(now,bytes)) is .Err(_)
     let v = refutation(now)?
-    assert v.input[0].value == 255 && v.trap == "integer_overflow"
+    assert v.input[0].value == 0 && v.trap == "integer_overflow"
 }
 
 test "a batch cannot prove a namesake from another package" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {

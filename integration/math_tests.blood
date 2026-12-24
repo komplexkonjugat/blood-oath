@@ -9,10 +9,12 @@ test "mathematics checks and replays against source and standalone statements" p
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
     for name in ["foundations", "paths", "sorting", "ties", "search", "access", "probes", "index",
-                 "counter_sorts", "counter_search", "counter_index", "examples"] {
+                 "counter_sorts", "counter_search", "counter_index", "examples", "halves", "unsigned", "execution", "bridge", "flags", "iteration"] {
         let file = std.sys.Fs.resolve("math/$name.proof")?
         let checked = report(exe,dir,["proof","check",file.clone()],0)?
         assert checked.get("verdict")?.as_str() == .Some("CHECKED")
+        assert checked.get("checker")?.as_str() == .Some("oath.core")
+        assert checked.get("evidence_format")?.as_str() == .Some("OCS1/OCP1")
         assert checked.get("axioms")?.len() == 0
         let subject = checked.get("subject")?
         assert subject.len() == 64

@@ -1,0 +1,35 @@
+namespace playback
+
+test "published goals permit just the two current subject labels to change" {
+    let old = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    let x = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    let y = "cccccccccccccccccccccccccccccccc"
+    let reference = "entry_$old:\n  guard(True,returned(1))\nlive_$old:\n  Admitted(True,returned(1))\n"
+    let actual = "entry_$x:\n  guard(True,returned(1))\nlive_$y:\n  Admitted(True,returned(1))\n"
+    assert same_goals(reference,actual,"$x$y")
+    assert !same_goals(reference,actual,"$x$x")
+    assert !same_goals(reference,actual,"$y$y")
+    assert !same_goals(reference,actual.replace("True","False"),"$x$y")
+    assert !same_goals(reference,"$actual\n  extra","$x$y")
+    assert !same_goals("","","$x$y")
+}
+
+test "replay budgets constrain every deterministic cost" {
+    let w = Work { nodes: 8400, fuel: 290000, peak_nodes: 7400, ocs: 8800, ocp: 16200 }
+    for name in ["midpoint","midpoint_u32"] {
+        gate(name,w)?
+        for i in 0..5 {
+            let bad = w
+            match i {
+                0 => bad.nodes += 1
+                1 => bad.fuel += 1
+                2 => bad.peak_nodes += 1
+                3 => bad.ocs += 1
+                _ => bad.ocp += 1
+            }
+            assert (try gate(name,bad)) is .Err(_)
+        }
+    }
+    assert (try gate("first",w)) is .Err(_)
+    assert (try gate("unlisted",w)) is .Err(_)
+}

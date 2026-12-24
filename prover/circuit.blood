@@ -1,9 +1,16 @@
-/// Boolean circuits shared by the BIR model, the prover and the checker.
+/// Untrusted Boolean search. No diagram or derivation is a certificate.
 /// Wire 0 is false, 1 is true, then come the input bits, then the gates.
-namespace oath.kernel
+namespace oath.prover
 
 pub const MAX_INPUTS: u32 = 32
 pub const MAX_GATES: u64 = 65536
+pub const MAX_ROWS: u64 = 200000
+
+@derive(Copy, Eq, Hash, bind.Pack)
+pub struct Fork { bit: u32, zero: u32, one: u32 }
+@derive(Copy, bind.Pack)
+pub struct Step { lhs: Ite, result: u32 }
+pub struct Diagram { forks: Vec<Fork>, steps: Vec<Step>, witness: u64 }
 
 @derive(Copy, Eq, Hash, bind.Pack)
 pub struct Ite { cond: u32, yes: u32, no: u32 }
@@ -43,4 +50,35 @@ pub fn Goal.evaluate(goal: Goal, input: u64) -> Option<Vec<bool>> {
         values.push(value)
     }
     .Some(move values)
+}
+
+// Keep all diagram indexing in the untrusted automation bounded. A well
+// ordered graph alone establishes no fact about a circuit.
+fn level(forks: Vec<Fork>, id: u32, inputs: u32) -> u32 {
+    if id < 2 { inputs } else { forks[id.to_u64() - 2].bit }
+}
+
+fn ordered(forks: Vec<Fork>, inputs: u32) -> bool {
+    if forks.len() < inputs.to_u64() || forks.len() > MAX_ROWS { return false }
+    for i in 0..forks.len() {
+        let f = forks[i]
+        if i < inputs.to_u64() && (f.bit != i.to_u32() || f.zero != 0 || f.one != 1) { return false }
+        if f.bit >= inputs || f.zero.to_u64() >= i + 2 || f.one.to_u64() >= i + 2 { return false }
+        if level(forks, f.zero, inputs) <= f.bit || level(forks, f.one, inputs) <= f.bit { return false }
+    }
+    true
+}
+
+priv fn restrict(forks: Vec<Fork>, id: u32, bit: u32, one: bool) -> u32 {
+    if id < 2 { return id }
+    let f = forks[id.to_u64() - 2]
+    if f.bit != bit { id } else if one { f.one } else { f.zero }
+}
+
+fn premise(forks: Vec<Fork>, g: Ite, bit: u32, one: bool) -> Ite {
+    Ite {
+        cond: restrict(forks, g.cond, bit, one)
+        yes: restrict(forks, g.yes, bit, one)
+        no: restrict(forks, g.no, bit, one)
+    }
 }

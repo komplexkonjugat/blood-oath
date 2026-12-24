@@ -1,0 +1,71 @@
+/// From a fresh checkout: blood run integration/verify.blood
+/// The first build installs the pinned Blood sources for the rest of the run.
+namespace verify
+
+/// A successful command can still have lint advice, skipped tests or a
+/// cached verdict. Require the complete suites to run in the stated engine.
+fn summary(action: str, json: str) -> Option<str> {
+    let r = std.json.Value.parse(json) ?? return .None
+    if action == "lint" {
+        let count = r.get("count") ?? return .None
+        if count.as_u64() == .Some(0) { return .Some("0 lint findings") }
+        return .None
+    }
+    let requested = r.get("requested_engine") ?? return .None
+    let engine = requested.as_str() ?? return .None
+    if engine != action { return .None }
+    let minimum = if engine == "vm" { 83u64 } else if engine == "native" { 177u64 } else { return .None }
+    let field = r.get("executed") ?? return .None
+    let n = field.as_u64() ?? return .None
+    if n < minimum { return .None }
+    for key in ["picked","passed","failed","cached","skipped","refused","omitted"] {
+        let value = r.get(key) ?? return .None
+        if value.as_u64() != .Some(if key == "picked" || key == "passed" { n } else { 0u64 }) { return .None }
+    }
+    .Some("$engine: $n/$n passed, no skips, refusals or cached verdicts")
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process } {
+    if std.os.args().len() != 0 {
+        std.sys.Stdio.write_err_bytes("usage: blood run integration/verify.blood\n") ?? ()
+        return 2
+    }
+    let env = ["$key=$value" for (key,value) in std.sys.Env.vars()
+        if key != "BLOOD_NO_VERDICT_CACHE" && !key.starts_with("BLOOD_PROFILE_")]
+    env.push("BLOOD_NO_VERDICT_CACHE=1")
+    let steps: Vec<Vec<str>> = [
+        ["--version"],
+        ["run","integration/build.blood","--","--dist"],
+        ["lint","kernel","proof","proofcli","prover","oath","integration","--all-errors","--json"],
+        ["test","kernel","proof","prover","--engine","vm","--timeout","120","--all-errors","--json"],
+        ["test","kernel","proof","proofcli","prover","oath","integration","--engine","native","--timeout","240","--all-errors","--json"],
+        ["run","integration/bench.blood"],
+        ["run","integration/replay.blood"]
+    ]
+    for args in steps {
+        let cmd = std.sys.command("blood")
+        cmd.env = .Some(env.clone())
+        cmd.args = args.clone()
+        if !args.contains("--json") { cmd.stdout = .Inherit }
+        cmd.stderr = .Inherit
+        let action = std.text.join(args," ")
+        std.sys.Stdio.write_out("blood $action\n") ?? return 1
+        let out = std.sys.Process.run_status(cmd) ?? {
+            std.sys.Stdio.write_err_bytes("could not run blood $action\n") ?? ()
+            return 1
+        }
+        if !(out.status is .Code { code: 0 }) {
+            std.sys.Stdio.write_err_bytes("failed (${out.status}): blood $action\n${out.stdout}") ?? ()
+            return 1
+        }
+        if args.contains("--json") {
+            let check = if args[0] == "lint" { "lint" } else if args.contains("vm") { "vm" } else { "native" }
+            let line = summary(check,out.stdout) ?? {
+                std.sys.Stdio.write_err_bytes("incomplete or unclean result: ${out.stdout}\n") ?? ()
+                return 1
+            }
+            std.sys.Stdio.write_out("$line\n") ?? return 1
+        }
+    }
+    0
+}

@@ -10,16 +10,16 @@ const SAFE: str = "lo + (hi - lo) / 2"
 
 test "prove exact midpoint over the linked arithmetic and both postconditions" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let p = compile(midpoint_source(SAFE, "lo < hi", EXACT), "demo.midpoint")?
-    let m = model(p.module)?
-    let .Positive(proof) = oath.prover.search(m.goal, oath.kernel.MAX_ROWS) else { assert false; return }
-    assert oath.kernel.check(m.goal, proof) == .Some(32640u64)
+    let e = generate(p,MAX_SEARCH)?
+    assert replay(p,e)? is .Proved { admitted: "32640", total: "65536", .. }
+    let m = oath.core.decode_module(e.spec.view_of())?
+    let _ = oath.core.replay_module(m,e.body.view_of())?
 }
 
 test "a helper's false precondition cannot exclude the caller's input" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let src = "namespace p;\nfn inc(x: u8) -> u8 requires x < 255 { x + 1 }\nfn call(x: u8) -> u8 requires inc(x) > 0 { x }\n"
     let p = compile(src, "p.call")?
-    let m = model(p.module)?
-    assert oath.prover.search(m.goal, oath.kernel.MAX_ROWS) is .Negative(255)
+    assert trace(p)?.observe([255])? is .Fault { kind: .Some(.RequiresViolation), .. }
     let v = refutation(p)?
     assert v.trap == "requires_violation" && v.at.expression == "inc(x)"
 }
@@ -27,30 +27,62 @@ test "a helper's false precondition cannot exclude the caller's input" provide {
 test "preconditions are checked in order and short-circuit" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let p = compile("fn f(x: u8) -> u8 requires x > 0 && 1 / x <= 1 { x }", "f")?
     let .Proved { admitted, .. } = verified(p)? else { assert false; return }
-    assert admitted == 255
+    assert admitted == "255"
     let q = compile("fn f(x: u8) -> u8 requires x > 0 requires 1 / x <= 1 { x }", "f")?
     let .Proved { admitted: n, .. } = verified(q)? else { assert false; return }
-    assert n == 255
+    assert n == "255"
     let reversed = compile("fn f(x: u8) -> u8 requires 1 / x <= 1 && x > 0 { x }", "f")?
     let v = refutation(reversed)?
     assert v.trap == "division_by_zero" && v.input[0].value == 0
 }
 
 test "wrapping arithmetic in the body keeps checked arithmetic in a contract" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let p = compile("@overflow(wrap) fn f(x: u8) -> u8 ensures { r => x < 255 || r == 0 } { x + 1 }", "f")?
+    let large = compile("@overflow(wrap) fn f(x: u8) -> u8 ensures { r => x < 255 || r == 0 } { x + 1 }", "f")?
+    assert (try verified(large)) is .Err(Problem { why: "unsigned constant exceeds 64" })
+    let p = compile("@overflow(wrap) fn f(x: u8) -> u8 ensures { r => r == 0 || x < r } { x + 1 }", "f")?
     let .Proved { admitted, .. } = verified(p)? else { assert false; return }
-    assert admitted == 256
+    assert admitted == "256"
     let q = compile("@overflow(wrap) fn f(x: u8) -> u8 ensures { r => r == x + 1 } { x + 1 }", "f")?
     let v = refutation(q)?
     assert v.input[0].value == 255 && v.trap == "integer_overflow"
+    let sub = compile("@overflow(wrap) fn f(x: u8) -> u8 { x - 1 }","f")?
+    let e = generate(sub,MAX_SEARCH)?
+    assert replay(sub,e)? is .Proved && dump(e.spec.view_of())?.contains("wrap_sub(")
+    assert trace(sub)?.observe([0])? is .Normal(255)
+    let mul = compile("@overflow(wrap) fn f(x: u8) -> u8 { x * x }","f")?
+    let ops = mul.module.functions[0].function.blocks[0].insts
+    assert ops.any(|i| i.op is .Binary { op: .IntMulWrap, .. })
+    assert (try verified(mul)) is .Err(Problem { why: "unsigned multiplication is unsupported" })
+}
+
+test "body and promise comparisons do not narrow an ordered entry domain" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let head = "fn f(lo: u8, hi: u8) -> u8 requires lo < hi"
+    for tail in ["{ if hi - lo == 1 { lo } else { hi } }",
+                 "ensures { r => hi - lo == 1 || r == lo } { lo }"] {
+        let p = compile("$head $tail","f")?
+        assert policy(p,trace(p)?)?.domain is .Ordered
+        assert verified(p)? is .Proved { admitted: "32640", .. }
+    }
+    for clause in ["requires hi - lo == 1","&& hi - lo == 1"] {
+        let q = compile("$head $clause { lo }","f")?
+        assert policy(q,trace(q)?)?.domain is .Adjacent
+        assert verified(q)? is .Proved { admitted: "255", .. }
+    }
+}
+
+test "a proof for a concrete word need not hold for two-bit arithmetic" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let p = compile("fn f(x: u8, y: u8) -> u8 requires x < 2 { x + 3 }","f")?
+    let e = generate(p,MAX_SEARCH)?
+    assert replay(p,e)? is .Proved { admitted: "512", total: "65536", .. }
+    assert !dump(e.spec.view_of())?.contains("all_widths:")
 }
 
 test "vacuity, unsupported operations and exhausted budgets yield no certificate" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let empty = compile(midpoint_source("lo", "lo < hi && hi <= lo", ""), "demo.midpoint")?
-    let .Err(problem) = (try generate(empty, oath.kernel.MAX_ROWS)) else { assert false; return }
+    let .Err(problem) = (try generate(empty, MAX_SEARCH)) else { assert false; return }
     assert problem.why.contains("vacuous")
     let unsupported = compile("fn f(x: u8) -> u8 { x * x }", "f")?
-    assert (try generate(unsupported, oath.kernel.MAX_ROWS)) is .Err(_)
+    assert (try generate(unsupported,MAX_SEARCH)) is .Err(_)
     let p = compile(midpoint_source(SAFE, "lo < hi", EXACT), "demo.midpoint")?
     assert (try generate(p, 1)) is .Err(_)
 }
@@ -68,11 +100,10 @@ test "proved arithmetic instructions still impose guards" provide { std.os.Libc,
         }
     }
     assert edited
-    let goal = model(m)?.goal
-    let .Negative(input) = oath.prover.search(goal, oath.kernel.MAX_ROWS) else { assert false; return }
-    let claim = encode(p.key, move Claim.Violation(input))
+    let claim = Evidence { body: encode(p.key,move Claim.Violation([200,250])) }
     let invalid = Program { module: m.clone(), ..p }
-    let .Err(problem) = (try replay(invalid, claim.view_of())) else { assert false; return }
+    assert trace(invalid)?.observe([200,250])? is .Fault { kind: .None, .. }
+    let .Err(problem) = (try replay(invalid,claim)) else { assert false; return }
     assert problem.why.contains("guard is false")
     let args: Vec<blood.eval.Val> = [.Bits { bits: 200 }, .Bits { bits: 250 }]
     let heap = blood.eval.heap_new()
@@ -91,7 +122,13 @@ test "boolean branch with a normal direct call" provide { std.os.Libc, std.sys.S
     let src = "namespace p;\nfn id(x: u8) -> u8 { x }\nfn choose(b: bool, x: u8) -> u8 ensures { r => r == x } { if b { id(x) } else { x } }"
     let p = compile(src, "p.choose")?
     let .Proved { admitted, .. } = verified(p)? else { assert false; return }
-    assert admitted == 512
+    assert admitted == "512"
+    for (test_expr,truth) in [("b","True"),("!b","neg(False)")] {
+        let q = compile("fn f(b: bool) -> bool requires $test_expr { b }","f")?
+        let e = generate(q,MAX_SEARCH)?
+        assert replay(q,e)? is .Proved { admitted: "1", excluded: "1", .. }
+        assert dump(e.spec.view_of())?.contains("branch($truth,")
+    }
 }
 
 test "linked callee changes invalidate the caller's evidence" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
@@ -99,8 +136,8 @@ test "linked callee changes invalidate the caller's evidence" provide { std.os.L
     let p = compile("${lead}fn id(x: u8) -> u8 { x }", "p.call")?
     let q = compile("${lead}fn id(x: u8) -> u8 { 0 }", "p.call")?
     assert p.key != q.key
-    let bytes = generate(p, oath.kernel.MAX_ROWS)?
-    assert (try replay(q, bytes.view_of())) is .Err(_)
+    let bytes = generate(p,MAX_SEARCH)?
+    assert (try replay(q,bytes)) is .Err(_)
     assert refutation(q)?.trap == "ensures_violation"
 }
 
@@ -117,40 +154,22 @@ test "call paths reject mutual recursion and allow repeated sibling calls" provi
     let cycle = "fn first(x: u8) -> u8 { if x == 0 { return 0 }; second(x - 1) }
         fn second(x: u8) -> u8 { if x == 0 { return 1 }; first(x - 1) }"
     let p = compile(cycle,"first")?
-    let .Err(reason) = try model(p.module) else { assert false; return }
+    let .Err(reason) = try trace(p) else { assert false; return }
     assert reason.why == "recursive calls are unsupported"
     assert reason.site is .Some(Site { function: 1, .. })
     let nested = "fn id(x: u8) -> u8 { x }
         fn twice(x: u8) -> u8 ensures { r => r == x } { id(id(x)) }"
-    assert verified(compile(nested,"twice")?)? is .Proved { admitted: 256, .. }
-}
-
-test "binary operations refuse mismatched widths before indexing or emitting gates" {
-    for (a,b) in [(0u64,1u64),(1u64,0u64),(8u64,16u64),(16u64,8u64)] {
-        let c = oath.kernel.Circuit { inputs: 0 }
-        for op in [compiler.BirBinOp.Eq,.Ne,.IntAddChecked,.IntSubChecked,.IntDivChecked,.IntRemChecked] {
-            let result = try binary(mut c,op,constant(a,0),constant(b,0))
-            assert result is .Err(Problem { why: "inconsistent binary operand widths" })
-            assert c.gates.len() == 0
-        }
-    }
+    assert verified(compile(nested,"twice")?)? is .Proved { admitted: "256", .. }
 }
 
 test "unit equality and inequality agree with the zero-bit model and Blood" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    let c = oath.kernel.Circuit { inputs: 0 }
-    let same = binary(mut c,.Eq,Word {},Word {})?
-    let different = binary(mut c,.Ne,Word {},Word {})?
-    let g = oath.kernel.Goal { circuit: c, safe: 1, normal: 1 }
-    let bits = g.evaluate(0) ?? fail Problem { why: "invalid circuit" }
-    assert same.value.bits.len() == 1 && same.value.value(bits) == 1
-    assert different.value.bits.len() == 1 && different.value.value(bits) == 0
     // Blood's reporting ABI admits only bool and scalar entry arguments.
     // Exercise the actual Unit operation in a linked callee.
     for (op,expected) in [("==","r"),("!=","!r")] {
         let p = compile("fn both(x: (), y: ()) -> bool { x $op y }
             fn f() -> bool ensures { r => $expected } { both((), ()) }","f")?
         assert p.sources.len() == 2
-        assert verified(p)? is .Proved { admitted: 1, total: 1, .. }
+        assert verified(p)? is .Proved { admitted: "1", total: "1", .. }
     }
 }
 
@@ -158,23 +177,26 @@ test "both arms and early returns pass through the postcondition" provide { std.
     let src = "fn f(x: u8) -> u8 ensures { r => r == x } { if x == 99 { return 98 }; x }"
     let v = refutation(compile(src, "f")?)?
     assert v.trap == "ensures_violation" && v.input[0].value == 99
-    let good = compile("fn f(x: u8) -> u8 ensures { r => r == x } { if x == 99 { return 99 }; x }", "f")?
-    assert verified(good)? is .Proved { admitted: 256, .. }
+    let outside = compile("fn f(x: u8) -> u8 ensures { r => r == x } { if x == 99 { return 99 }; x }", "f")?
+    assert (try verified(outside)) is .Err(Problem { why: "unsigned constant exceeds 64" })
+    let good = compile("fn f(x: u8) -> u8 ensures { r => r == x } { if x == 42 { return 42 }; x }", "f")?
+    assert verified(good)? is .Proved { admitted: "256", .. }
 }
 
 test "unit and the full 32-bit input domain have exact cardinalities" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let unit = compile("fn f() {}", "f")?
-    assert verified(unit)? is .Proved { admitted: 1, total: 1, .. }
+    assert verified(unit)? is .Proved { admitted: "1", total: "1", .. }
     let both = compile("fn f(x: u16, y: u16) -> u16 ensures { r => r <= x && r <= y } { if x < y { x } else { y } }", "f")?
-    assert verified(both)? is .Proved { admitted: 4294967296, total: 4294967296, .. }
+    assert verified(both)? is .Proved { admitted: "4294967296", total: "4294967296", .. }
     let over = compile("fn f(x: u16, y: u16, b: bool) -> u16 { if b { x } else { y } }", "f")?
-    let .Err(problem) = (try verified(over)) else { assert false; return }
-    assert problem.why.contains("32 input bits")
+    assert verified(over)? is .Proved { admitted: "8589934592", .. }
+    let too_many = compile("fn f(x: u64, b: bool) -> u64 { if b { x } else { 0 } }", "f")?
+    assert (try verified(too_many)) is .Err(Problem { why: "more than 64 input bits" })
 }
 
 test "guarded division and remainder reach the right fault" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let q = compile("fn f(x: u8, d: u8) -> u8 requires d > 0 ensures { r => r < d } { x % d }", "f")?
-    assert verified(q)? is .Proved { admitted: 65280, .. }
+    assert verified(q)? is .Proved { admitted: "65280", .. }
     let bad = compile("fn f(x: u8) -> u8 requires x > 0 { x % (x - 1) }", "f")?
     let v = refutation(bad)?
     assert v.trap == "division_by_zero" && v.input[0].value == 1

@@ -1,0 +1,190 @@
+/// Independent bit-vector oracle. A word holds circuit wires, least significant
+/// bit first. Unit has zero bits; a Boolean has one.
+namespace oath.prover
+
+struct Problem { why: str }
+@derive(Copy)
+enum Operation { Eq, Ne, Lt, Le, Ge, Gt, Add, Sub, Div, Rem }
+
+struct Word { bits: Vec<u32> = [] }
+struct Arithmetic { value: Word, invalid: u32 = 0 }
+
+fn constant(width: u64, bits: u64) -> Word {
+    Word { bits: [((bits >> i) & 1).to_u32() for i in 0..width] }
+}
+
+fn Word.value(w: Word, values: Vec<bool>) -> u64 {
+    let result = 0u64
+    for i in 0..w.bits.len() {
+        if values[w.bits[i].to_u64()] { result = result | (1u64 << i) }
+    }
+    result
+}
+
+fn mux(mut c: oath.prover.Circuit, cond: u32, yes: u32, no: u32) -> u32 {
+    let id = c.inputs + 2 + c.gates.len().to_u32()
+    c.gates.push(oath.prover.Ite { cond, yes, no })
+    id
+}
+
+fn invert(mut c: oath.prover.Circuit, x: u32) -> u32 { mux(mut c, x, 0, 1) }
+fn either(mut c: oath.prover.Circuit, x: u32, y: u32) -> u32 { mux(mut c, x, 1, y) }
+
+priv fn xor_bit(mut c: oath.prover.Circuit, x: u32, y: u32) -> u32 {
+    let neg = invert(mut c, y)
+    mux(mut c, x, neg, y)
+}
+
+fn choose(mut c: oath.prover.Circuit, cond: u32, yes: Word, no: Word) -> Word {
+    Word { bits: [mux(mut c, cond, yes.bits[i], no.bits[i]) for i in 0..yes.bits.len()] }
+}
+
+/// When the two bits differ, addition propagates its carry and
+/// subtraction borrows iff the subtrahend bit is set. When equal,
+/// addition generates the common bit and subtraction propagates.
+priv fn ripple(mut c: oath.prover.Circuit, x: Word, y: Word, sub: bool) -> Arithmetic {
+    let carry = 0u32
+    let out = Word {}
+    for i in 0..x.bits.len() {
+        let diff = xor_bit(mut c, x.bits[i], y.bits[i])
+        out.bits.push(xor_bit(mut c, diff, carry))
+        carry = if sub { mux(mut c, diff, y.bits[i], carry) } else { mux(mut c, diff, carry, x.bits[i]) }
+    }
+    Arithmetic { value: out, invalid: carry }
+}
+
+/// Most significant differing bit determines the ordering. Unit has no
+/// differing bit: the empty loop leaves unequal false, so () == ().
+priv fn compare(mut c: Circuit, x: Word, y: Word, op: Operation) -> u32 {
+    let less = 0u32
+    let unequal = 0u32
+    for i in 0..x.bits.len() {
+        let diff = xor_bit(mut c, x.bits[i], y.bits[i])
+        less = mux(mut c, diff, y.bits[i], less)
+        unequal = either(mut c, unequal, diff)
+    }
+    match op {
+        .Eq => invert(mut c, unequal)
+        .Ne => unequal
+        .Lt => less
+        .Ge => invert(mut c, less)
+        .Le => mux(mut c, unequal, less, 1)
+        .Gt => mux(mut c, less, 0, unequal)
+        _ => 0
+    }
+}
+
+/// Restoring division: shift in one dividend bit, then keep the trial
+/// subtraction exactly when it did not borrow. Use an extra bit for the shift.
+priv fn divide(mut c: oath.prover.Circuit, x: Word, y: Word, rem: bool) -> Arithmetic {
+    let n = x.bits.len()
+    let zero = 1u32
+    for bit in y.bits { zero = mux(mut c, bit, 0, zero) }
+    let divisor = y.clone()
+    divisor.bits.push(0)
+    let quotient = constant(n, 0)
+    let rest = constant(n + 1, 0)
+    for j in 0..n {
+        let i = n - 1 - j
+        let shifted = Word { bits: [x.bits[i]] }
+        for k in 0..n { shifted.bits.push(rest.bits[k]) }
+        let trial = ripple(mut c, shifted, divisor, true)
+        quotient.bits[i] = invert(mut c, trial.invalid)
+        rest = choose(mut c, trial.invalid, shifted, trial.value)
+    }
+    let value = if rem { Word { bits: [rest.bits[i] for i in 0..n] } } else { quotient }
+    Arithmetic { value, invalid: zero }
+}
+
+fn binary(mut c: Circuit, op: Operation, x: Word, y: Word) -> Arithmetic fails { Problem } {
+    if x.bits.len() != y.bits.len() { fail Problem { why: "inconsistent binary operand widths" } }
+    match op {
+        .Add => ripple(mut c, x, y, false)
+        .Sub => ripple(mut c, x, y, true)
+        .Div => divide(mut c, x, y, false)
+        .Rem => divide(mut c, x, y, true)
+        .Eq | .Ne | .Lt | .Le | .Gt | .Ge => {
+            let bit = compare(mut c, x, y, op)
+            Arithmetic { value: Word { bits: [bit] } }
+        }
+    }
+}
+
+test "binary operations refuse mismatched widths before indexing or emitting gates" {
+    for (a,b) in [(0u64,1u64),(1u64,0u64),(8u64,16u64),(16u64,8u64)] {
+        let c = Circuit { inputs: 0 }
+        for op in [Operation.Eq,.Ne,.Add,.Sub,.Div,.Rem] {
+            let result = try binary(mut c,op,constant(a,0),constant(b,0))
+            assert result is .Err(Problem { why: "inconsistent binary operand widths" })
+            assert c.gates.len() == 0
+        }
+    }
+}
+
+test "unit equality and inequality in the zero-bit oracle" {
+    let c = Circuit { inputs: 0 }
+    let same = binary(mut c,.Eq,Word {},Word {})?
+    let different = binary(mut c,.Ne,Word {},Word {})?
+    let g = Goal { circuit: c, safe: 1, normal: 1 }
+    let bits = g.evaluate(0) ?? fail Problem { why: "invalid circuit" }
+    assert same.value.bits.len() == 1 && same.value.value(bits) == 1
+    assert different.value.bits.len() == 1 && different.value.value(bits) == 0
+}
+
+/// Evaluate 64 adjacent pairs at once. Each bit is one assignment.
+priv fn batch(c: Circuit, left: Word, right: Word, lo: u64, base: u64) -> Vec<u64> {
+    let wires = Vec.filled(2 + c.inputs.to_u64(), 0u64)
+    wires[1] = std.u64.MAX
+    for bit in 0..8 {
+        let x = left.bits[bit].to_u64()
+        let y = right.bits[bit].to_u64()
+        if ((lo >> bit) & 1) != 0 { wires[x] = std.u64.MAX }
+        let mask = 0u64
+        for lane in 0..64 { mask = mask | ((((base + lane) >> bit) & 1) << lane) }
+        wires[y] = mask
+    }
+    for gate in c.gates {
+        let cond = wires[gate.cond.to_u64()]
+        let result = (cond & wires[gate.yes.to_u64()]) | ((cond ^ std.u64.MAX) & wires[gate.no.to_u64()])
+        wires.push(result)
+    }
+    wires
+}
+
+priv fn read_lane(word: Word, wires: Vec<u64>, mask: u64) -> u64 {
+    let value = 0u64
+    for bit in 0..word.bits.len() {
+        if (wires[word.bits[bit].to_u64()] & mask) != 0 { value = value | (1u64 << bit) }
+    }
+    value
+}
+
+@tag("exhaustive")
+test "byte arithmetic circuits agree with wide arithmetic for every pair" {
+    let c = Circuit { inputs: 16 }
+    let x = Word { bits: [i.to_u32() + 2 for i in 0..8] }
+    let y = Word { bits: [i.to_u32() + 10 for i in 0..8] }
+    let sum = binary(mut c, .Add, x, y)?
+    let diff = binary(mut c, .Sub, x, y)?
+    let quot = binary(mut c, .Div, x, y)?
+    let rem = binary(mut c, .Rem, x, y)?
+    for a in 0..256 {
+        for group in 0..4 {
+            let wires = batch(c, x, y, a, group * 64)
+            for lane in 0..64 {
+                let mask = 1u64 << lane
+                let b = group * 64 + lane
+                assert read_lane(sum.value, wires, mask) == (a + b) % 256
+                assert read_lane(diff.value, wires, mask) == (a + 256 - b) % 256
+                assert ((wires[sum.invalid.to_u64()] & mask) != 0) == (a + b > 255)
+                assert ((wires[diff.invalid.to_u64()] & mask) != 0) == (a < b)
+                assert ((wires[quot.invalid.to_u64()] & mask) != 0) == (b == 0)
+                assert ((wires[rem.invalid.to_u64()] & mask) != 0) == (b == 0)
+                if b != 0 {
+                    assert read_lane(quot.value, wires, mask) == a / b
+                    assert read_lane(rem.value, wires, mask) == a % b
+                }
+            }
+        }
+    }
+}

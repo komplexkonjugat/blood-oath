@@ -1,0 +1,356 @@
+/// Symbolic execution of the strictly decoded linked module. Values refer
+/// to earlier expressions. Events are in depth-first order: a successful
+/// guard or a true edge continues at the next event. Calls are inlined.
+/// A false edge points forward to the start of the other subtree.
+namespace oath
+
+@derive(Copy)
+struct Site { function: u32, origin: Option<u32> }
+
+@derive(Copy)
+enum Expression {
+    Input
+    Cursor
+    Read(u64)
+    Literal(u64)
+    Not(u64)
+    Extend(u64)
+    Binary { op: compiler.BirBinOp, x: u64, y: u64 }
+}
+
+@derive(Copy)
+struct Scalar { width: u64, expr: Expression }
+
+@derive(Copy)
+enum Event {
+    Guard { result: u64, site: Site, trap: Option<compiler.BirTrapKind> }
+    Branch { condition: u64, other: u64 }
+    Return(u64)
+    Continue(u64)
+    Trap { kind: compiler.BirTrapKind, site: Site, caller: Option<Site> }
+}
+
+struct Trace {
+    inputs: u64
+    bits: u64 = 0
+    result_width: u64
+    values: Vec<Scalar> = []
+    unit: Option<u64> = .None
+    // Include short-circuit operands while the entry requires is pending.
+    entry_tests: Vec<u64> = []
+    events: Vec<Event> = []
+    scan: Option<Scan> = .None
+}
+
+priv struct Frame {
+    function: u32
+    block: u32 = 0
+    offset: u64 = 0
+    active: Vec<u32> = []
+    checked: u64 = 0
+    rejecting: bool = false
+    slots: Vec<Option<u64>>
+    regs: Vec<Option<u64>>
+    caller: Option<Site>
+    dst: u32
+}
+
+fn maximum(w: u64) -> u64 { if w == 64 { std.u64.MAX } else { (1u64 << w) - 1 } }
+
+priv fn width(m: compiler.BirModule, ty: u32) -> u64 fails { Problem } {
+    if ty.to_u64() >= m.types.len() { fail Problem { why: "invalid type index" } }
+    match m.types[ty.to_u64()] {
+        .Unit => 0
+        .Bool => 1
+        .Scalar { scalar: .U8 } => 8
+        .Scalar { scalar: .U16 } => 16
+        .Scalar { scalar: .U32 } => 32
+        .Scalar { scalar: .U64 } => 64
+        _ => fail Problem { why: "unsupported BIR type; expected (), bool or unsigned u8/u16/u32/u64" }
+    }
+}
+
+priv fn validate_subset(m: compiler.BirModule, f: compiler.BirFunction, array: Option<u32>) fails { Problem } {
+    if f.blocks.len() == 0 { fail Problem { why: "function has no entry block" } }
+    if f.needs.len() != 0 || f.fails is .Some || f.wired.len() != 0 || f.uses_arena || f.budget is .Some {
+        fail Problem { why: "effects, declared failures, arenas and function budgets are unsupported" }
+    }
+    if f.slots.len() + f.reg_types.len() > 1024 { fail Problem { why: "symbolic frame budget exhausted" } }
+    for p in f.params {
+        if p.convention is .Inout { fail Problem { why: "mutable parameters are unsupported" } }
+        let _ = width(m,p.ty)?
+    }
+    for slot in f.slots { if array != .Some(slot.ty) { let _ = width(m,slot.ty)? } }
+    for ty in f.reg_types { if array != .Some(ty) { let _ = width(m,ty)? } }
+    let _ = width(m,f.return_type)?
+}
+
+priv fn enter(m: compiler.BirModule, t: Trace, index: u32, args: Vec<u64>, caller: Option<Site>, dst: u32)
+    -> Frame fails { Problem }
+{
+    let f = m.functions[index.to_u64()].function
+    if args.len() != f.params.len() { fail Problem { why: "call arity mismatch" } }
+    let slots = Vec.filled(f.slots.len(), Option<u64>.None)
+    for i in 0..args.len() {
+        let id = f.params[i].slot.to_u64()
+        if id >= slots.len() || slots[id] is .Some || f.slots[id].ty != f.params[i].ty ||
+           t.values[args[i]].width != width(m,f.params[i].ty)? { fail Problem { why: "call argument type mismatch" } }
+        slots[id] = .Some(args[i])
+    }
+    Frame { function: index, slots, regs: Vec.filled(f.reg_types.len(), Option<u64>.None), caller, dst }
+}
+
+priv fn read(ids: Vec<Option<u64>>, id: u32) -> u64 fails { Problem } {
+    if id.to_u64() >= ids.len() { fail Problem { why: "invalid register or slot" } }
+    ids[id.to_u64()] ?? fail Problem { why: "read of an uninitialized register or slot" }
+}
+
+priv fn slot(place: compiler.BirPlace) -> u32 fails { Problem } {
+    if place.projections.len() != 0 { fail Problem { why: "place projections are unsupported" } }
+    place.root
+}
+
+priv fn arguments(frame: Frame, args: Vec<compiler.BirCallArg>) -> Vec<u64> fails { Problem } {
+    let out: Vec<u64> = []
+    for arg in args {
+        match arg {
+            .ByValue { reg, convention } if !(convention is .Inout) => out.push(read(frame.regs, reg)?)
+            .ByPlace { place, convention: .Read } => out.push(read(frame.slots, slot(place)?)?)
+            _ => fail Problem { why: "unsupported calling convention" }
+        }
+    }
+    out
+}
+
+/// Every inferred fact has the same proof obligation as a checked
+/// operation. The evaluator reports a gap, not an ordinary trap, on failure.
+priv fn Trace.operation(mut t: Trace, size: u64, op: compiler.BirBinOp, x: u64, y: u64, site: Site)
+    -> Scalar fails { Problem }
+{
+    if t.values[x].width != size || t.values[y].width != size || (size < 8 && !(op is .Eq | .Ne)) {
+        fail Problem { why: "inconsistent binary operand type" }
+    }
+    let expr = Expression.Binary { op, x, y }
+    let trap: Option<compiler.BirTrapKind> = match op {
+        .Eq | .Ne | .Lt | .Le | .Gt | .Ge => return Scalar { width: 1, expr }
+        .IntAddWrap | .IntSubWrap => return Scalar { width: size, expr }
+        .IntAddChecked | .IntSubChecked => .Some(.IntegerOverflow)
+        .IntDivChecked | .IntRemChecked => .Some(.DivisionByZero)
+        .IntAddNoWrap | .IntSubNoWrap | .IntDivNonZero | .IntRemNonZero => .None
+        .IntMulChecked | .IntMulNoWrap | .IntMulWrap => fail Problem { why: "unsigned multiplication is unsupported" }
+        _ => fail Problem { why: "unsupported BIR binary operation" }
+    }
+    t.events.push(.Guard { result: t.values.len(), site, trap })
+    Scalar { width: size, expr }
+}
+
+priv fn Frame.assign(mut frame: Frame, m: compiler.BirModule, t: Trace, dst: u32, id: u64) fails { Problem } {
+    let ty = m.functions[frame.function.to_u64()].function.reg_types.get_cloned(dst.to_u64())
+        ?? fail Problem { why: "invalid destination register" }
+    if width(m,ty)? != t.values[id].width { fail Problem { why: "instruction result type mismatch" } }
+    frame.regs[dst.to_u64()] = .Some(id)
+}
+
+fn Trace.instruction(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst: compiler.BirInst)
+    fails { Problem }
+{
+    let site = Site { function: frame.function, origin: inst.origin }
+    let (dst,v) = match inst.op {
+        .Const { dst, value } => {
+            let v = match value {
+                .Unit => Scalar { width: 0, expr: .Literal(0) }
+                .Bool { value: b } => Scalar { width: 1, expr: .Literal(if b { 1u64 } else { 0u64 }) }
+                .Scalar { scalar, bits } => {
+                    if !(scalar is .U8 | .U16 | .U32 | .U64) || bits > maximum(compiler.bit_width(scalar)) {
+                        fail Problem { why: "invalid unsigned literal" }
+                    }
+                    Scalar { width: compiler.bit_width(scalar), expr: .Literal(bits) }
+                }
+            }
+            (dst,v)
+        }
+        .Copy { dst, src } => {
+            let id = read(frame.regs,src)?
+            return frame.assign(m,t,dst,id)?
+        }
+        .LoadPlace { dst, place } if place.projections.len() != 0 => (dst,t.indexed(frame,place,site)?)
+        .LoadPlace { dst, place } | .LendPlace { dst, place } => {
+            let id = read(frame.slots,slot(place)?)?
+            return frame.assign(m,t,dst,id)?
+        }
+        .StorePlace { place, src } => {
+            let id = slot(place)?.to_u64()
+            let v = read(frame.regs,src)?
+            if id >= frame.slots.len() || width(m,m.functions[frame.function.to_u64()].function.slots[id].ty)? != t.values[v].width {
+                fail Problem { why: "invalid store" }
+            }
+            frame.slots[id] = .Some(v)
+            return
+        }
+        .TakeSlot { dst, slot: id } => {
+            let v = read(frame.slots,id)?
+            frame.assign(m,t,dst,v)?
+            frame.slots[id.to_u64()] = .None
+            return
+        }
+        .DropSlot { slot: id } => {
+            if t.scan is .Some(s) && id == s.array { fail Problem { why: "scan array must remain live" } }
+            if id.to_u64() >= frame.slots.len() { fail Problem { why: "invalid drop slot" } }
+            // eval_drop_slot uses a projected ownership place as a write,
+            // even when the instruction itself names a different slot.
+            if inst.ownership is .Some(row) {
+                let .Drop { access: .Root { at }, .. } = row else { fail Problem { why: "unsupported drop" } }
+                if at.root != id || at.projections.len() != 0 { fail Problem { why: "expected a whole-slot drop" } }
+            }
+            frame.slots[id.to_u64()] = .None
+            return
+        }
+        .Unary { dst, op: .BoolNot, src, ty } => {
+            let x = read(frame.regs, src)?
+            if width(m,ty)? != 1 || t.values[x].width != 1 { fail Problem { why: "non-Boolean negation" } }
+            (dst,Scalar { width: 1, expr: .Not(x) })
+        }
+        .Binary { dst, op, lhs, rhs, operand_ty } => {
+            (dst,t.operation(width(m,operand_ty)?,op,read(frame.regs,lhs)?,read(frame.regs,rhs)?,site)?)
+        }
+        .Cast { dst, src, src_ty, dst_ty, kind: .IntExtendUnsigned } => {
+            let x = read(frame.regs, src)?
+            let a = width(m,src_ty)?
+            let b = width(m,dst_ty)?
+            if t.values[x].width != a || a < 8 || a >= b {
+                fail Problem { why: "unsupported unsigned extension" }
+            }
+            (dst,Scalar { width: b, expr: .Extend(x) })
+        }
+        _ => fail Problem { why: "unsupported BIR instruction: ${compiler.bir_op_name(inst.op)}" }
+    }
+    if v.width == 0 && v.expr is .Literal(0) {
+        if t.unit is .Some(id) { return frame.assign(m,t,dst,id)? }
+        t.unit = .Some(t.values.len())
+    }
+    t.values.push(v)
+    frame.assign(m,t,dst,t.values.len()-1)?
+}
+
+/// Keep the entire calling continuation on both successors. Only the
+/// outermost RequiresViolation can remove an input from the domain.
+fn trace(p: Program) -> Trace fails { Problem } {
+    let m = p.module
+    if p.sources.len() != m.functions.len() { fail Problem { why: "missing linked source" } }
+    if m.functions.len() == 0 || m.functions[0].def != m.entry { fail Problem { why: "missing BIR entry" } }
+    let array = scan_type(m)
+    for i in 0..m.functions.len() {
+        try { validate_subset(m,m.functions[i].function,array)? } catch {
+            Problem { why } => fail Problem { why, site: .Some(Site { function: i.to_u32(), origin: .None }) }
+        }
+    }
+    let entry = m.functions[0].function
+    let t = Trace { inputs: entry.params.len(), result_width: width(m,entry.return_type)? }
+    for param in entry.params {
+        let w = width(m,param.ty)?
+        t.bits += w
+        if t.bits > 64 { fail Problem { why: "more than 64 input bits" } }
+        t.values.push(Scalar { width: w, expr: .Input })
+    }
+    let frame = enter(m,t,0,[i for i in 0..t.inputs],.None,0)?
+    if array is .Some(ty) { t.start_scan(p,mut frame,ty)? }
+    let stack: Vec<Frame> = []
+    let pending: Vec<(u64,Frame,Vec<Frame>)> = []
+    let visits = 0u64
+    loop {
+        let f = m.functions[frame.function.to_u64()].function
+        let source = p.sources[frame.function.to_u64()]
+        if frame.offset == 0 {
+            if frame.block.to_u64() >= f.blocks.len() { fail Problem { why: "invalid block index" } }
+            // Each DFS continuation owns its active ancestry, so a join is
+            // fine in either direction but re-entering an ancestor is a cycle.
+            if frame.active.contains(frame.block) { fail Problem { why: "loops are unsupported" } }
+            if visits >= 2048 || pending.len() >= 128 { fail Problem { why: "symbolic path budget exhausted" } }
+            visits += 1
+            frame.active.push(frame.block)
+        }
+        let block = f.blocks[frame.block.to_u64()]
+        if frame.offset < block.insts.len() {
+            let inst = block.insts[frame.offset]
+            frame.offset += 1
+            let site = Site { function: frame.function, origin: inst.origin }
+            if inst.op is .Call { dst, callee, args } {
+                let id = for i in 0..m.functions.len() {
+                    if m.functions[i].def == callee { break i.to_u32() }
+                } else { fail Problem { why: "direct call has no linked body", site: .Some(site) } }
+                if frame.function == id || stack.any(|a| a.function == id) {
+                    fail Problem { why: "recursive calls are unsupported", site: .Some(site) }
+                }
+                if stack.len() >= 31 { fail Problem { why: "call depth budget exhausted" } }
+                let next = enter(m,t,id,arguments(frame,args)?,.Some(site),dst)?
+                stack.push(move frame)
+                frame = move next
+            } else {
+                try { t.instruction(m,mut frame,inst)? } catch {
+                    Problem { why } => fail Problem { why, site: .Some(site) }
+                }
+                if t.values.len() > 65536 { fail Problem { why: "symbolic expression budget exhausted" } }
+            }
+            continue
+        }
+        frame.offset = 0
+        match block.term {
+            .Jump { target } => {
+                if t.scan is .Some(s) && target == s.header {
+                    if frame.checked != 0 { fail Problem { why: "contract check on a loop continuation" } }
+                    t.events.push(.Continue(read(frame.slots,s.cursor)?))
+                } else { frame.block = target; continue }
+            }
+            .Branch { cond, then_bb, else_bb, .. } => {
+                let condition = read(frame.regs,cond)?
+                if t.values[condition].width != 1 { fail Problem { why: "non-Boolean branch" } }
+                if frame.caller is .None && frame.checked < source.checks.len() && !source.checks[frame.checked].promise {
+                    t.entry_tests.push(condition)
+                }
+                if else_bb.to_u64() >= f.blocks.len() { fail Problem { why: "invalid branch index" } }
+                let failure = f.blocks[else_bb.to_u64()]
+                if failure.term is .Trap { kind, origin } && (kind is .RequiresViolation | .EnsuresViolation) {
+                    if failure.insts.len() != 0 || !source.matches_clause(frame.checked,kind,origin,block,cond) {
+                        fail Problem { why: "contract branch does not match the next source clause" }
+                    }
+                    frame.rejecting = true
+                }
+                frame.block = else_bb
+                pending.push((t.events.len(),frame.clone(),stack.clone()))
+                if frame.rejecting { frame.checked += 1; frame.rejecting = false }
+                t.events.push(.Branch { condition, other: 0 })
+                frame.block = then_bb
+                continue
+            }
+            .Return { value, .. } => {
+                if frame.checked != source.checks.len() { fail Problem { why: "return bypasses a contract check" } }
+                let v = read(frame.regs,value)?
+                if t.values[v].width != width(m,f.return_type)? { fail Problem { why: "return type mismatch" } }
+                if (try stack.pop()) is .Ok(parent) {
+                    parent.assign(m,t,frame.dst,v)?
+                    frame = move parent
+                    continue
+                }
+                t.events.push(.Return(v))
+            }
+            .Trap { kind, origin } => {
+                if (kind is .RequiresViolation | .EnsuresViolation) && !frame.rejecting {
+                    fail Problem { why: "contract trap without a matching branch" }
+                }
+                let site = Site { function: frame.function, origin }
+                t.events.push(.Trap { kind, site, caller: frame.caller })
+            }
+            _ => fail Problem { why: "unsupported BIR terminator" }
+        }
+        let .Ok((at,other,parents)) = try pending.pop() else {
+            if t.scan is .Some && (!t.events.any(|e| e is .Continue) || !t.values.any(|v| v.expr is .Read)) {
+                fail Problem { why: "expected a scan with a bounded read and a back edge" }
+            }
+            return t
+        }
+        let .Branch { condition, .. } = t.events[at] else { fail Problem { why: "invalid branch index" } }
+        t.events[at] = .Branch { condition, other: t.events.len() }
+        frame = move other
+        stack = move parents
+    }
+}

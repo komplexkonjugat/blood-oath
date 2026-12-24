@@ -1,0 +1,62 @@
+base OCS SHA-256 71d0f7e6618b2c68e53ec300418fbc31ea8a3625184208c64830cc0c6de9f575
+
+all_widths:
+  forall (v0: Nat) ->
+  forall (v1: Le(2,v0)) ->
+  forall (v2: Nat) ->
+  forall (v3: Nat) ->
+  forall (v4: Fits(v0,v2)) ->
+  forall (v5: Fits(v0,v3)) ->
+  Correct(lt(v2,v3),Mean(v2,v3),
+    branch(lt(v2,v3),
+      guard(le(v2,v3),
+        guard(lt(0,2),
+          guard(le(add(v2,right_size(sub(v3,v2))),capacity(v0)),
+            branch(le(v2,add(v2,right_size(sub(v3,v2)))),
+              branch(lt(add(v2,right_size(sub(v3,v2))),v3),
+                guard(le(add(v2,v3),capacity(add(v0,v0))),
+                  guard(lt(0,2),
+                    branch(same(add(v2,right_size(sub(v3,v2))),right_size(add(v2,v3))),
+                      returned(add(v2,right_size(sub(v3,v2)))),
+                      fault))),
+                fault),
+              fault)))),
+      denied))
+
+entry_e2aa816d565a896500e0816190c50d76:
+  forall (v0: Nat) ->
+  forall (v1: Nat) ->
+  forall (v2: Fits(32,v0)) ->
+  forall (v3: Fits(32,v1)) ->
+  Correct(lt(v0,v1),Mean(v0,v1),
+    branch(lt(v0,v1),
+      guard(le(v0,v1),
+        guard(lt(0,2),
+          guard(le(add(v0,right_size(sub(v1,v0))),capacity(32)),
+            branch(le(v0,add(v0,right_size(sub(v1,v0)))),
+              branch(lt(add(v0,right_size(sub(v1,v0))),v1),
+                guard(le(add(v0,v1),capacity(add(32,32))),
+                  guard(lt(0,2),
+                    branch(same(add(v0,right_size(sub(v1,v0))),right_size(add(v0,v1))),
+                      returned(add(v0,right_size(sub(v1,v0)))),
+                      fault))),
+                fault),
+              fault)))),
+      denied))
+
+live_0f8d4da2533be88f18ed962aa2605215:
+  Admitted(lt(0,1),
+    branch(lt(0,1),
+      guard(le(0,1),
+        guard(lt(0,2),
+          guard(le(add(0,right_size(sub(1,0))),capacity(32)),
+            branch(le(0,add(0,right_size(sub(1,0)))),
+              branch(lt(add(0,right_size(sub(1,0))),1),
+                guard(le(add(0,1),capacity(add(32,32))),
+                  guard(lt(0,2),
+                    branch(same(add(0,right_size(sub(1,0))),right_size(add(0,1))),
+                      returned(add(0,right_size(sub(1,0)))),
+                      fault))),
+                fault),
+              fault)))),
+      denied))

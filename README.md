@@ -4,25 +4,35 @@
 
 **Every promise has a proof… written in Blood.**
 
-[Worked example](#a-worked-example) · [Get started](#get-started) · [Mathematical proofs](docs/PROOFS.md) · [Proof guarantees](#what-a-proof-guarantees) · [Design](DESIGN.md) · [Roadmap](#roadmap)
+[Worked example](#a-worked-example) · [Get started](#get-started) · [Linked goals](docs/BRIDGE.md) · [Mathematical proofs](docs/PROOFS.md) · [Lean certification](lean/README.md) · [Guarantees](#what-a-proof-guarantees) · [Design](DESIGN.md)
 
 </div>
 
-Blood Oath is an experimental, agent-first extension of [Blood](https://github.com/anomalyco/blood) for proving that functions meet their existing contracts on **every permitted input**. Our long-term goals include [full dependent type theory](DESIGN.md#dependent-core) and [verified compilation](DESIGN.md#from-source-to-machine-code).
+Blood Oath is an experimental extension of [Blood](https://github.com/anomalyco/blood) for proving that functions meet their contracts on **every permitted input**. It works with ordinary `requires` and `ensures` clauses. When a function breaks a promise, Blood Oath can give you an input and the expression that trapped.
 
-> [!NOTE]
-> **0.1.0-alpha.2 — Mathematical Foundations** adds a [dependent proof language](docs/PROOFS.md). `oath.core` checks theorems about pure `.proof` definitions. `oath.kernel` checks Boolean goals for [acyclic Blood intermediate code](#scope-and-trust) with at most 32 input bits. Neither verifies compiled machine code.
-> [Build from source](#get-started) to [check the stable index](#check-a-mathematical-proof) or [find and fix an integer overflow](#a-worked-example). See [milestone status](docs/PROGRESS.md) for validation and limits.
+**0.2.0 uses one proof kernel.** The same [718 lines of Blood](docs/PROGRESS.md#code-to-review) check proofs for a [stable index over arbitrary finite lists](math/index.proof), two [executable midpoint functions](examples/midpoint.blood) and a [bounded loop](examples/first.blood). The verifier derives the function claims from linked Blood intermediate representation (BIR). Every positive result, including a cache hit, requires fresh `oath.core` checking of every definition and proof.
 
-Blood already gives us executable contracts, ownership, and typed effects. Blood Oath builds on those foundations, with the goal of making correctness proofs as natural to write, check, and reuse as Blood programs themselves.
+The `u32` midpoint proof classifies **all 2⁶⁴ input pairs**. It proves exactly which pairs pass the precondition, checks each intermediate arithmetic bound and shows that every admitted call returns the floor average. [Inspect the complete goal](docs/goals/midpoint_u32.txt).
 
-We've written the extension in Blood and integrated it with Blood's compiler and tools. Our goal is a **strict superset**: every valid Blood program should work unchanged, so you can keep using your packages and the standard library.
+### How to check these results
 
-- **Machine-checked proofs.** An agent can write a function and its contract, then ask Blood Oath to find a proof. Anyone can [replay the check independently](DESIGN.md#reproducible-evidence) with a small, deterministic [proof kernel](kernel/RULES.md) written in Blood.
-- **Fast feedback for agents.** The verifier can [reuse proofs](#select-functions-and-reuse-proofs) after unrelated edits and report counterexamples with source locations in JSON. We want the compiler to point agents to the source of each [machine-readable proof obligation](DESIGN.md#agent-first-verification).
-- **Dependent types.** The [mathematical checker](#types-that-depend-on-values) verifies that appending vectors of lengths `n` and `m` gives the elements in order with length `n + m`.
-- **Effects and ownership.** With [formal specifications for effects](DESIGN.md#computation-ownership-and-effects), you could prove that an upload writes only inside its assigned directory and closes every file it opens, even if a write fails.
-- **Verified compilation.** A proof about a Blood function should hold for [the machine code the compiler generates](DESIGN.md#from-source-to-machine-code).
+From a clean checkout with [Blood 0.0.19 and native tools](#get-started):
+
+```sh
+blood run integration/verify.blood
+```
+
+This builds the verifier with a [49-line compiler patch](integration/blood-0.0.19.patch), checks the extracted distribution offline, runs both test engines and lint, and [measures proof costs](docs/BENCHMARKS.md). The tests cover forged evidence, changed contracts and actual native returns and traps. The [mathematical counterexamples](docs/PROOFS.md#checking-defective-implementations) include 14 constructive refutations and 13 false claims tested with fresh, matching digests.
+
+For the independent check, install the [pinned Lean 4 toolchain](lean/lean-toolchain) and run after the Blood command:
+
+```sh
+(cd lean && lean --run Verify.lean --external ../build/bin/proofs ../build/bin/blood-oath)
+```
+
+The [Lean proofs](lean/README.md) establish sound acceptance for a separate checker and consistency under transparent and opaque extensions. The standalone Lean executable replays all 21 pairs, including the index and both midpoints. Lean's kernel also checks ten decoded modules by reduction, including both midpoints and the scan. The Rust kernel nanoda checks the exported theorem dependencies.
+
+Normal Blood Oath builds and use require no Lean installation. The formal results concern the core calculus and decoded terms. Source lowering, BIR translation and native code generation remain [outside the proof](docs/PROGRESS.md#still-trusted).
 
 ## Why Blood?
 
@@ -42,9 +52,7 @@ Blood's [fast implementation](https://github.com/anomalyco/blood/blob/v0.0.19/st
 
 [One test](https://github.com/anomalyco/blood/blob/v0.0.19/std/bytes_tests.blood#L1212-L1228) tries all 65,536 combinations of the two bytes at offsets 19 and 20 in a 72-byte buffer. There are 2<sup>576</sup> possible buffers of that length alone.
 
-We want you to be able to **review the simple version and ship the fast one**. The loop could serve as the specification for every optimization an agent tries. A [future verifier](#roadmap) could check that the optimized code accepts exactly the same inputs as the loop, reports the same error offsets, and never reads out of bounds.
-
-If the fast path and the loop disagree on even one input, a [sound checker](DESIGN.md#trust-boundaries) can't accept the equivalence proof. Nobody has to think of that test case first. Proving that the loop itself implements UTF-8 correctly is a separate step.
+We want you to be able to **review the simple version and ship the fast one**. A [future verifier](#roadmap) could check that the optimized code accepts exactly the same inputs as the loop, reports the same error offsets and never reads out of bounds. Today's [supported fragment](#scope-and-trust) is much smaller. The midpoint example shows how it works.
 
 ## A worked example
 
@@ -63,35 +71,35 @@ fn naive(lo: u8, hi: u8) -> u8
 }
 ```
 
-This works on the first step of every search because `lo` starts at zero. Ask [Blood Oath](#get-started) to check **every range**:
+When `lo` starts at zero, the sum fits. What happens after the first step? Ask [Blood Oath](#get-started) to check the function:
 
 ```sh
-blood-oath prove examples example.naive
+blood-oath prove examples example.naive --out build/naive.ocv
 ```
 
 ```text
 REFUTED  example.naive
   ...
-  input       lo = 128, hi = 192
+  input       lo = 2, hi = 254
   trap        integer_overflow
   at          examples/midpoint.blood:16:5 in example.naive: (lo + hi)
 ```
 
 ### Fix the arithmetic
 
-The midpoint is `160`, but the sum reaches `320` before we divide. The trick is to **make every range start at zero**.
+The midpoint is `128`, but the sum reaches `256` before we divide. To reproduce the trap, run `blood-oath replay examples example.naive build/naive.ocv`. Both commands exit with code 1. Blood's evaluator must agree on the input, trap and source location.
 
 ```text
-index         128             160             192
+index           2             128             254
                |---------------|---------------|
-offset         0               32              64
+offset         0              126             252
 ```
 
-Halve the distance, then add `lo` back: `128 + (192 - 128) / 2 = 160`.
+Halve the distance, then add `lo` back: `2 + (254 - 2) / 2 = 128`.
 
 ### Strengthen the contract
 
-Simply returning `lo` would [pass verification too](oath/replay_tests.blood#L73-L78). We promised *an index*. We never promised *the middle*.
+Simply returning `lo` would [satisfy the range clause](DESIGN.md#midpoint-verification). We promised *an index*. We never promised *the middle*.
 
 The [second `ensures` clause](examples/midpoint.blood#L3-L10) asks for the average rounded down. It uses `u16` so the sum fits.
 
@@ -109,25 +117,35 @@ fn midpoint(lo: u8, hi: u8) -> u8
 `@oath` marks the function for verification. Write the five characters together, once, without arguments: `@ oath` and `@oath()` are errors. Prove the two calculations agree, then replay the proof:
 
 ```sh
-blood-oath prove examples example.midpoint --out build/midpoint.oath
-blood-oath replay examples example.midpoint build/midpoint.oath
+blood-oath prove examples example.midpoint --out build/midpoint.ocp
+blood-oath replay examples example.midpoint build/midpoint.ocp --dump
+blood-oath prove examples example.midpoint_u32 --out build/midpoint_u32.ocp
+blood-oath replay examples example.midpoint_u32 build/midpoint_u32.ocp --dump
 ```
 
 ```text
 PROVED  example.midpoint
   ...
-  proof       5508 steps checked; 32640 of 65536 inputs admitted
+  proof       32640 of 65536 inputs admitted; 32896 excluded
+  core        7803 nodes, 271253 fuel, 6968 peak; 7948 OCS / 15218 OCP bytes
 ```
 
 ### Which inputs does the proof cover?
 
-**All 32,640 pairs where `lo < hi`.** We [ran them all](#testing-the-verifier) to double-check. The original function overflowed on 16,256 of them.
+Both [linked goals](docs/BRIDGE.md#both-linked-midpoints) use one derivation for widths `w ≥ 2`. The contract widens to `u16` or `u64` before addition. The proof shows that the subtraction, both additions and both divisions are safe on their respective paths. Each function has a separate checked return witness `(0,1)`.
+
+| Inputs | All pairs | Admitted: `lo < hi` | Excluded |
+|---|---:|---:|---:|
+| [Two `u8`s](docs/goals/midpoint.txt) | 65,536 | 32,640 | 32,896 |
+| [Two `u32`s](docs/goals/midpoint_u32.txt) | 18,446,744,073,709,551,616 | 9,223,372,034,707,292,160 | 9,223,372,039,002,259,456 |
+
+We [ran every byte pair](#testing-the-verifier) to double-check. The original addition overflowed on 16,256 admitted pairs. The `u32` proof is symbolic; its counts follow from the ordered domain.
 
 [Require a single-element range](examples/midpoint.blood#L19-L28) and `lo` really is the midpoint. That proof covers just 255 pairs.
 
 ## Get started
 
-You'll need [Blood 0.0.19](https://github.com/anomalyco/blood/tree/v0.0.19#get-started) on `PATH`, Git, tar, curl and Blood's native build tools. We've tested the build on Linux x86-64 with Clang and LLD 21.
+You'll need [Blood 0.0.19](https://github.com/anomalyco/blood/tree/v0.0.19#get-started) on `PATH`, Git, tar, gzip, curl and Blood's native build tools. We've tested the build on Linux x86-64 with Clang and LLD 21.
 
 <details>
 <summary>Install Blood locally</summary>
@@ -150,7 +168,7 @@ export PATH="$PWD/build/bin:$PATH"
 blood-oath prove examples
 ```
 
-The last command proves both functions marked `@oath` in the [example package](examples/midpoint.blood): `example.midpoint` and `example.singleton`. Follow the [worked example](#a-worked-example) to reproduce an overflow and replay the proof of the corrected function.
+The last command proves the four marked functions in the [example package](examples/): `example.first`, `example.midpoint`, `example.singleton` and `example.midpoint_u32`. Follow the [worked example](#a-worked-example) to reproduce an overflow and replay the proof of the corrected function.
 
 The [build](integration/build.blood) verifies the upstream source archive, applies a [small compiler patch](integration/blood-0.0.19.patch) and builds `blood-oath` alongside its own standard library. Your installed `blood` stays unchanged.
 
@@ -185,22 +203,24 @@ blood-oath prove examples --cache build/proofs --json
 blood-oath prove examples example.midpoint --cache build/proofs --budget 0 --json
 ```
 
-The first command caches proofs for both marked functions. The second checks the cached midpoint proof with no search budget. An unrelated edit can leave the proof reusable. Changes to a linked function or its contract invalidate it. Every cache hit goes through replay.
+The first command caches evidence for all four marked functions. The second checks the cached midpoint proof with no search budget. An unrelated edit can leave the proof reusable. Changes to a linked function, its contract, the compiler image or the pinned definitions invalidate it. Every cache hit goes through replay.
 
-The path can be a standalone file, package or workspace. With no arguments, `prove` looks in the current directory. `--json` returns an array for marked targets and one object for a named function. `--budget` limits decision diagram forks and proof steps during search, up to 200,000 each. See `blood-oath prove --help` for the full syntax.
+The path can be a standalone file, package or workspace. With no arguments, `prove` looks in the current directory. `--json` returns an array for marked targets and one object for a named function. Domain counts are decimal strings. `--budget` bounds new search from 0 to 200,000; the [kernel limits](kernel/RULES.md#ordered-modules) apply independently. `--dump` prints the checked linked goals. See `blood-oath prove --help` for the full syntax.
 
 ### Replay a proof offline
 
-Run `blood run integration/build.blood -- --dist` to package the verifier, standard library, mathematical sources, standalone specifications and evidence, plus the midpoint example and report. The build extracts the archive and replays every packaged proof before saving the archive and checksum in `build/`. From the extracted `blood-oath/` directory, run:
+Run `blood run integration/build.blood -- --dist` to package the verifier, standard library, mathematical sources, specifications and evidence, plus the linked examples and reports. The build extracts the archive and replays every packaged proof before saving the archive and checksum in `build/`. It keeps a copy of the replayed pairs in `build/bin/proofs/`. From the extracted `blood-oath/` directory, run:
 
 ```sh
-bin/blood-oath replay examples example.midpoint midpoint.oath --json
-sha256sum -c proofs/SHA256SUMS
+sha256sum -c proofs/SHA256SUMS proofs/LINKED.sha256
+bin/blood-oath replay examples example.midpoint proofs/midpoint.ocp --json
+bin/blood-oath replay examples example.midpoint_u32 proofs/midpoint_u32.ocp --dump
+bin/blood-oath replay examples example.first proofs/first.ocp
 bin/blood-oath proof replay math/index.proof proofs/index.ocp
 bin/blood-oath proof replay proofs/index.ocs proofs/index.ocp --json
 ```
 
-The [offline guide](docs/OFFLINE.md) explains what to review. Standalone mathematical replay needs only the executable and the chosen `.ocs` and `.ocp` files.
+The [offline guide](docs/OFFLINE.md) explains what to review. Standalone `proof replay` needs just the executable, chosen `.ocs` statements and `.ocp` evidence. Source `replay` additionally links the selected function and compares all reconstructed statements. Keep the two files together. Regenerate older `OATH1` certificates with `prove`; they cannot authorize a verdict.
 
 ## What a proof guarantees
 
@@ -216,7 +236,7 @@ The consumer chooses the claims. When relying on `.proof` source, you also rely 
 
 For `prove` and `replay`, Blood Oath checks **total correctness** at the level of Blood's intermediate representation (BIR). For every permitted input, the function must terminate without trapping, meet the preconditions of every function it calls, and satisfy all its postconditions.
 
-A false entry precondition excludes an input. A trap while evaluating that precondition is a violation. A proof also needs a concrete input that returns normally. Contradictory preconditions give `UNKNOWN` with a vacuity diagnostic.
+A false entry precondition excludes an input. A trap while evaluating that precondition is a violation. A proof also needs a concrete input that returns normally. Contradictory preconditions cannot yield `PROVED`.
 
 | Verdict | Exit | Meaning |
 | --- | ---: | --- |
@@ -228,11 +248,11 @@ A batch reports every selected function and exits with the highest code. Invalid
 
 ### Scope and trust
 
-The finite verifier supports pure, loop-free, nonrecursive functions over `()`, `bool`, `u8` and `u16`, with up to 32 input bits. Blood's reporting ABI admits `bool`, `u8` and `u16` entry arguments; `()` can be a result or a helper argument. The [model](oath/model.blood) handles branches, direct calls, comparisons, addition, subtraction, division, remainder and unsigned widening. Unsupported operations such as multiplication, [exhausted budgets](kernel/RULES.md#blood-evidence-files) and rejected evidence yield `UNKNOWN`. Ordinary Blood code outside the selected functions and their callees can use the rest of the language.
+The [linked fragment](docs/BRIDGE.md#control-flow-and-arithmetic) supports pure scalar programs over `()`, `bool`, `u8`, `u16`, `u32` and `u64`, with up to 64 input bits. It handles branches, acyclic direct calls, comparisons, guarded arithmetic, unsigned widening and explicit unsigned wrapping addition and subtraction. It also supports [one bounded loop](docs/BRIDGE.md#one-bounded-loop) over an immutable local Boolean array. Recursion, other cycles, multiplication, signed arithmetic, exhausted budgets and rejected proofs yield `UNKNOWN`. Ordinary Blood code outside the selected closure can use the rest of the language.
 
-The verifier links the selected function and its callees, then symbolically executes the BIR to build a Boolean circuit. The [prover](prover/search.blood) uses decision diagrams to find a proof or a counterexample. [Replay](oath/replay.blood) rebuilds the circuit, checks the [evidence](kernel/RULES.md#blood-evidence-files) and runs concrete witnesses in Blood's evaluator.
+The verifier links the selected function and its callees, [symbolically executes](oath/trace.blood) the BIR and [constructs core statements](oath/bridge.blood). [Replay](oath/replay.blood) rebuilds the goals, checks the [evidence](kernel/RULES.md#what-the-consumer-checks) and runs concrete witnesses in Blood's evaluator. The optional [Boolean proof producer](prover/README.md) has its own 32-bit search limit. The verifier has no dependency on it.
 
-**The guarantee stops at BIR.** The trusted base includes Blood's translation of source and contracts, the symbolic model and its path coverage, the [kernel](kernel/check.blood) and the evaluator. Proof search is outside that boundary. This alpha accepts no user axioms. Native code generation and the runtime remain outside the proof.
+**The program guarantee stops at BIR.** It depends on faithful lowering of source and contracts, the symbolic model and its path coverage, the [Blood checker](kernel/core/module.blood) and the evaluator. The core accepts no user axioms. See the [trust report](docs/PROGRESS.md) for the Lean assumptions, scan frame and index checks, and compiler and runtime boundary.
 
 ## Types that depend on values
 
@@ -256,8 +276,8 @@ The [dependent core](kernel/RULES.md#closed-dependent-terms) rejects the [off-by
 
 1. **End-to-end proof checking (first alpha).** Check proofs and counterexamples against linked Blood functions. Validate the [midpoint example](DESIGN.md#midpoint-verification) by exhaustive execution and check length-indexed `append` in a small dependent core.
 2. **Mathematical foundations (alpha.2).** Check [indexed vectors](#types-that-depend-on-values), stable sorting, binary search and exact lookup in a dependent source language. See [validation and limits](docs/PROGRESS.md).
-3. **Proposed alpha.3.** Reuse checked imports within a verification session and test a first [refinement from linked BIR to mathematics](docs/BRIDGE.md) on the scalar midpoint example.
-4. **Verified standard library.** Extend verification to loops, slices, and mutable data. Prove that Blood's [optimized UTF-8 validator](#why-oath) agrees with its scalar reference on every input.
+3. **One calculus (0.2.0).** Check [linked Blood goals](docs/BRIDGE.md) and pure mathematics in the same core. Certify the checking algorithm in Lean and independently replay both kinds of proof.
+4. **Verified standard library.** Formalize the BIR translation, scale checked imports and extend the loop model to slices and mutable data. Prove that Blood's [optimized UTF-8 validator](#why-oath) agrees with its scalar reference on every input.
 5. **Ownership and effects.** Develop [specifications for services and linear resources](DESIGN.md#computation-ownership-and-effects) so programs can prove guarantees about allocation, filesystem access, and cleanup.
 6. **Verified compilation.** Carry proofs from Blood source through optimization and code generation to [executable machine code](DESIGN.md#from-source-to-machine-code). Ultimately, verify Blood's own compiler.
 
@@ -265,20 +285,17 @@ We want verification to stay fast and incremental for [agents](DESIGN.md#agent-f
 
 ## Testing the verifier
 
-After building from source, run these commands from the repository root:
+From the repository root:
 
 ```sh
-blood test kernel proof prover --engine vm --timeout 120
-blood test kernel proof proofcli prover oath integration --engine native --timeout 240
-blood lint kernel proof proofcli prover oath integration --all-errors
-blood run integration/bench.blood
+blood run integration/verify.blood
 ```
 
-The [CI workflow](.github/workflows/verify.yml) runs these checks on a release build, verifies the packaged [proof digests](integration/proofs.sha256), and saves seven benchmark samples per workload. The [benchmark runner](integration/bench.blood) enforces limits on fuel, live terms, module nodes and encoded bytes. See the [release measurements](docs/BENCHMARKS.md) for phase timings, memory use and certificate sizes.
+The [Blood workflow](.github/workflows/verify.yml) runs this command, verifies both manifests and saves the goals and seven samples per benchmark. The [Lean workflow](.github/workflows/lean.yml) generates its own release pairs. See the [reproduction guide](docs/PROGRESS.md#reproduction) and [measurements](docs/BENCHMARKS.md) for phase timings, whole-process replay, memory use and certificate sizes.
 
-The [exhaustive tests](oath/exhaustive_tests.blood) compare the circuit with Blood's evaluator on all 65,536 inputs to each of nine midpoint variants: **589,824 executions**, including excluded inputs. One variant fails only on `(254, 255)`. A separate test checks byte arithmetic and its fault conditions for every operand pair. Enumeration runs only in the tests.
+The [exhaustive tests](oath/exhaustive_tests.blood) compare the symbolic execution with Blood's evaluator on all 65,536 inputs to each of nine midpoint variants: **589,824 executions**, including excluded inputs. One variant fails only on `(254, 255)`. A separate test checks byte arithmetic and its fault conditions for every operand pair.
 
-The [integration suite](integration/cli_tests.blood) checks proof replay in separate processes, runtime traps in development and release builds, and compatibility with Blood's unmodified `blood_core` package.
+The [integration suite](integration/cli_tests.blood) checks independent-process replay and compatibility with Blood's unmodified `blood_core` package. [Native tests](integration/native_tests.blood) run the two midpoints and the scan with both stock and marked Blood in development and release profiles.
 
 ## Contributing
 

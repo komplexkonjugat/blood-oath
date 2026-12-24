@@ -1,0 +1,197 @@
+/// Whole-process replay measurements after `blood run integration/build.blood -- --dist`.
+/// Use the pairs read back from the archive and the same release executable.
+namespace playback
+
+const PROOFS: str = "build/bin/proofs"
+struct Error { reason: str }
+@derive(Copy, std.Json)
+struct Work { nodes: u64, fuel: u64, peak_nodes: u64, ocs: u64, ocp: u64 }
+@derive(std.Json)
+struct Sample { name: str, mode: str, ocs_sha256: str, work: Work, wall_ns: u64, peak_rss_bytes: u64 }
+
+fn gate(name: str, w: Work) fails { Error } {
+    let b = match name {
+        "midpoint" | "midpoint_u32" => Work { nodes: 8400, fuel: 290000, peak_nodes: 7400, ocs: 8800, ocp: 16200 }
+        "first" => Work { nodes: 9600, fuel: 323000, peak_nodes: 4600, ocs: 10000, ocp: 18700 }
+        "index" => Work { nodes: 30000, fuel: 1890000, peak_nodes: 28400, ocs: 28500, ocp: 67700 }
+        _ => fail Error { reason: "unexpected benchmark $name" }
+    }
+    if w.nodes == 0 || w.nodes > b.nodes || w.fuel == 0 || w.fuel > b.fuel || w.peak_nodes == 0 ||
+       w.peak_nodes > b.peak_nodes || w.ocs == 0 || w.ocs > b.ocs || w.ocp == 0 || w.ocp > b.ocp {
+        fail Error { reason: "$name: replay work outside budget: ${std.json.encode(w)}" }
+    }
+}
+
+priv fn command(move args: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command("build/bin/blood-oath")
+    args.push("--json")
+    cmd.args = move args
+    cmd.env = .Some(["PATH=/nonexistent"])
+    cmd
+}
+
+priv fn checked(cmd: std.sys.Command, verdict: str) -> str needs { std.sys.Process }
+    fails { Error, std.sys.IoError, std.json.Bad, std.NotFound }
+{
+    let out = std.sys.Process.run_status(cmd)?
+    if !(out.status is .Code { code: 0 }) { fail Error { reason: "${out.stderr}${out.stdout}" } }
+    let report = std.json.Value.parse(out.stdout)?
+    let axioms = report.get("axioms")?
+    if report.get("verdict")?.as_str() != .Some(verdict.clone()) || report.get("checker")?.as_str() != .Some("oath.core") ||
+       !axioms.is_array() || axioms.len() != 0 || report.get("evidence_format")?.as_str() != .Some("OCS1/OCP1") {
+        fail Error { reason: "unexpected result: ${out.stdout}" }
+    }
+    move out.stdout
+}
+
+priv fn number(v: std.json.Value, key: str) -> u64 fails { Error, std.NotFound } {
+    v.get(key)?.as_u64() ?? fail Error { reason: "expected a count at $key" }
+}
+
+/// The two labels identify this particular compiler image and linked program.
+/// Check those against the current subject, every other line against the
+/// published dump. The verifier itself has already compared the complete OCS.
+fn same_goals(reference: str, actual: str, subject: str) -> bool {
+    if subject.len != 64 { return false }
+    let expected = std.text.lines(reference)
+    let lines = std.text.lines(actual)
+    if expected.len() != lines.len() { return false }
+    let entry = false
+    let live = false
+    for i in 0..lines.len() {
+        let line = expected[i]
+        if line.starts_with("entry_") && line.len == 39 && line.ends_with(":") {
+            if entry || lines[i] != "entry_${subject[0..32]}:" { return false }
+            entry = true
+        } else if line.starts_with("live_") && line.len == 38 && line.ends_with(":") {
+            if !entry || live || lines[i] != "live_${subject[32..64]}:" { return false }
+            live = true
+        } else if lines[i] != line { return false }
+    }
+    entry && live
+}
+
+priv fn regenerate(name: str, dir: str, digest: str) -> Work needs { std.sys.Fs, std.sys.Process }
+    fails { Error, std.sys.IoError, std.json.Bad, std.NotFound }
+{
+    let path = "$dir/$name"
+    if name == "index" {
+        let cmd = command(["proof","bench","math/index.proof"])
+        let r = std.json.Value.parse(checked(cmd,"CHECKED")?)?
+        if r.get("subject")?.as_str() != .Some(digest.clone()) { fail Error { reason: "index differs from archive" } }
+        let b = r.get("benchmark")?
+        return Work { nodes: number(b,"module_nodes")?, fuel: number(b,"replay_fuel")?,
+            peak_nodes: number(b,"replay_peak_nodes")?, ocs: number(r,"statements_bytes")?, ocp: number(r,"certificate_bytes")? }
+    }
+    let cmd = command(["prove","examples","example.$name","--cache","$dir/cache","--out","$path.ocp","--dump"])
+    let report = std.json.Value.parse(checked(cmd,"PROVED")?)?
+    let hit = command(["prove","examples","example.$name","--cache","$dir/cache","--budget","0","--dump"])
+    let cached = std.json.Value.parse(checked(hit,"PROVED")?)?
+    if report.get("cached")?.as_bool() != .Some(false) || cached.get("cached")?.as_bool() != .Some(true) ||
+       report.get("proof")? != cached.get("proof")? || report.get("goals")? != cached.get("goals")? ||
+       report.get("subject")? != cached.get("subject")? {
+        fail Error { reason: "$name: fresh and cached checks disagree" }
+    }
+    for ext in ["ocs","ocp"] {
+        if std.sys.Fs.read("$path.$ext")? != std.sys.Fs.read("$PROOFS/$name.$ext")? {
+            fail Error { reason: "fresh $name.$ext differs from archive" }
+        }
+    }
+    let goals = report.get("goals")?.as_str() ?? ""
+    let reference = std.sys.Fs.read_text("docs/goals/$name.txt") ?? fail Error { reason: "missing $name dump" }
+    if !goals.contains("Admitted(") || goals.contains("…") || !same_goals(reference,goals,report.get("subject")?.as_str() ?? "") {
+        fail Error { reason: "missing, changed or abbreviated $name goal" }
+    }
+    std.sys.Fs.write_atomic("build/goals/$name.txt",goals)?
+    let p = report.get("proof")?
+    Work { nodes: number(p,"nodes")?, fuel: number(p,"fuel")?, peak_nodes: number(p,"peak_nodes")?,
+        ocs: number(p,"ocs")?, ocp: number(p,"ocp")? }
+}
+
+/// Reap the specific child with wait4 so its high-water mark is independent
+/// of the other runs. Keep the parent small and validation outside the timer.
+priv fn measure(cmd: std.sys.Command, path: str, expected: str) -> (u64,u64)
+    needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError }
+{
+    let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .File { path: path.clone() },
+        stderr: .Inherit, own_group: false, reset_sigpipe: true }
+    let start = std.perf.now_ns()
+    let child = std.sys.spawn_io(cmd,opts)?
+    let pid = match std.sys.IoChild.detach(move child) {
+        .Ok(value) => value.to_i32()
+        .Err(std.sys.IoDetachError { child: leftover, error }) => { leftover.abort(); fail error }
+    }
+    if pid <= 0 { fail Error { reason: "missing replay process" } }
+    let (status,usage) = std.perf.wait4_rusage(pid) ?? fail Error { reason: "wait4 failed" }
+    let elapsed = std.perf.now_ns() - start
+    let bytes = std.sys.Fs.read_regular_bounded(path,65536)?
+    if !(status is .Code { code: 0 }) || !std.bytes.eq(bytes.view_of(),expected) {
+        fail Error { reason: "replay failed or differed from the warm-up" }
+    }
+    (elapsed,usage.peak_rss_bytes ?? fail Error { reason: "missing peak RSS" })
+}
+
+priv fn run() needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
+    fails { Error, std.sys.IoError, std.json.Bad, std.NotFound }
+{
+    let dir = "build/.replay-${std.sys.Process.pid()}"
+    std.sys.Fs.create_dir_mode(dir,448)?
+    defer { std.sys.Fs.remove_tree(dir) ?? () }
+    std.sys.Fs.make_dir_all("build/goals")?
+    let raw = ""
+    let table = "| Module | Replay | Wall ns | Peak RSS B | Nodes | Fuel | Peak nodes | OCS B | OCP B |\n"
+    table = "$table|---|---|---:|---:|---:|---:|---:|---:|---:|\n"
+    for name in ["midpoint","midpoint_u32","first","index"] {
+        let s = "$PROOFS/$name.ocs"
+        let p = "$PROOFS/$name.ocp"
+        let spec = std.sys.Fs.read_regular_bounded(s,524288)?
+        let digest = std.enc.hex_str(std.crypto.sha256(spec.view_of()))
+        let w = regenerate(name,dir,digest)?
+        gate(name,w)?
+        if w.ocs != spec.len() || w.ocp != std.sys.Fs.read_regular_bounded(p,524288)?.len() {
+            fail Error { reason: "$name: file sizes differ" }
+        }
+        for mode in ["OCS","source"] {
+            let linked = name != "index" && mode == "source"
+            let cmd = if linked { command(["replay","examples","example.$name",p.clone()]) }
+                else { command(["proof","replay",if mode == "OCS" { s.clone() } else { "math/index.proof" },p.clone()]) }
+            let expected = checked(cmd,if linked { "PROVED" } else { "REPLAYED" })?
+            let r = std.json.Value.parse(expected)?
+            if linked {
+                let costs = r.get("proof")?
+                if r.get("cached")?.as_bool() != .Some(false) || number(costs,"nodes")? != w.nodes ||
+                   number(costs,"fuel")? != w.fuel || number(costs,"peak_nodes")? != w.peak_nodes {
+                    fail Error { reason: "$name: cold and fresh checks disagree" }
+                }
+            } else if r.get("subject")?.as_str() != .Some(digest.clone()) {
+                fail Error { reason: "$name: replay used different statements" }
+            }
+            let times: Vec<u64> = []
+            let peaks: Vec<u64> = []
+            for _i in 0..7 {
+                let (wall_ns,peak_rss_bytes) = measure(cmd,"$dir/out",expected)?
+                let row = Sample { name: name.clone(), mode: mode.clone(), ocs_sha256: digest.clone(),
+                    work: w, wall_ns, peak_rss_bytes }
+                raw = "$raw${std.json.encode(row)}\n"
+                times.push(wall_ns)
+                peaks.push(peak_rss_bytes)
+            }
+            times.sort()
+            peaks.sort()
+            table = "$table| $name | $mode | ${times[3]} | ${peaks[3]} | ${w.nodes} | ${w.fuel} | ${w.peak_nodes} | ${w.ocs} | ${w.ocp} |\n"
+        }
+    }
+    std.sys.Fs.write_atomic("build/replay.jsonl",raw)?
+    std.sys.Fs.write_atomic("build/replay.md",table)?
+    std.sys.Stdio.write_out(table)?
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let reason = try { run()?; return 0 } catch {
+        Error { reason } => reason
+        std.sys.IoError { path, kind } => "$path: ${kind.message()}"
+        std.json.Bad { .. } | std.NotFound {} => "invalid verifier report"
+    }
+    std.sys.Stdio.write_err_bytes("replay: $reason\n") ?? ()
+    1
+}

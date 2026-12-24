@@ -12,8 +12,8 @@ blood-oath proof bench math/sorting.proof --json
 Each command checks a complete ordered collection of definitions and theorems.
 Proofs concern the pure functions defined in these files. The mathematical
 checker makes no claim about a similarly named Blood function or its compiled
-code. The [finite verifier](../README.md#scope-and-trust) has a different
-input language, logic and evidence format.
+code. The [linked verifier](BRIDGE.md) derives statements from Blood code
+and uses the same calculus and OCS/OCP evidence format.
 
 ## A first theorem
 
@@ -225,8 +225,9 @@ It returns a rank together with the visited intervals and outcomes.
 - [Boundary](../math/boundary.proof) proves any valid trace for a downward
   closed test on a sorted list has the linear rank. [Search](../math/search.proof)
   applies this twice, with precise inequalities on each side.
-- [Height](../math/height.proof) proves `capacity(h) + 1 = 2^h` and that
-  `height(n)` is the least `h` with `n + 1 <= 2^h`. A nonempty interval
+- [Capacity](../math/capacity.proof) proves `capacity(h) + 1 = 2^h`.
+  [Height](../math/height.proof) shows that `height(n)` is the least `h`
+  with `n + 1 <= 2^h`. A nonempty interval
   fitting level `h+1` has both children fitting level `h`. This prevents
   premature termination and gives the exact upper bound **ceil(log₂(n+1))**.
   The always-left path attains it. `lower_sharp` uses target zero;
@@ -267,9 +268,17 @@ blood test proofcli --engine native --timeout 120
 blood-oath proof check math/counter_index.proof
 ```
 
-## Boundaries of this alpha
+There are 14 constructive `refute_*` theorems for these 13 defective
+claims: hiding the probes violates both `honest_count` and the execution
+relation (`refute_hidden_trace`). The [Lean tests](../lean/Tests.lean)
+also rebuild the 13 false claims as valid frames and check for a conversion
+mismatch with fuel left.
+
+## Boundaries of the proof language
 
 See the [intentional omissions](../kernel/RULES.md#intended-scope) for
-universe levels, equality and inductive families. The [proposed BIR contract](BRIDGE.md)
-describes what would be needed to relate a mathematical theorem to a Blood
-function. The connection is unimplemented.
+universe levels, equality and inductive families. A `proof` command checks
+the chosen mathematical definitions and statements. For a Blood function,
+use `prove` or `replay` to [derive the statements from linked BIR](BRIDGE.md).
+Both routes use the same `oath.core` rules. Giving two definitions the same
+name cannot establish that they behave alike.

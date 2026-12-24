@@ -1,0 +1,25 @@
+import run
+
+// Derived Boolean and totality laws for users of the run semantics.
+def either(a: Bool, b: Bool) -> Bool { Choose(Bool,a,True,b) }
+theorem either_left(a: Bool, b: Bool, h: Holds(a)) -> Holds(either(a,b)) { rw(h,refl) }
+theorem either_right(a: Bool, b: Bool, h: Holds(b)) -> Holds(either(a,b)) {
+    cases a { True(t) => rw(t,refl) False(f) => rw(f,h) }
+}
+theorem either_false(a: Bool, b: Bool, x: Fails(a), y: Fails(b)) -> Fails(either(a,b)) { rw(x,y,refl) }
+
+theorem yes_path(d: Bool, c: Bool, x: Run, y: Run, h: Holds(c), p: Total(d,x))
+    -> Total(d,branch(c,x,y)) { rw(h,p) }
+theorem no_path(d: Bool, c: Bool, x: Run, y: Run, h: Fails(c), p: Total(d,y))
+    -> Total(d,branch(c,x,y)) { rw(h,p) }
+theorem split_path(d: Bool, c: Bool, x: Run, y: Run,
+                    yes: Holds(c) -> Total(d,x), no: Fails(c) -> Total(d,y))
+    -> Total(d,branch(c,x,y)) {
+    cases c {
+        True(h) => yes_path(d,c,x,y,h,yes(h))
+        False(h) => no_path(d,c,x,y,h,no(h))
+    }
+}
+theorem guarded(d: Bool, c: Bool, t: Run, h: Holds(c), p: Total(d,t))
+    -> Total(d,guard(c,t)) { yes_path(d,c,t,fault,h,p) }
+theorem impossible_path(d: Bool, t: Run, h: Void) -> Total(d,t) { void(Total(d,t),h) }

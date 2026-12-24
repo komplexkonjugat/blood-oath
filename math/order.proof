@@ -1,4 +1,4 @@
-import foundations
+import addition
 import logic
 
 // A total comparison on unary naturals. The outer induction returns a
