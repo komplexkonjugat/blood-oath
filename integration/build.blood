@@ -24,6 +24,7 @@ const LIBRARY: [str; 27] = [
 ]
 const LINKED: [str; 3] = ["midpoint", "midpoint_u32", "first"]
 const GRAPHS: [str; 6] = ["unsigned", "mergesort", "index", "examples", "combined", "compute"]
+const DOUBLE_CLAIM: str = "ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3"
 
 struct Error { message: str }
 
@@ -143,6 +144,23 @@ priv fn proof_sums(root: str, names: [str], dag: bool = false) -> str needs { st
     sums
 }
 
+priv fn linked_sums(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let contract = proof_sums(root,LINKED)?
+    let frozen = proof_sums(root,["double"],true)?
+    "$contract$frozen"
+}
+
+// Keep this consumer pin independent of the manifest and proof producer.
+fn double_report(root: str, replay: bool) -> str needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
+    let src = "examples/frozen/double.blood"
+    let path = "proofs/double.ogp"
+    let args: Vec<str> = if replay { ["replay",src,"demo.double",path] } else {
+        ["prove",src,"demo.double","--proof","examples/frozen/double.proof","--budget","0","--out",path]
+    }
+    args.append_move(["--frozen","examples/frozen/double.oath","--expect-claim",DOUBLE_CLAIM,"--json"])
+    checked(bundled_command(root,move args)?)?
+}
+
 priv fn package_math(root: str) needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
     std.sys.Fs.make_dir_all("$root/math/rejected")?
     std.sys.Fs.make_dir_all("$root/proofs")?
@@ -229,9 +247,11 @@ fn bundle(stage: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error
         name = move archive
         std.sys.Fs.write_atomic("$root/$t.json", report)?
     }
+    let double = double_report(root,false)?
+    std.sys.Fs.write_atomic("$root/double.json",double)?
     // Linked subjects bind this exact compiler image and library. Keep their
     // checksums separate from the machine-independent mathematical pairs.
-    let linked = proof_sums(root,LINKED)?
+    let linked = linked_sums(root)?
     std.sys.Fs.write_atomic("$root/proofs/LINKED.sha256",linked)?
     let path = "$stage/$name"
     create_archive(stage, path)?
@@ -240,8 +260,12 @@ fn bundle(stage: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error
     let _ = run("tar", ["-xzf", path.clone(), "-C", copy.clone()])?
     let unpacked = "$copy/blood-oath"
     let sums = std.sys.Fs.read_regular_bounded("$unpacked/proofs/LINKED.sha256",4096)?
-    if proof_sums(unpacked,LINKED)? != linked || !std.bytes.eq(sums.view_of(),linked) {
+    if linked_sums(unpacked)? != linked || !std.bytes.eq(sums.view_of(),linked) {
         fail Error { message: "unpacked linked proof files differ from original" }
+    }
+    let archived = std.sys.Fs.read_regular_bounded("$unpacked/double.json",65536)?
+    if !std.bytes.eq(archived.view_of(),double) || double_report(unpacked,true)? != double {
+        fail Error { message: "the unpacked verifier disagrees with the frozen double proof report" }
     }
     for t in LINKED {
         let replay = bundled_command(unpacked, ["replay", "examples", "example.$t", "proofs/$t.ocp", "--json"])?
