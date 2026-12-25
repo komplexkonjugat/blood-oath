@@ -1,0 +1,42 @@
+import machine
+
+// Keep the divisor, quotient and remainder exactly as they occur in
+// the verification conditions. None of these proofs evaluates a quotient.
+def half(n: Nat) -> Nat { quotient(n,2) }
+def even(n: Nat) -> Bool { same(remainder(n,2),0) }
+theorem two_times(n: Nat) -> 2*n == n+n { cong(add(n),add_zero(n)) }
+theorem split_half(n: Nat) -> (half(n)+half(n))+remainder(n,2) == n {
+    trans(cong(fn(x: Nat) => x+remainder(n,2),symm(two_times(half(n)))),divmod_eq(n,2,refl))
+}
+theorem halves_le(n: Nat) -> Le(half(n)+half(n),n) {
+    let m = half(n)+half(n);
+    rewrite(split_half(n),Le(m),le_add(m,remainder(n,2)))
+}
+theorem half_limit(n: Nat, k: Nat, h: Le(n,2*k)) -> Le(half(n),k) {
+    let l = rewrite(symm(two_times(half(n))),fn(x) => Le(x,n),halves_le(n));
+    times_cancel_le(2,half(n),k,refl,le_trans(2*half(n),n,2*k,l,h))
+}
+theorem half_smaller(n: Nat, h: Lt(0,n)) -> Lt(half(n),n) {
+    let x = half(n);
+    cases lt(0,x) {
+        True(p) => le_trans(Succ(x),x+x,n,
+            rewrite(add_one(x),fn(y) => Le(y,x+x),add_mono(x,1,x,p)),halves_le(n))
+        False(z) => le_trans(Succ(x),1,n,not_lt(0,x,z),h)
+    }
+}
+theorem nonzero(n: Nat, h: Fails(same(n,0))) -> Lt(0,n) {
+    cases le(n,0) {
+        True(z) => void(Lt(0,n),clash(same(n,0),both_intro(le(n,0),le(0,n),z,refl),h))
+        False(p) => not_le(n,0,p)
+    }
+}
+theorem even_index(n: Nat, h: Holds(even(n))) -> half(n)+half(n) == n {
+    let m = half(n)+half(n);
+    trans(symm(add_zero(m)),cong(add(m),symm(same_eq(remainder(n,2),0,h))),split_half(n))
+}
+theorem odd_index(n: Nat, h: Fails(even(n))) -> Succ(half(n)+half(n)) == n {
+    let m = half(n)+half(n);
+    let r = remainder(n,2);
+    let one = le_antisym(r,1,remainder_lt(n,2,refl),nonzero(r,h));
+    trans(symm(add_one(m)),cong(add(m),symm(one)),split_half(n))
+}

@@ -17,11 +17,11 @@ const ROOTS: [str; 18] = [
     "examples", "counter_sorts", "counter_search", "counter_index",
     "halves", "unsigned", "execution", "bridge", "flags", "iteration"
 ]
-const LIBRARY: [str; 29] = [
+const LIBRARY: [str; 32] = [
     "addition", "binary", "boundary", "capacity", "carry", "height", "insertion", "linear", "logic", "merge",
     "mergesort", "midpoint", "order", "permutation", "run", "sequences", "slice", "unique",
     "bits", "product", "digits", "polynomial", "euclidean", "squares", "machine_bounds", "compute", "machine",
-    "loops", "transfer"
+    "loops", "transfer", "recursion", "parity", "recurrence"
 ]
 const LINKED: [str; 3] = ["midpoint", "midpoint_u32", "first"]
 const GRAPHS: [str; 7] = ["unsigned", "mergesort", "index", "examples", "combined", "compute", "transfer"]
