@@ -15,6 +15,13 @@ priv fn sources() -> Vec<str> {
 }
 
 test "independent graph elaboration rebases names, notation and bodies in reversed diamonds" {
+    // Both exports draw from one remaining graph allowance, after sharing.
+    let tree = parse("theorem n -> Nat { 1 }",false)?
+    for limit in [0u64,1,3,4] {
+        let e = Elab { k: oath.core.Kernel { sig: oath.core.signature() } }
+        if limit == 4 { assert e.compile_items(tree,limit)?.nodes == 4 }
+        else { assert (try e.compile_items(tree,limit)) is .Err(Diagnostic { code: "limit" }) }
+    }
     let c = elaborate_graph(paths(),sources())?
     let pair = encode_graph(c.graph)?
     let cost = replay_graph(pair.statements.view_of(),pair.evidence.view_of())?
