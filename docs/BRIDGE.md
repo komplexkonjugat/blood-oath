@@ -18,6 +18,7 @@ the [distribution build](../README.md#replay-a-proof-offline):
 ```sh
 build/bin/blood-oath replay examples example.midpoint build/bin/proofs/midpoint.ocp --dump
 build/bin/blood-oath replay examples example.midpoint_u32 build/bin/proofs/midpoint_u32.ocp --dump
+build/bin/blood-oath replay examples/remaining.blood demo.remaining build/bin/proofs/remaining.ocp --dump
 build/bin/blood-oath prove examples example.singleton --dump
 build/bin/blood-oath replay examples example.first build/bin/proofs/first.ocp --dump
 ```
@@ -28,7 +29,7 @@ oversized term. `v0`, `v1`, … name binders from the outside in. `entry_`
 and `live_` carry the two halves of the subject digest, so these labels can
 change across builds. The [replay driver](../integration/replay.blood)
 checks both labels against the current subject and compares the remaining lines
-with the published dumps for the three archived pairs. The
+with the published dumps for both midpoints and `first`. The
 [CLI test](../integration/cli_tests.blood) makes the same comparison for
 `singleton` on a zero-budget cache hit.
 
@@ -107,6 +108,69 @@ check the same mathematical judgment without access to the source. Use
 `replay PATH FUNCTION CERT.ocp` to also establish the source binding.
 The same distinction holds between `proof replay ... --dag` and
 [`replay ... --frozen ... --expect-claim ...`](FROZEN.md#prove-and-replay).
+
+## Independent scalar validation
+
+Export the program together with a named proof:
+
+```sh
+build/bin/blood-oath prove examples example.midpoint_u32 \
+  --out build/midpoint_u32.ocp --emit-bir --json
+```
+
+The [CLI](../oath/main.blood) writes `build/midpoint_u32.bir` beside the
+statement and certificate. The bytes are the complete envelope retained by
+the [linker](../oath/link.blood). The CLI checks their `oath.bir.v1` digest
+against the report's `bir` field before writing. This also works for
+[frozen proofs](FROZEN.md#prove-and-replay) with `--out NAME.ogp` and for
+proved cache hits. A refusal or refutation writes no new envelope. Use
+fresh paths: an earlier file can still exist after an unsuccessful command.
+Source replay always reconstructs the program itself.
+
+The distribution includes three envelopes in `proofs/LINKED.sha256`.
+The [Lean verification run](../lean/README.md#reproduce-the-full-comparison)
+checks each one against its packaged proof and a separately selected
+[contract or frozen specification](../lean/Checks/Claims.lean):
+
+| Envelope | Blocks | Result in the Lean machine | Admission |
+|---|---:|---|---|
+| `remaining.bir` | 6 | On byte pairs with `x+y ≤ 60`, return `60-x-y`; deny every other pair. | `(0,0) → 60` |
+| `midpoint_u32.bir` | 14 | On `lo < hi`, return `⌊(lo+hi)/2⌋` satisfying `Mean`; deny every other `u32` pair. | `(0,1) → 0` |
+| `double.bir` | 1 | On `0 ≤ x ≤ 1000000`, return `2*x` as a nonnegative `i64`. | `5 → 10` |
+
+Lean [decodes the octets](../lean/Oath/BIR/Decode.lean), follows both
+successors of every branch and reconstructs arithmetic guards even for
+inferred operations. It compares expanded transparent bodies and the
+two theorem statements after relocation. The [adequacy proofs](../lean/README.md#scalar-bir-adequacy)
+derive finite, unique executions with those results. They use no trace,
+obligation dump or verdict from the Blood translator.
+
+This additional check covers an acyclic, single-function scalar subset.
+The [scan](#one-bounded-loop), calls and other unsupported operations have
+no such execution theorem. Source lowering, matching trap origins to
+written clauses, file and subject identity, agreement of the model with
+Blood's implementation, and code generation remain separate obligations.
+
+### Translator faults
+
+The [native controls](../oath/translation_tests.blood) deliberately
+change the translation and regenerate the proofs and integrity fields.
+`oath.core` accepts both mathematical judgments. Linked replay refuses
+them, and [Lean independently proves the refusals](../lean/ScalarReplay.lean):
+
+- Remove only the `x+x` guard from both `double` goals. Keep the input
+  representation guard, value expression, specification and witness.
+  At `2^62` the faulty mathematical run returns `2^63`. The diagnostic
+  trace, which masks arithmetic to 63 bits, reports `0` after the same
+  omission. The actual checked addition traps in both Blood's evaluator
+  and the Lean machine. This input lies outside the approved domain.
+  The test detects a missing obligation even when the approved result
+  still holds.
+- Swap the entry branch targets in the linked `midpoint_u32` envelope.
+  A translator reading them backwards can reissue the original proof under
+  the new subject. The machine now denies `(0,1)`. Lean proves that every
+  module accepted by its raw checker fails validation for this envelope
+  and witness, regardless of the declaration labels.
 
 ## Control flow and arithmetic
 
@@ -382,8 +446,10 @@ confirmed normal return. A trap must agree in kind, function and origin,
 including caller blame for failed callee requirements. A real overflow
 outside the approved domain cannot refute `OnDomain`.
 
-The formal judgment concerns the reconstructed terms. Source lowering,
-identity, contract parsing and translation, BIR path coverage, the word representation
-and arithmetic rules, and the scan's preheader, immutable frame and index
-guards are trusted translation steps. See [validation and remaining
-assumptions](PROGRESS.md) and [measured costs](BENCHMARKS.md).
+The core judgment concerns the reconstructed terms. The Blood CLI trusts
+source lowering, identity, contract parsing and translation, BIR path
+coverage, the word representation and arithmetic rules, and the scan's
+preheader, immutable frame and index guards. The [independent scalar
+check](#independent-scalar-validation) proves coverage and agreement with
+its own machine for the selected programs. See the [trust boundaries](../DESIGN.md#trust-boundaries)
+and the 0.2.3 [verification report](PROGRESS.md) and [measured costs](BENCHMARKS.md).

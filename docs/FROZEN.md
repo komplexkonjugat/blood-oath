@@ -65,7 +65,7 @@ policy=(--frozen examples/frozen/double.oath --expect-claim "$approved")
 blood-oath prove "$src" demo.double "${policy[@]}" --dump-obligations
 blood-oath prove "$src" demo.double "${policy[@]}" \
   --proof examples/frozen/double.proof --budget 0 \
-  --out build/double.ogp --cache build/cache --json
+  --out build/double.ogp --emit-bir --cache build/cache --json
 blood-oath replay "$src" demo.double build/double.ogp "${policy[@]}" --dump
 blood-oath prove "$src" demo.double "${policy[@]}" --cache build/cache --budget 0
 ```
@@ -87,8 +87,8 @@ inside the run. A domain that includes an unrepresentable input cannot
 silently shrink to the machine range. On the approved domain the actual
 linked computation must return normally and equal `S`. This includes
 every intermediate [arithmetic guard](BRIDGE.md#control-flow-and-arithmetic)
-on the executed path. Outside `D` the implementation can return, exclude
-the input or trap. The [ordinary contract mode](BRIDGE.md#domain-safety-and-result)
+on the executed path. Outside `D` the claim imposes no conditions. A failed
+entry requirement is a trap in frozen mode. The [ordinary contract mode](BRIDGE.md#domain-safety-and-result)
 continues to require exact admission and exclusion.
 
 `Admitted` requires both `D` and normal return at the witness. The verifier
@@ -121,6 +121,13 @@ sources and approved digest. The producer's private sources can be
 removed. Raw `blood-oath proof replay build/double.ogs build/double.ogp --dag`
 checks only the supplied mathematics. Use linked `replay` to verify its
 connection to the selected program.
+
+`--emit-bir` also writes `build/double.bir`. The [independent scalar
+check](../lean/README.md#scalar-bir-adequacy) uses the packaged example's
+v31 envelope and relocated graph. It pins the two definition bodies,
+proves their mathematical meanings and derives a normal return of `2*x`
+for every `x ≤ 1000000`, including `10` at the witness. The consumer still
+selects the intended specification and approves its Claim digest.
 
 ## Refute a wrong result
 

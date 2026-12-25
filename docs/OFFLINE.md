@@ -12,6 +12,7 @@ bin/blood-oath --version --json
 bin/blood-oath replay examples example.midpoint proofs/midpoint.ocp --dump
 bin/blood-oath replay examples example.midpoint_u32 proofs/midpoint_u32.ocp --dump
 bin/blood-oath replay examples example.first proofs/first.ocp --dump
+bin/blood-oath replay examples/remaining.blood demo.remaining proofs/remaining.ocp --dump
 bin/blood-oath replay examples/frozen/double.blood demo.double proofs/double.ogp \
   --frozen examples/frozen/double.oath \
   --expect-claim ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3 --dump
@@ -23,30 +24,52 @@ bin/blood-oath proof replay proofs/combined.ogs proofs/combined.ogp --dag --json
 bin/blood-oath proof replay proofs/compute.ogs proofs/compute.ogp --dag
 ```
 
-The first three replays link the functions again and reconstruct their
+The first four replays link the functions again and reconstruct their
 statements. Both midpoints admit exactly `lo < hi` and return the floor
 average in `[lo, hi)`. The `u32` claim classifies all 2⁶⁴ input pairs.
 `first` returns the first true position, or 8 if all flags are false.
+`remaining` admits exactly the byte pairs with `x + y ≤ 60` and returns
+`60 - x - y`. Its attachment already has the labels for this build.
 The dumps show all linked obligations after the indicated library prefix.
 Use `--json` without `--dump` to reproduce the reports in `midpoint.json`,
-`midpoint_u32.json`, `first.json` and `double.json`.
+`midpoint_u32.json`, `first.json`, `remaining.json` and `double.json`.
 
-The fourth replay checks the frozen specification in `examples/frozen/spec.proof`:
+The fifth replay checks the frozen specification in `examples/frozen/spec.proof`:
 for each natural `x ≤ 1000000`, `demo.double(x)` must return `2*x` normally
 using nonnegative `i64` values. Admission is checked at 5. Behavior outside
 the domain is unconstrained. Review the specification and manifest before
 relying on a digest. `bin/blood-oath claim examples/frozen/double.oath --json`
 computes a candidate; keep the approved digest independently. To rebuild
-the graph from the example's portable proof sources:
+all three certificates with BIR companions:
 
 ```sh
+bin/blood-oath prove examples example.midpoint_u32 --out midpoint_u32.ocp --emit-bir
+bin/blood-oath prove examples/remaining.blood demo.remaining \
+  --proof examples/remaining.proof --budget 0 --out remaining.ocp --emit-bir
 bin/blood-oath prove examples/frozen/double.blood demo.double \
   --frozen examples/frozen/double.oath \
   --expect-claim ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3 \
-  --proof examples/frozen/double.proof --budget 0 --out rebuilt.ogp
-cmp rebuilt.ogs proofs/double.ogs
-cmp rebuilt.ogp proofs/double.ogp
+  --proof examples/frozen/double.proof --budget 0 --out double.ogp --emit-bir
+for f in midpoint_u32.ocs midpoint_u32.ocp midpoint_u32.bir \
+         remaining.ocs remaining.ocp remaining.bir double.ogs double.ogp double.bir; do
+  cmp "$f" "proofs/$f" || exit 1
+done
 ```
+
+`--emit-bir` writes the exact linked v31 envelope hashed for the JSON
+`bir` field beside a proved `.ocp` or `.ogp`. The verifier relinks the
+source on replay; it never takes the companion as authority. The separate
+Lean project in the source checkout can check the three files against
+their certificates and independently selected specifications. With the
+pinned Lean toolchain, run this from the checkout's `lean/` directory:
+
+```sh
+lean --run Verify.lean --external /path/to/blood-oath/proofs
+```
+
+This proves execution properties for the decoded scalar programs. File
+identity, source lowering, correspondence of the model with Blood and
+native code generation remain separate assumptions.
 
 To see a counterexample, run the following commands separately. Both
 should exit **1** and identify the overflowing addition in `example.naive`.
@@ -70,9 +93,9 @@ bin/blood-oath proof bench math/index.proof
 evidence (`.ocp`) pairs, including the arithmetic and iteration libraries.
 The three `counter_*` modules prove that specific defective implementations
 fail their specifications. `math/rejected/append_length.proof` should
-fail checking with exit 1. `proofs/LINKED.sha256` covers three contract
-pairs and the `double` graph bound to this compiler image, store, sources
-and linked intermediate code.
+fail checking with exit 1. `proofs/LINKED.sha256` covers four contract
+pairs, the `double` graph and the three `.bir` files. The linked proofs
+bind this compiler image, store, sources and linked intermediate code.
 
 `proofs/GRAPHS.sha256` covers six mathematical graph pairs (`.ogs`, `.ogp`):
 `unsigned`, `mergesort`, `index`, `examples`, `combined` and `compute`. Use `--dag`
