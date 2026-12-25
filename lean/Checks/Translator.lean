@@ -1,4 +1,5 @@
 import Oath.GraphFrame
+import Checks.Claims
 
 /- The native fault-injection test regenerates these two local frames
    with the sum guard removed from both roots. Reuse the real imports and
@@ -30,6 +31,62 @@ def guardFault (g : Graph) (data : Oath.Module × List Terms) : Graph :=
   let root := g.getLast?.getD default
   let spec := data.1.zipWith (fun d orig => {d with name := orig.name}) root.spec
   g.dropLast ++ [{root with spec, proofs := data.2}]
+
+-- The native tests also re-elaborate both of these test specifications
+-- and the two roles under the actual subject. Only the image-dependent
+-- role names are normalized. Supply the actual distributed libraries.
+def faultGraph (g : Graph) (name : String) : IO Graph := do
+  let [s,p,t,q,""] := (← IO.FS.readFile s!"Checks/{name}-fault.hex").splitOn "\n"
+    | throw (IO.userError s!"expected four {name} frames")
+  let .ok (spec,[]) := Frame.decode (← unhex s) (← unhex p)
+    | throw (IO.userError s!"invalid {name} specification")
+  let .ok (root,ps) := Frame.decode (← unhex t) (← unhex q)
+    | throw (IO.userError s!"invalid {name} root")
+  unless spec.map Declaration.name == ["D","S"] && root.map Declaration.name == ["entry","live"] do
+    throw (IO.userError s!"expected {name} roles")
+  let some base := g[0]? | throw (IO.userError "missing machine")
+  let first := [base,Segment.mk [0] spec []]
+  if name == "mul" then return first ++ [⟨[1],root,ps⟩]
+  let some loops := g[2]? | throw (IO.userError "missing loop library")
+  return first ++ [loops,⟨[1,2],root,ps⟩]
+
+-- Repack the checked x+x instruction as x*x, preserving its origin
+-- and both operand registers. Match the return as well as the operation.
+def squareBytes : List Nat → List Nat
+  | 0::1::0::5::2::1::0::0::1::0::0::3::2::1::0::rest =>
+    0::1::0::5::2::1::2::0::1::0::0::3::2::1::0::rest
+  | x::xs => x :: squareBytes xs
+  | [] => []
+
+open Oath.BIR Oath.Term
+
+def squareClaim : Frozen :=
+  ⟨doubleClaim.name,lam N (glob 194 ⋆ ♯0),lam N (glob 127 ⋆ ♯0 ⋆ ♯0),5⟩
+
+def zeroClaim : Frozen :=
+  ⟨repeatedClaim.name,lam N (glob 37 ⋆ ♯0 ⋆ numeral 1),lam N Z,1⟩
+
+def squareRun (guarded : Bool) : Computation :=
+  let v := Expr.mul (.input 0) (.input 0)
+  .scalar (if guarded then .guard (.fits .i64 v) (.returned v) else .returned v)
+
+def repeatedRun (stale : Bool) : Computation :=
+  let i := Expr.add (.field 1) (.lit 1)
+  let a := Expr.add (.field 2) (.lit 2)
+  .loop ⟨[(1,false),(2,false)],.resume [(1,.num (.lit 0)),(2,.num (.lit 0))],
+    .branch (.lt (.field 1) (.input 0))
+      (.guard (.fits .i64 i) (.guard (.fits .i64 a)
+        (.resume [(1,.num i),(2,.num (if stale then .field 2 else a))])))
+      (.returned (.field 2))⟩
+
+-- Verify exactly which reconstruction changed. In particular neither
+-- refusal can be explained by an invalid envelope or a different D or S.
+def faultMatches (bytes : List Nat) (c : Frozen) (g : Graph) (real bad : Computation) :=
+  let m := Graph.statements g
+  (linkRun .frozen bytes).any fun (p,t) =>
+    t == real && bad.isLoop == real.isLoop && Frozen.libraries g t.isLoop &&
+    pinned m && signedPins m && (!t.isLoop || Loop.pinned m 204) &&
+    c.rootsAt g m (g.length-1) p bad
 
 -- Swap the two targets of the actual midpoint entry terminator. Match
 -- the whole branch including the weights and absent loop origin. The

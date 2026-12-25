@@ -1,5 +1,104 @@
 namespace oath
 
+// Use a fixed test specification for each fault, including the point
+// where the faulty run disagrees with the linked program. Regenerate both
+// roles, module identifiers, proof bindings and the complete graph digest.
+priv fn translator_fault(dir: str, name: str, opt: Options, p: Program, t: Trace, spec: str)
+    needs { std.sys.Fs } fails { Problem, std.sys.IoError, std.Malformed, oath.core.BadFrame }
+{
+    let manifest = "$dir/test.oath"
+    let src = std.sys.Fs.read_text(opt.frozen ?? fail Problem { why: "expected test manifest" })?
+    std.sys.Fs.write_atomic(manifest,src.replace("[3]","[1]"))?
+    std.sys.Fs.write_atomic("$dir/spec.proof","import machine\n$spec\n")?
+    let fixture = "lean/Checks/$name-fault"
+    std.sys.Fs.write_atomic("$dir/goal.proof",std.sys.Fs.read_text("$fixture.proof")?)?
+    let a = specification(manifest,machine_library(p.base)?)?
+    if t.cycle is .Some { a.add_loops(loop_library(p.base)?)? }
+    let key = binding(a.claim,implementation(p))
+    let good = frozen_roots(a,trace(p)?,key)?
+    let bad = frozen_roots(a,t,key)?
+    for role in 0..2 { assert good.spec.entries[role].statement != bad.spec.entries[role].statement }
+    let artifact = Artifact { frames: attachment_graph(a,bad,"$dir/goal.proof")? }
+    let graph = artifact.decode()?
+    require_roots(a,bad,graph)?
+    let _ = checked_graph(graph)?
+    assert (try require_roots(a,good,graph)) is .Err
+    let path = "$dir/$key.ogp"
+    artifact.store(opt.file,manifest,path)?
+    let request = opt.clone()
+    request.frozen = .Some(manifest)
+    request.expected = .Some(a.claim.clone())
+    request.attachment = .None
+    request.evidence = .Some(path)
+    let .Err(error) = try frozen_report(p,request) else { assert false; return }
+    assert error.why.contains("reconstructed goals")
+    // Machine and loops are the distributed libraries. Normalize only
+    // the two build-dependent subject labels in the other local frames.
+    let root = graph.len()-1
+    graph[root].spec.entries[0].name = "entry"
+    graph[root].spec.entries[1].name = "live"
+    let hex = ""
+    for i in [1u64,root] {
+        let segment = graph[i]
+        let s = std.enc.hex_str(segment.spec.encode()?.view_of())
+        let e = std.enc.hex_str(segment.spec.certificate(segment.proofs)?.view_of())
+        hex = "$hex$s\n$e\n"
+    }
+    assert std.sys.Fs.read_text("$fixture.hex")? == hex
+}
+
+test "a translator omitting a multiplication guard certifies an overflowing square" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-product")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let opt = double_options()
+    let p = compile(std.sys.Fs.read_text(opt.file)?,opt.target)?
+    let before = p.module.bytes.clone()
+    for b in mut p.module.functions[0].function.blocks {
+        for inst in mut b.insts {
+            if inst.op is .Binary { dst, lhs, rhs, operand_ty, op: .IntAddChecked } {
+                inst.op = .Binary { dst, lhs, rhs, operand_ty, op: .IntMulChecked }
+            }
+        }
+    }
+    repack(mut p)?
+    let after = p.module.bytes
+    assert before.len() == after.len()
+    let changes = [(before[i],after[i]) for i in 0..before.len() if before[i] != after[i]]
+    assert changes == [(0u8,2u8)]
+    let t = trace(p)?
+    assert normal_value(p,t,[5],"square",true)? == 25
+    let high: Vec<u64> = [1u64 << 32]
+    let (v,_) = confirm_trap(p,t,high,true)?
+    assert v.trap == "integer_overflow"
+    let .Guard { result, .. } = t.events[0] else { assert false; return }
+    assert t.events.len() == 2 && t.events[1] is .Return(x) && x == result
+    t.events = [.Return(result)]
+    assert t.observe(high,true)? is .Normal(0)
+    translator_fault(temp.path(),"mul",opt,p,t,
+        "def D(x: Nat) -> Bool { I64NatBool(x) }\ndef S(x: Nat) -> Nat { x*x }")?
+}
+
+test "a translator carrying a stale accumulator proves the wrong repeated result" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-back")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let opt = repeated_options()
+    let p = compile(std.sys.Fs.read_text(opt.file)?,opt.target)?
+    let t = trace(p)?
+    assert normal_value(p,t,[1],"repeated",true)? == 2
+    let edits = 0u64
+    for event in t.events {
+        if event is .Back(i) {
+            let .Binary { x, .. } = t.values[t.states[i][1]].expr else { assert false; return }
+            assert t.values[x].expr is .Carried(1)
+            t.states[i][1] = x
+            edits += 1
+        }
+    }
+    assert edits == 1 && t.observe([1],true)? is .Normal(0)
+    translator_fault(temp.path(),"back",opt,p,t,
+        "def D(x: Nat) -> Bool { same(x,1) }\ndef S(x: Nat) -> Nat { 0 }")?
+}
+
 // Inject the fault in the event stream *before* translating either root.
 // The envelope, subject, arithmetic expression, specification, witness
 // and input representation check stay fixed. Only the sum guard disappears.

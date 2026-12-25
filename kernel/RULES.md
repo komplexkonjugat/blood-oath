@@ -477,13 +477,20 @@ The compiled Lean checker reads both pairs of formats independently.
 [Kernel replay](../lean/KernelReplay.lean) also proves acceptance and
 derivability of eleven concrete standalone modules, the six-module
 `unsigned` graph and the four-module `double` graph by ordinary Lean
-kernel reduction.
+kernel reduction. [Loop replay](../lean/LoopReplay.lean) checks a twelfth
+module, `countdown`, and the `repeated` and `equiv` graphs. Both
+[segmented table expansion](../lean/Oath/Segments.lean) and
+[segmented synthesis](../lean/Oath/Chunks.lean) recover the original
+checker result with its exact remaining fuel.
 
 For the [scalar BIR checks](../lean/README.md#scalar-bir-adequacy), Lean
 additionally reduces its own v31 decoder on literal envelopes. The
 ordered derivation supplies the meaning of the pinned definitions and
 the two checked theorems. Agreement with the independently reconstructed
 statements gives finite, unique machine executions for the selected
-inputs. These are consequences of the existing rules. Certificate byte
-decoding, file identification, source binding, agreement with Blood's
-implementation and exact work accounting remain separate obligations.
+inputs. For [loop substitution](../lean/Oath/BIR/Equiv.lean), the
+derivation also supplies two independent visit counts, both admissions
+and the final equality. These are consequences of the existing rules.
+Certificate byte decoding, file identification, source binding, agreement
+with Blood's implementation and exact work accounting remain separate
+obligations.

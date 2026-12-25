@@ -70,17 +70,25 @@ def remStep := lam N (lam (N ⇒' N) (lam N
   (inductionN N Z (lam N (lam N (♯3 ⋆ ♯1))) ♯0)))
 def halfStep := lam N (lam (andT N N)
   (mkPair N N (S ⋆ proj .second N N ♯0) (proj .first N N ♯0)))
+def advanceBody :=
+  let q := proj .first N N ♯0
+  let r := S ⋆ proj .second N N ♯0
+  lam N (lam (andT N N) (glob 11 ⋆ andT N N ⋆ below r ♯1 ⋆
+    mkPair N N q r ⋆ mkPair N N (S ⋆ q) Z))
+def divideStep (d : Term) := lam N (lam (andT N N) (glob 76 ⋆ shift 1 (shift 1 d) ⋆ ♯0))
+def divideBody := lam N (lam N (inductionN (andT N N) (mkPair N N Z Z) (divideStep ♯0) ♯1))
+def productBody := lam N (lam N (inductionN N Z (lam N (lam N (plus ♯2 ♯0))) ♯1))
 
 inductive Symbol where
   | add | and | holds | choose | both | le | lt | leType | ltType | same
-  | capacity | halves | half | fits | twice | remove | sub | neg
+  | capacity | halves | half | fits | twice | remove | sub | advance | divmod | quotient | neg
   | run | normal | excluded | value | returned | denied | fault | branch
   | guard | total | admitted | correct | mean
   deriving DecidableEq
 
 def Symbol.all : List Symbol :=
   [.add,.and,.holds,.choose,.both,.le,.lt,.leType,.ltType,.same,
-   .capacity,.halves,.half,.fits,.twice,.remove,.sub,.neg,
+   .capacity,.halves,.half,.fits,.twice,.remove,.sub,.advance,.divmod,.quotient,.neg,
    .run,.normal,.excluded,.value,.returned,.denied,.fault,.branch,
    .guard,.total,.admitted,.correct,.mean]
 
@@ -103,6 +111,9 @@ def Symbol.entry : Symbol → Nat × Term
   | .twice => (56,lam N (plus ♯0 ♯0))
   | .remove => (61,lam N (inductionN (N ⇒' N) (lam N ♯0) remStep ♯0))
   | .sub => (62,lam N (lam N (glob 61 ⋆ ♯0 ⋆ ♯1)))
+  | .advance => (76,advanceBody)
+  | .divmod => (77,divideBody)
+  | .quotient => (78,lam N (lam N (proj .first N N (glob 77 ⋆ ♯1 ⋆ ♯0))))
   | .neg => (82,lam B (glob 11 ⋆ B ⋆ ♯0 ⋆ F ⋆ Y))
   | .run => (91,andT B (andT B N))
   | .normal => (92,lam (glob 91) (proj .first B (andT B N) ♯0))

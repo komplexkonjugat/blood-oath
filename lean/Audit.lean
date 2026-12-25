@@ -43,6 +43,11 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Segments.chain
 #print axioms Oath.Segments.resume
 #print axioms Oath.Segments.table_stack
+#print axioms Oath.Segments.afterPart
+#print axioms Oath.Segments.finishParts
+#print axioms Oath.Segments.Restricts.bind
+#print axioms Oath.Segments.Chunk.declareStep
+#print axioms Oath.Segments.splitStep
 #print axioms Oath.Segments.extend_bindings
 #print axioms Oath.Segments.chainBindings
 #print axioms Oath.Segments.theoremStep
@@ -103,6 +108,7 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Finishes.terminates
 #print axioms Oath.BIR.runSteps_sound
 #print axioms Oath.BIR.calculate_sound
+#print axioms Oath.BIR.explore_sound
 #print axioms Oath.BIR.trace_sound
 #print axioms Oath.BIR.reconstruct_sound
 #print axioms Oath.BIR.checked_def
@@ -113,6 +119,8 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.path_number
 #print axioms Oath.BIR.path_bit
 #print axioms Oath.BIR.library_of_checked
+#print axioms Oath.BIR.Library.product
+#print axioms Oath.BIR.Library.quotient
 #print axioms Oath.BIR.Library.expr
 #print axioms Oath.BIR.Library.test
 #print axioms Oath.BIR.Library.tree
@@ -125,9 +133,27 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Signed.product
 #print axioms Oath.BIR.normal_execution
 #print axioms Oath.BIR.denied_execution
+#print axioms Oath.BIR.Loop.recover_sound
+#print axioms Oath.BIR.Loop.tuple_reads
+#print axioms Oath.BIR.Loop.pins_of_checked
+#print axioms Oath.BIR.Loop.witness
+#print axioms Oath.BIR.Loop.Pins.finite
+#print axioms Oath.BIR.Loop.Pins.terminates
+#print axioms Oath.BIR.Loop.Pins.exactRun
+#print axioms Oath.BIR.Loop.Pins.live
+#print axioms Oath.BIR.Loop.Pins.equalRuns
+#print axioms Oath.BIR.Loop.Body.denotes
+#print axioms Oath.BIR.Loop.normal_execution
+#print axioms Oath.BIR.Loop.denied_execution
+#print axioms Oath.BIR.Computation.family_denotes
+#print axioms Oath.BIR.Computation.admitted
+#print axioms Oath.BIR.Computation.correct
 #print axioms Oath.BIR.Contract.checkModule_adequate
 #print axioms Oath.BIR.Contract.refuse_denied
 #print axioms Oath.BIR.Frozen.checkGraph_adequate
+#print axioms Oath.BIR.Frozen.refuse_mismatch
+#print axioms Oath.BIR.Equiv.sound
+#print axioms Oath.BIR.Equiv.checkGraph_adequate
 
 open Lean in
 run_cmd

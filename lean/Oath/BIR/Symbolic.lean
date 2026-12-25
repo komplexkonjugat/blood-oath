@@ -7,14 +7,18 @@ namespace Oath.BIR
 
 inductive Expr where
   | input (i : Nat)
+  | field (slot : Nat)
   | lit (n : Nat)
   | add (x y : Expr)
   | sub (x y : Expr)
+  | mul (x y : Expr)
+  | div (x : Expr) (pred : Nat) -- the constant divisor is pred+1
   | half (x : Expr)
   deriving Repr, DecidableEq
 
 inductive Test where
   | lit (b : Bool)
+  | flag (slot : Nat)
   | eq (x y : Expr)
   | le (x y : Expr)
   | lt (x y : Expr)
@@ -27,8 +31,18 @@ inductive Cell where
   | bit (b : Test)
   deriving Repr, DecidableEq
 
+abbrev Transfer := List (Nat × Cell)
+abbrev Fields := List (Nat × Bool)
+
+def Cell.isBit : Cell → Bool
+  | .bit _ => true
+  | .num _ => false
+
+def schema (xs : Transfer) : Fields := xs.map fun (i,c) => (i,c.isBit)
+
 inductive Tree where
   | returned (x : Expr)
+  | resume (xs : Transfer)
   | denied
   | fault
   | guard (c : Test) (body : Tree)
@@ -48,31 +62,58 @@ def Outcome.observe : Outcome → Result
   | .denied => .denied
   | _ => .fault
 
-def Expr.eval (x : Nat → Nat) : Expr → Nat
+-- External inputs and the two sorts of header variables are disjoint.
+-- Values in a transfer are evaluated simultaneously in the old state.
+abbrev Values := Nat → Nat × Bool
+def emptyValues : Values := fun _ => (0,false)
+
+def Expr.atState (x : Nat → Nat) (s : Values) : Expr → Nat
   | .input i => x i
+  | .field i => (s i).1
   | .lit n => n
-  | .add a b => a.eval x + b.eval x
-  | .sub a b => a.eval x - b.eval x
-  | .half a => a.eval x / 2
+  | .add a b => a.atState x s + b.atState x s
+  | .sub a b => a.atState x s - b.atState x s
+  | .mul a b => a.atState x s * b.atState x s
+  | .div a d => a.atState x s / (d+1)
+  | .half a => a.atState x s / 2
 
-def Test.eval (x : Nat → Nat) : Test → Bool
+def Test.atState (x : Nat → Nat) (s : Values) : Test → Bool
   | .lit b => b
-  | .eq a b => decide (a.eval x = b.eval x)
-  | .le a b => decide (a.eval x ≤ b.eval x)
-  | .lt a b => decide (a.eval x < b.eval x)
-  | .fits t a => decide (a.eval x < 2 ^ t.bits)
-  | .both a b => a.eval x && b.eval x
+  | .flag i => (s i).2
+  | .eq a b => decide (a.atState x s = b.atState x s)
+  | .le a b => decide (a.atState x s ≤ b.atState x s)
+  | .lt a b => decide (a.atState x s < b.atState x s)
+  | .fits t a => decide (a.atState x s < 2 ^ t.bits)
+  | .both a b => a.atState x s && b.atState x s
 
-def Cell.eval (x : Nat → Nat) : Cell → Nat
-  | .num a => a.eval x
-  | .bit b => (b.eval x).toNat
+def Cell.atState (x : Nat → Nat) (s : Values) : Cell → Nat
+  | .num a => a.atState x s
+  | .bit b => (b.atState x s).toNat
 
-def Tree.eval (x : Nat → Nat) : Tree → Result
-  | .returned a => .returned (a.eval x)
+def Cell.value (x : Nat → Nat) (s : Values) : Cell → Nat × Bool
+  | .num a => (a.atState x s,false)
+  | .bit b => (0,b.atState x s)
+
+def transfer (x : Nat → Nat) (s : Values) : Transfer → Values
+  | [] => emptyValues
+  | (i,c)::xs => fun j => if i = j then c.value x s else transfer x s xs j
+
+def Tree.run (x : Nat → Nat) (s : Values) (k : Values → Result) : Tree → Result
+  | .returned a => .returned (a.atState x s)
+  | .resume xs => k (transfer x s xs)
   | .denied => .denied
   | .fault => .fault
-  | .guard c t => if c.eval x then t.eval x else .fault
-  | .branch c t f => if c.eval x then t.eval x else f.eval x
+  | .guard c t => if c.atState x s then t.run x s k else .fault
+  | .branch c t f => if c.atState x s then t.run x s k else f.run x s k
+
+def Tree.uniform (fields : Fields) : Tree → Bool
+  | .resume xs => decide (schema xs = fields)
+  | .guard _ t => t.uniform fields
+  | .branch _ t f => t.uniform fields && f.uniform fields
+  | _ => true
+
+def Test.eval (x : Nat → Nat) := Test.atState x emptyValues
+def Tree.eval (x : Nat → Nat) := Tree.run x emptyValues (fun _ => .fault)
 
 def Tree.check (c : Option Test) (body : Tree) :=
   match c with | some b => guard b body | none => body
@@ -90,18 +131,25 @@ def Tree.stop (o : Outcome) :=
 def calculate (t : Ty) (a b : Expr) : Bin → Option (Cell × Option Test)
   | .add => some (.num (.add a b),some (.fits t (.add a b)))
   | .sub => some (.num (.sub a b),some (.le b a))
+  | .mul => some (.num (.mul a b),some (.fits t (.mul a b)))
   | .div =>
-    if b = .lit 2 then some (.num (.half a),some (.lt (.lit 0) b)) else none
+    match b with
+    | .lit (d+1) =>
+      let q := if t ≠ .i64 ∧ d = 1 then Expr.half a else .div a d
+      some (.num q,some (.lt (.lit 0) b))
+    | _ => none
   | .eq => some (.bit (.eq a b),none)
   | .lt => some (.bit (.lt a b),none)
   | .le => some (.bit (.le a b),none)
+  | .gt => some (.bit (.lt b a),none)
+  | .ge => some (.bit (.le b a),none)
 
 -- Keep sharing in an untrusted register graph from producing an
 -- exponentially large expression on export. Check before every extension.
 def Expr.depth : Expr → Nat
-  | .input _ | .lit _ => 0
-  | .half a => a.depth+1
-  | .add a b | .sub a b => max a.depth b.depth+1
+  | .input _ | .field _ | .lit _ => 0
+  | .half a | .div a _ => a.depth+1
+  | .add a b | .sub a b | .mul a b => max a.depth b.depth+1
 
 def constant (t : Ty) (v : Nat) : Option Cell :=
   if t = .bool then
@@ -111,32 +159,91 @@ def constant (t : Ty) (v : Nat) : Option Cell :=
     | _ => none
   else some (.num (.lit v))
 
-def trace (p : Program) (mode : Mode) : Nat → Frame Cell → Option Tree
+structure Cut where
+  plan : Plan
+  fromBlock : Nat
+
+def Plan.variable (i : Nat) (bit : Bool) : Cell :=
+  if bit then .bit (.flag i) else .num (.field i)
+
+def Plan.abstractFrame (plan : Plan) : Frame Cell :=
+  ⟨plan.header,0,fun
+    | .reg _ => none
+    | .slot i => if i ∈ plan.captures then some (.num (.input i))
+                 else (plan.fields.lookup i).map (Plan.variable i)⟩
+
+def collect (s : Frame Cell) : Fields → Option Transfer
+  | [] => some []
+  | (i,b)::fs => do
+    let c ← s.get (.slot i)
+    guard (c.isBit = b)
+    return (i,c)::(← collect s fs)
+
+def Cut.finish (edge : Cut) (s : Frame Cell) : Option Tree := do
+  guard (s.block = edge.fromBlock)
+  guard (edge.plan.captures.all fun i => decide (s.get (.slot i) = some (.num (.input i))))
+  return .resume (← collect s edge.plan.fields)
+
+-- A scalar walk never cuts a jump. In a loop both regions stop just
+-- before the header and keep even syntactically constant branches.
+def explore (p : Program) (mode : Mode) (cut : Option Cut) : Nat → Frame Cell → Option Tree
   | 0, _ => none
   | fuel+1, s => do
     match ← s.fetch p with
-    | .const d t v => trace p mode fuel (s.write (.reg d) (← constant t v))
+    | .const d t v => explore p mode cut fuel (s.write (.reg d) (← constant t v))
     | .copy d src take =>
-      trace p mode fuel (s.write d (← s.get src) (if take then some src else none))
-    | .extend d src _ _ => trace p mode fuel (s.write (.reg d) (← s.get (.reg src)))
+      explore p mode cut fuel (s.write d (← s.get src) (if take then some src else none))
+    | .extend d src _ _ => explore p mode cut fuel (s.write (.reg d) (← s.get (.reg src)))
     | .binary d t op _ i j _ =>
       let .num a ← s.get (.reg i) | none
       let .num b ← s.get (.reg j) | none
       guard (max a.depth b.depth < 10)
       let (v,c) ← calculate t a b op
-      return .check c (← trace p mode fuel (s.write (.reg d) v))
-    | .jump j => trace p mode fuel (s.goto j)
+      return .check c (← explore p mode cut fuel (s.write (.reg d) v))
+    | .jump j =>
+      match cut with
+      | some edge =>
+        if j = edge.plan.header then edge.finish s
+        else explore p mode cut fuel (s.goto j)
+      | none => explore p mode cut fuel (s.goto j)
     | .branch i y n =>
       let .bit c ← s.get (.reg i) | none
-      let yes ← trace p mode fuel (s.goto y)
-      let no ← trace p mode fuel (s.goto n)
-      return .choose c yes no
+      let yes ← explore p mode cut fuel (s.goto y)
+      let no ← explore p mode cut fuel (s.goto n)
+      return if cut.isSome then .branch c yes no else .choose c yes no
     | .ret r =>
       let .num a ← s.get (.reg r) | none
       return .returned a
     | .trap k i => return .stop (terminal mode 0 k i)
 
-def reconstruct (p : Program) (mode : Mode) : Option Tree :=
+def trace (p : Program) (mode : Mode) := explore p mode none
+
+def reconstruct (p : Program) (mode : Mode) : Option Tree := do
+  guard p.loop.isNone
   trace p mode 128 (start p fun i => .num (.input i))
+
+namespace Loop
+
+structure Body where
+  fields : Fields
+  initial : Tree
+  visit : Tree
+  deriving Repr, DecidableEq
+
+def recover (p : Program) (mode : Mode) : Option Body := do
+  let plan ← p.loop
+  let initial ← explore p mode (some ⟨plan,plan.preheader⟩) 128 (start p fun i => .num (.input i))
+  let visit ← explore p mode (some ⟨plan,plan.latch⟩) 128 plan.abstractFrame
+  guard (initial.uniform plan.fields && visit.uniform plan.fields)
+  return ⟨plan.fields,initial,visit⟩
+
+def visits (visit : Tree) (x : Nat → Nat) : Nat → Values → Result
+  | 0, _ => .fault
+  | k+1, s => visit.run x s (visits visit x k)
+
+def Body.run (b : Body) (x : Nat → Nat) (k : Nat) :=
+  b.initial.run x emptyValues (visits b.visit x k)
+
+end Loop
 
 end Oath.BIR

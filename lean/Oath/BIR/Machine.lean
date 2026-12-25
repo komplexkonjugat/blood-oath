@@ -4,7 +4,7 @@ import Std
    expressions enter the transition function. Registers and slots inhabit
    separate address spaces. The decoder checks their types; in this fragment
    all stored values are nonnegative, with unit represented by zero and
-   booleans by 0 and 1. The only signed operation is addition. -/
+   booleans by 0 and 1. Signed arithmetic uses the nonnegative i64 profile. -/
 namespace Oath.BIR
 
 inductive Ty where
@@ -30,7 +30,7 @@ inductive Loc where
   deriving DecidableEq, Repr
 
 inductive Bin where
-  | add | sub | div | eq | lt | le
+  | add | sub | mul | div | eq | lt | le | gt | ge
   deriving DecidableEq, Repr
 
 abbrev Origin := Option Nat
@@ -46,11 +46,22 @@ inductive Instr where
   | trap (kind : Trap) (site : Origin)
   deriving DecidableEq, Repr
 
+-- Computed from the decoded blocks. Neither the step function nor the
+-- execution relation uses this decomposition.
+structure Plan where
+  preheader : Nat
+  header : Nat
+  latch : Nat
+  captures : List Nat
+  fields : List (Nat × Bool) -- slot, true for Bool and false for Nat
+  deriving DecidableEq, Repr
+
 structure Program where
   name : List Nat
   params : List Ty
   result : Ty
   blocks : List (List Instr)
+  loop : Option Plan
   deriving DecidableEq, Repr
 
 structure Frame (α : Type) where
@@ -99,9 +110,12 @@ def arithmetic (ty : Ty) (op : Bin) (inferred : Bool) (site : Origin)
   match op with
   | .add => if a + b < 2 ^ ty.bits then k (a+b) else fail .overflow
   | .sub => if b ≤ a then k (a-b) else fail .overflow
+  | .mul => if a * b < 2 ^ ty.bits then k (a*b) else fail .overflow
   | .div => if b = 0 then fail .divisionByZero else k (a/b)
   | .lt => k (decide (a < b)).toNat
   | .le => k (decide (a ≤ b)).toNat
+  | .gt => k (decide (b < a)).toNat
+  | .ge => k (decide (b ≤ a)).toNat
   | .eq => k (decide (a = b)).toNat
 
 def step (p : Program) (mode : Mode) (depth : Nat) (s : Frame Nat) : Move :=

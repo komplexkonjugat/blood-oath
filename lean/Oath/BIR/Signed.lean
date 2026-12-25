@@ -9,7 +9,6 @@ open Term
 
 def doubleBody := lam N (plus ♯0 ♯0)
 def oddBody := lam N (S ⋆ (glob 125 ⋆ ♯0))
-def productBody := lam N (lam N (inductionN N Z (lam N (lam N (plus ♯2 ♯0))) ♯1))
 
 def signedPins (m : Module) :=
   decide (definitionAt m 125 = some doubleBody ∧ definitionAt m 126 = some oddBody ∧
@@ -41,7 +40,7 @@ namespace Signed
 variable {D : Defs} (l : Signed D)
 include l
 
-theorem supported : Encoding.signed.supported D := fun _ => l.bound
+theorem supported : Encoding.signed.supported D := ⟨fun _ => l.bound,l.mul⟩
 
 theorem digit_denotes (bs : List Bool) : Denotes D (digits bs) (magnitude bs) := by
   induction bs with
@@ -54,24 +53,7 @@ theorem digit_denotes (bs : List Bool) : Denotes D (digits bs) (magnitude bs) :=
     · exact (one l.bit1 _).conv.trans (.arg S twice)
 
 theorem product (a : Denotes D x m) (b : Denotes D y n) :
-    Denotes D (glob 127 ⋆ x ⋆ y) (m*n) := by
-  refine ((Conv.arg _ a).app b).trans ((two l.mul (numeral m) (numeral n)).conv.trans ?_)
-  let step := lam N (lam N (plus (shift 1 (shift 1 (numeral n))) ♯0))
-  change Denotes D (inductionN N Z step (numeral m)) (m*n)
-  have cl : shift 1 (shift 1 (numeral n)) = numeral n := by
-    unfold shift
-    rw [(numeral_closed n).rename,(numeral_closed n).rename]
-  clear a
-  induction m with
-  | zero => rw [Nat.zero_mul]; exact .root .nz
-  | succ m ih =>
-    rw [Nat.succ_mul,Nat.add_comm (m*n) n]
-    let tail := inductionN N Z step (numeral m)
-    have e : Conv D (step ⋆ numeral m ⋆ tail) (plus (numeral n) tail) := by
-      refine (two (Red.refl (a := step)) _ _).conv.trans ?_
-      simp only [plus,cl,sub,sub_numeral]
-      exact .refl _
-    exact (Conv.root .ns).trans (e.trans (l.base.add (.refl _) ih))
+    Denotes D (glob 127 ⋆ x ⋆ y) (m*n) := l.base.product l.mul a b
 
 end Signed
 end Oath.BIR

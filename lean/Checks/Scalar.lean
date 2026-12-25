@@ -10,11 +10,11 @@ open Oath Oath.BIR
 private def run (p : Program) (x y : Nat) (m := Mode.contract) (depth := 0) :=
   runSteps p m depth 128 (start p (inputs x y))
 
-private def machine (bytes : List Nat) : IO Program := do
-  let some p := decode bytes | throw (IO.userError "expected a valid scalar envelope")
+def machine (bytes : List Nat) : IO Program := do
+  let some p := decode bytes | throw (IO.userError "expected a valid BIR envelope")
   return p
 
-private def envelope (dir : System.FilePath) (name : String) (blocks : Nat) : IO (List Nat) := do
+def envelope (dir : System.FilePath) (name : String) (blocks : Nat) : IO (List Nat) := do
   let raw ← Oath.Frame.readFile (dir / s!"{name}.bir") 65536
   let bytes := raw.data.toList.map UInt8.toNat
   let p ← machine bytes
@@ -29,13 +29,13 @@ private def envelope (dir : System.FilePath) (name : String) (blocks : Nat) : IO
 
 -- Locate the packed frame after the variable-length target and reference
 -- hashes. Mutation offsets below are local to the pinned v31 test functions.
-private def frameStart (bytes : List Nat) (regs : Nat) : IO Nat := do
+def frameStart (bytes : List Nat) (regs : Nat) : IO Nat := do
   let indices := bytes.zipIdx.filterMap fun (b,i) =>
     if b == 178 && (bytes.drop (i+1)).take 2 == [1,regs] then some i else none
   let [i] := indices | throw (IO.userError "expected a single packed function")
   return i
 
-private def malformed (bytes : List Nat) (start : Nat)
+def malformed (bytes : List Nat) (start : Nat)
     (edits : List (String × Nat × Nat)) : IO Unit := do
   for (label,i,v) in edits do
     require label (decode (bytes.set (start+i) v)).isNone
@@ -103,6 +103,24 @@ private def doubleTests (r : Runner) (dir : System.FilePath) : IO Unit := do
   require "checked overflow" (run p (2^62) 0 .frozen == some (.trap .overflow (some 0)))
   require "violated inferred fact" (run q (2^62) 0 .frozen == some (.proofGap (some 0)))
   require "both opcodes require the guard" (reconstruct p .frozen == reconstruct q .frozen)
+  let square ← machine (bytes.set (f+107) 2)
+  let inferredSquare ← machine (bytes.set (f+107) 29)
+  for n in [0,1,5,3037000499] do
+    require "signed product" (run square n 0 .frozen == some (.normal (n*n)) &&
+      run inferredSquare n 0 .frozen == some (.normal (n*n)))
+  for n in [3037000500,2^32] do
+    require "checked product overflow vs violated NoWrap"
+      (run square n 0 .frozen == some (.trap .overflow (some 0)) &&
+       run inferredSquare n 0 .frozen == some (.proofGap (some 0)))
+  require "both product opcodes require the same guard"
+    ((reconstruct square .frozen).isSome &&
+      reconstruct square .frozen == reconstruct inferredSquare .frozen)
+  for code in [3,30] do
+    let byInput ← machine (bytes.set (f+107) code)
+    require "division by a register" ((reconstruct byInput .frozen).isNone &&
+      run byInput 5 0 .frozen == some (.normal 1) &&
+      run byInput 0 0 .frozen == some (if code == 3 then .trap .divisionByZero (some 0)
+        else .proofGap (some 0)))
   let (s,e) ← Oath.Frame.graphFiles (dir / "double.ogs") (dir / "double.ogp")
   let .ok g := Oath.Frame.decodeGraph s e | throw (IO.userError "double graph")
   require "frozen validation" (doubleClaim.validate bytes g && doubleClaim.validate inferred g)
@@ -118,10 +136,10 @@ private def doubleTests (r : Runner) (dir : System.FilePath) : IO Unit := do
   r.cli "translator omitted the sum guard" true pair false "" true
   let bad := Tree.returned (.add (.input 0) (.input 0))
   require "omitted guard: independently rejected after successful raw replay"
-    (matchesRoots (Graph.statements parsed) (Frozen.entry bad) (doubleClaim.live bad) &&
+    (matchesRoots (Graph.statements parsed) (Frozen.entry (.scalar bad)) (doubleClaim.live (.scalar bad)) &&
       !doubleClaim.validate bytes parsed && !doubleClaim.validate inferred parsed)
 
-private def contract (dir : System.FilePath) (name : String) : IO (Oath.Module × List Terms) := do
+def contract (dir : System.FilePath) (name : String) : IO (Oath.Module × List Terms) := do
   let s ← Oath.Frame.readFile (dir / s!"{name}.ocs")
   let p ← Oath.Frame.readFile (dir / s!"{name}.ocp")
   let .ok data := Oath.Frame.decode s p | throw (IO.userError name)
@@ -194,13 +212,17 @@ private def midpointTests (r : Runner) (dir : System.FilePath) : IO Unit := do
   for (a,b) in [(0,1),(0,hi),(1,hi),(hi-1,hi),(hi,hi),(hi,0),(0,0)] do
     let expected := if a < b then Outcome.normal ((a+b)/2) else .denied
     require "u32 midpoint" (run p a b == some expected)
-  let wrongDiv ← machine (bytes.set (f+569) 3)
-  require "unsupported divisor" (reconstruct wrongDiv .contract).isNone
+  let third ← machine (bytes.set (f+569) 3)
+  require "positive constant divisor" ((reconstruct third .contract).isSome &&
+    run third 0 8 == some (.trap .ensuresClause (some 10)))
   let zero ← machine (bytes.set (f+569) 0)
   let checked ← machine ((bytes.set (f+569) 0).set (f+578) 3)
   require "inferred divisor" (run zero 0 1 == some (.proofGap (some 22)))
   require "checked divisor" (run checked 0 1 == some (.trap .divisionByZero (some 22)))
   let (m,ps) ← contract dir "midpoint_u32"
+  require "changed divisor needs a new proof" (!midpointContract.validate (bytes.set (f+569) 3) m)
+  require "zero and variable divisors refused" ((reconstruct zero .contract).isNone &&
+    (reconstruct checked .contract).isNone && (calculate .u32 (.input 0) (.input 1) .div).isNone)
   require "midpoint validation" (midpointContract.validate bytes m && checkModule 2000000 m ps)
   let q ← machine (flipBranch bytes)
   require "reversed branch denies witness" (run q 0 1 == some .denied)

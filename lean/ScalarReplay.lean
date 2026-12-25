@@ -7,11 +7,6 @@ import Checks.Translator
    and compares both theorem statements and the pinned definitions. -/
 open Oath Oath.BIR Checks
 
-elab "oathBir% " file:str : term => do
-  let some root ← IO.getEnv "OATH_PROOFS" | throwError "set OATH_PROOFS to the release proofs directory"
-  let bytes ← Oath.Frame.readFile (System.FilePath.mk root / s!"{file.getString}.bir") 65536
-  return Lean.toExpr (bytes.data.toList.map UInt8.toNat)
-
 def remainingBIR : List Nat := oathBir% "remaining"
 def midpointBIR : List Nat := oathBir% "midpoint_u32"
 def doubleBIR : List Nat := oathBir% "double"
@@ -95,7 +90,8 @@ theorem guard_fault_checked : checkGraph 2000000 missingGuard = true := by
 theorem guard_fault_refused :
     let bad := Tree.returned (.add (.input 0) (.input 0))
     checkGraph 2000000 missingGuard = true ∧
-    matchesRoots (Graph.statements missingGuard) (Frozen.entry bad) (doubleClaim.live bad) = true ∧
+    matchesRoots (Graph.statements missingGuard) (Frozen.entry (.scalar bad))
+      (doubleClaim.live (.scalar bad)) = true ∧
     doubleClaim.validate doubleBIR missingGuard = false ∧
     (Frozen.represented bad).eval (inputs (2^62) 0) = .returned (2^63) ∧
     ∃ p, decode doubleBIR = some p ∧

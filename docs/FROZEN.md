@@ -164,6 +164,12 @@ in the derivation. No loop fields are added to the manifest. For an
 in-domain wrong result, the [pointwise refutation](#refute-a-wrong-result)
 workflow works for loops too.
 
+For the packaged example, [Lean](../lean/LoopSemantics.lean) reconstructs
+the loop from `repeated.bir` and checks `repeated.ogs` and `repeated.ogp`.
+It proves termination and the result `2*x` for every `x ≤ 1000000`,
+including `3 → 6`. Lean checks all private lemmas in the graph. The
+execution theorem requires no separate invariant or decreasing measure.
+
 ## Check a substitution
 
 `equiv` proves agreement on the entire approved domain. Here the left
@@ -237,6 +243,13 @@ or stale evidence yields `UNKNOWN`. Raw `proof replay … --dag` and
 the [standalone Lean checker](../lean/README.md#graph-replay) check the
 graph tables alone. Linking, loop translation and the evaluator checks
 remain separate from that mathematical judgment.
+
+The [independent execution proof](../lean/README.md#structured-loops-and-substitution)
+uses the ordered pair `repeated.bir`, `double.bir`, the combined graph
+and a consumer interpretation of `D` and `S`. It checks both admissions
+and proves that both machines finish with the same `2*x` over the entire
+domain. This theorem concerns the serialized programs. It does not
+establish that a particular caller satisfies the domain.
 
 ## Refute a wrong result
 

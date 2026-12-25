@@ -9,7 +9,7 @@
 | `prove`, `replay` with `--frozen` | A Blood function, [manifest and specification](docs/FROZEN.md), and an independently approved Claim digest | The consumer reconstructs the specification and linked obligations. `oath.core` checks the whole graph. Success requires normal return with the specified value on the approved domain and a concrete admission witness. |
 | `equiv` | Two Blood functions, their manifests and a single approved Claim digest | The consumer checks both implementations, both admissions and a [pointwise equality theorem](docs/FROZEN.md#check-a-substitution) in one graph. |
 
-The [Lean project](lean/README.md) certifies the calculus and a separate checking algorithm. For three [scalar programs](lean/README.md#scalar-bir-adequacy) it also derives execution properties directly from serialized BIR and the checked certificates. Source lowering and compiled native code remain outside those proofs.
+The [Lean project](lean/README.md) certifies the calculus and a separate checking algorithm. For five [scalar programs](lean/README.md#scalar-bir-adequacy) it also derives execution properties directly from serialized BIR and the checked certificates, including substitution of a loop by a straight-line expression. Source lowering and compiled native code remain outside those proofs.
 
 ## Extending Blood
 
@@ -258,7 +258,7 @@ In contract mode a false entry precondition excludes an input. An error evaluati
 
 The proof author and proof search tools are outside the trusted base. Users still need to review the contracts and the specifications they reference. Both checks rely on correct execution of the checker itself, including the compiler, runtime and standard library it uses.
 
-**Formal certification.** [Lean](lean/README.md) proves preservation, consistency under ordered extension and sound acceptance for its module and graph checkers. Opaque witnesses establish semantic validity while staying unavailable to conversion. Lean's kernel checks literal tables for eleven standalone modules, including both midpoints and the scan, and the `unsigned` and frozen `double` graphs. An independent Rust kernel checks the exported theorem closures. File identification, certificate decoding, Blood's arena implementation and the compiled executables remain separate obligations.
+**Formal certification.** [Lean](lean/README.md) proves preservation, consistency under ordered extension and sound acceptance for its module and graph checkers. Opaque witnesses establish semantic validity while staying unavailable to conversion. Lean's kernel checks literal tables for twelve standalone modules, including both midpoints, the scan and `countdown`, and the `unsigned`, `double`, `repeated` and `equiv` graphs. An independent Rust kernel checks the exported theorem closures. File identification, certificate decoding, Blood's arena implementation and the compiled executables remain separate obligations.
 
 **Mathematical replay.** For an independently supplied `.ocs`, review the
 [fixed signature](kernel/core/signature.blood), [typing](kernel/core/check.blood),
@@ -276,7 +276,9 @@ replay bypasses the mathematical frontend and the Blood compiler's BIR model.
 
 The Blood CLI relies on its [translator](oath/trace.blood) to cover every reachable path. If it skips a branch that traps, every proof it requests could still be valid. The verifier is not a sandbox for running hostile Blood packages or build scripts.
 
-**Independent scalar check.** The [Lean bridge](lean/README.md#scalar-bir-adequacy) takes BIR v31 octets, checked tables and a consumer-selected specification. It reconstructs the run from the decoded instructions, checks the expanded definitions and both theorem statements, and proves that the run agrees with a deterministic machine. For `remaining`, `midpoint_u32` and frozen `double`, [the resulting theorems](lean/ScalarReplay.lean) require no assumption about the Blood translator. [Fault injections](docs/BRIDGE.md#translator-faults) exercise this distinction with fresh, well-typed proofs.
+**Independent scalar check.** The [Lean bridge](lean/README.md#scalar-bir-adequacy) takes BIR v31 octets, checked tables and a consumer-selected specification. It reconstructs the run from the decoded instructions, checks the expanded definitions and both theorem statements, and proves that the run agrees with a deterministic machine. The proofs for [`remaining`, `midpoint_u32` and frozen `double`](lean/ScalarReplay.lean) and for the [`countdown` and `repeated` loops](lean/LoopSemantics.lean) require no assumption about the Blood translator. [Fault injections](docs/BRIDGE.md#translator-faults) exercise this distinction with fresh, well-typed proofs.
+
+For a [structured loop](lean/README.md#structured-loops-and-substitution), Lean reconstructs the header, live state and simultaneous transfers. It recovers a finite number of visits from the mathematical proof. Induction on this number yields a finite machine execution; the transition relation itself has no fuel. For `equiv`, Lean checks both implementations and admissions in one graph and uses the final equality to obtain two normal executions with the same result. It does not assume the implementations take the same number of steps.
 
 The diagram shows the separate inputs to that check. The operational semantics define the scalar model under review. Agreement with Blood's implementation of v31, selection of the intended source and specification, and support for other BIR fragments remain open. The ordinary `prove` and `replay` commands run without Lean.
 
@@ -332,7 +334,7 @@ The same calculus supports both a fixed-width midpoint and proofs about families
 - [x] Check [stable sorting, binary search and indexed lookup](docs/PROOFS.md#following-the-sorting-proof) over arbitrary finite lists.
 - [x] Combine independently numbered libraries using [checked imports](kernel/RULES.md#checked-imports) with shared dependencies and scoped global references.
 - [x] Certify the calculus and positive checking algorithm in Lean and test independent replay of every packaged pair.
-- [x] Derive [execution theorems](lean/README.md#scalar-bir-adequacy) from three serialized scalar BIR programs and their checked proofs.
+- [x] Derive [execution theorems](lean/README.md#scalar-bir-adequacy) from five serialized scalar BIR programs and their checked proofs.
 - [x] Check [a scalar loop and a straight-line replacement](docs/FROZEN.md#check-a-substitution) against the same frozen function and replay the equality proof.
 
 ### Midpoint verification
@@ -362,7 +364,7 @@ Returning `lo` gives the exact midpoint only for the 255 intervals containing a 
 - [x] Refute the safe midpoint implementation if its postcondition overflows while computing `(lo + hi) / 2` in `u8`.
 - [x] Reject a certificate for a different function body or a weaker contract, such as a range-only proof when the exact midpoint is required.
 - [x] Reject corrupted certificates and certificates missing a required proof.
-- [x] Independently reject [valid proofs of incorrectly translated runs](docs/BRIDGE.md#translator-faults) after omitting a guard or reversing a branch.
+- [x] Independently reject [valid proofs of incorrectly translated runs](docs/BRIDGE.md#translator-faults) after omitting an arithmetic guard, reversing a branch or carrying a stale loop variable.
 - [x] Reject proofs with holes and all attempts to introduce user axioms.
 - [x] Require a normal-return witness. For `lo < hi && hi <= lo` report [possible vacuity](oath/model_tests.blood#L85-L88) and return `Unknown`. Failure to find a witness alone cannot establish that the domain is empty.
 - [x] Return `Unknown` for unsupported operations and exhausted proof budgets. Keep all required targets in the report.

@@ -1,4 +1,4 @@
-import Oath.BIR.Machine
+import Oath.BIR.CFG
 
 /- Independent reader for a deliberately narrow BIR v31 profile. One
    Report entry, no imports, heap, services, effects, projections or calls.
@@ -124,12 +124,16 @@ def binary : Read (Bin × Bool) := do
   match ← byte with
   | 0 => return (.add,false)
   | 1 => return (.sub,false)
+  | 2 => return (.mul,false)
   | 3 => return (.div,false)
   | 21 => return (.eq,false)
   | 23 => return (.lt,false)
   | 24 => return (.le,false)
+  | 25 => return (.gt,false)
+  | 26 => return (.ge,false)
   | 27 => return (.add,true)
   | 28 => return (.sub,true)
+  | 29 => return (.mul,true)
   | 30 => return (.div,true)
   | _ => failure
 
@@ -184,8 +188,10 @@ def operation (l : Layout) : Read Instr := do
     let (op,inf) ← binary
     let x ← uint
     let y ← uint
-    guard (t.width ≥ 8 ∧ (t ≠ .i64 ∨ op = .add))
-    let dest := match op with | .eq | .lt | .le => Ty.bool | _ => t
+    -- Signed subtraction could leave the nonnegative profile without
+    -- trapping. All the other accepted operations preserve it on success.
+    guard (t.width ≥ 8 ∧ (t ≠ .i64 ∨ op ≠ .sub))
+    let dest := match op with | .eq | .lt | .le | .gt | .ge => Ty.bool | _ => t
     guard (l.regs[d]? = some dest ∧ l.regs[x]? = some t ∧ l.regs[y]? = some t)
     return .binary d t op inf x y site
   | 6 =>
@@ -231,17 +237,28 @@ def terminator (l : Layout) : Read Instr := do
     | _ => failure
   | _ => failure
 
+-- Overwriting an initialized slot need not produce a state change.
+-- Compute the post-state from the instruction in either encoding.
+def slotChanges : List Bool → List (Instr × Option (Nat × Bool)) → Bool
+  | _, [] => true
+  | init, (op,c) :: xs =>
+    match instrChange op with
+    | none => c.isNone && slotChanges init xs
+    | some (s,b) =>
+      (c == some (s,b) || (c.isNone && init[s]? == some b)) &&
+        slotChanges (init.set s b) xs
+
 def block (l : Layout) (i : Nat) (o : Ownership) : Read (List Instr) := do
   guard ((← uint) = i)
   let _ ← text
   guard ((← uint) = o.changes.length)
-  let ops ← o.changes.mapM fun change => do
+  let ops ← o.changes.mapM fun _ => do
     let ins ← operation l
-    guard (instrChange ins = change)
     zeros 2 -- body_start, body_len
     return ins
+  guard (slotChanges o.initialized (ops.zip o.changes))
   let endOp ← terminator l
-  expect 0 -- loop_origin
+  let _ ← opt uint -- diagnostic origin, never a hint about the CFG
   return ops ++ [endOp]
 
 def effects (ops : List Instr) : Read Unit := do
@@ -283,23 +300,25 @@ structure Visit where
   live : List Loc
 
 def walk (blocks : List (List Instr)) (os : List Ownership) :
-    Nat → List Visit → List Nat → Bool
-  | _, [], seen => seen.length = blocks.length
-  | 0, _ :: _, _ => false
-  | fuel+1, ⟨i,path,live⟩ :: rest, seen => Id.run do
-    if i ∈ path then return false
-    let some ops := blocks[i]? | return false
-    let some o := os[i]? | return false
-    unless o.initialized.zipIdx.all (fun (b,j) => b == live.contains (.slot j)) do return false
-    let some next := ops.foldlM update live | return false
-    let pending := match ops.getLast? with
-      | some (.jump j) => [j]
-      | some (.branch _ y n) => [y,n]
-      | _ => []
-    let todo := pending.map fun j => Visit.mk j (i::path) next
-    return walk blocks os fuel (todo ++ rest) (seen.insert i)
+    Nat → List Visit → List Nat → List (Nat × Nat) → Option (List (Nat × Nat))
+  | _, [], seen, back => do
+    guard (seen.length = blocks.length)
+    return back
+  | 0, _ :: _, _, _ => none
+  | fuel+1, ⟨i,path,live⟩ :: rest, seen, back => do
+    let ops ← blocks[i]?
+    let o ← os[i]?
+    guard (o.initialized.zipIdx.all fun (b,j) => b == live.contains (.slot j))
+    if i ∈ path then
+      -- Check ownership on the back-edge too, before cutting the walk.
+      let prev ← path.head?
+      walk blocks os fuel rest seen (back.insert (prev,i))
+    else
+      let next ← ops.foldlM update live
+      let todo := (CFG.successors ops).map fun j => Visit.mk j (i::path) next
+      walk blocks os fuel (todo ++ rest) (seen.insert i) back
 
-def functionBody (types : List Ty) : Read Program := do
+def functionBody (types : List Ty) (strings : List (List Nat)) (target : List Nat) : Read Program := do
   expect 178
   expect 1
   let nr ← uint 256
@@ -330,7 +349,8 @@ def functionBody (types : List Ty) : Read Program := do
     let localId ← opt uint
     match args[i]? with
     | some a => guard (a = (name,t) ∧ kind = 2 ∧ localId = some i)
-    | none => guard (kind ≤ 1 ∧ localId.isNone)
+    | none => guard ((kind = 0 ∧ (localId.isNone ∨ localId = some i)) ∨
+                     (kind = 1 ∧ localId.isNone))
     zeros 2
     return t
   guard ((← uint) = nr)
@@ -338,7 +358,9 @@ def functionBody (types : List Ty) : Read Program := do
   let layout : Layout := ⟨types,regs,slots,result,os.length⟩
   guard ((← uint) = os.length)
   let blocks ← os.zipIdx.mapM fun (o,i) => block layout i o
-  zeros 7 -- arena, fails, wired, needs, caps, muts, export
+  zeros 6 -- arena, fails, wired, needs, caps, muts
+  let exported ← opt text
+  guard (strings = (exported.toList ++ [target]).eraseDups)
   expect 255
   zeros 2
   expect 1 -- BirFrames
@@ -350,16 +372,16 @@ def functionBody (types : List Ty) : Read Program := do
   guard ((← uint) = os.length)
   blocks.forM effects
   guard (blocks.flatten.filterMap writeReg).Nodup
-  guard (walk blocks os 256 [⟨0,[],(List.range np).map Loc.slot⟩] [])
-  return ⟨[],args.map Prod.snd,result,blocks⟩
+  let some back := walk blocks os 256 [⟨0,[],(List.range np).map Loc.slot⟩] [] [] | failure
+  let some plan := CFG.validate blocks slots np back | failure
+  return ⟨[],args.map Prod.snd,result,blocks,plan⟩
 
 def envelope : Read Program := do
   [66,73,82,1,31].forM expect
   let target ← text
   expect 1 -- Report
   zeros 5 -- capacity, bounds, entry, arena, process
-  expect 1
-  guard ((← text) = target)
+  let strings ← vec 2 text -- optional export name, then the platform
   expect 1
   expect 0 -- sole Callee symbol
   let _ ← many 4 (uint 0xffffffffffffffff)
@@ -371,7 +393,7 @@ def envelope : Read Program := do
   expect 1
   let len ← uint 65536
   let bytes ← get
-  let some (p,[]) := (functionBody types).run (bytes.take len) | failure
+  let some (p,[]) := (functionBody types strings target).run (bytes.take len) | failure
   set (bytes.drop len)
   expect 0 -- services
   expect 1

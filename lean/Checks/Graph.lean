@@ -41,7 +41,7 @@ private def pair (r : Runner) (label : String) (bytes : ByteArray × ByteArray)
     require s!"{label}, graph zero fuel" (!checkGraph 0 g)
   r.cli label expected bytes badFrame reason true
 
-private def raw (r : Runner) (label : String) (g : Graph) (expected : Bool)
+def raw (r : Runner) (label : String) (g : Graph) (expected : Bool)
     (badFrame := false) (reason := "") : IO Unit := do
   require s!"{label}, graph syntax verdict" (checkGraph Graph.maxFuel g == expected)
   pair r label (encodeGraph g) expected badFrame reason

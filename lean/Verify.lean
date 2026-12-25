@@ -49,8 +49,10 @@ def main (args : List String) : IO Unit := do
   if let some dir := args.head? then standalone dir
   run ".lake/build/bin/oath-tests" args.toArray
   if let some dir := args.head? then
-    for name in ["KernelReplay","ScalarReplay"] do
-      run "lake" #["env","lean","-DwarningAsError=true","-s","131072","-j","1","-M","8192",
+    for name in ["Replay","ChunkReplay","MachineReplay","KernelReplay","ScalarReplay",
+                 "LoopReplay","LoopSemantics","FaultReplay"] do
+      IO.println s!"Kernel replay: {name}"
+      run "lake" #["env","lean","-DwarningAsError=true","-s","131072","-j","1","-M","4096",
         "-o",s!".lake/build/lib/lean/{name}.olean",s!"{name}.lean"] #[("OATH_PROOFS",some dir)]
   if external then
     let mode := if args.isEmpty then #[] else #["--artifacts"]
