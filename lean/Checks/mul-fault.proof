@@ -1,0 +1,13 @@
+import spec
+
+// Test-only claim for the translator that omits the multiplication guard.
+theorem entry(x: Nat) ->
+    OnDomain(D(x),fn(r: Nat) => r == S(x),guard(I64NatBool(x),returned(x*x))) {
+    fn(h) =>
+    let ok: Holds(I64NatBool(x)) = h;
+    rw(ok,pair(refl,refl))
+}
+theorem live -> Admitted(D(5),guard(I64NatBool(5),returned(5*5))) {
+    let h = i64_bound(5,num_bound(5,63));
+    pair(h,fst(goal.entry(5,h)))
+}

@@ -1,0 +1,220 @@
+namespace oath
+
+const EQUIV_USAGE: str = "  blood-oath equiv LEFT FUNCTION RIGHT FUNCTION --frozen FILE.oath [--right-frozen FILE.oath] --expect-claim DIGEST\n    [--left-proof FILE --right-proof FILE] [--out FILE.ogp] [--cache DIR] [--budget N] [--dump] [--json]\n    or --replay FILE.ogp [--dump] [--json]\nEach side accepts a .proof attachment or a linked .ogp pair. Omit both proofs for cache replay.\n"
+
+struct Candidate { file: str, target: str, manifest: str = "", proof: str = "" }
+struct EquivOptions {
+    left: Candidate
+    right: Candidate
+    expected: str = ""
+    replay: str = ""
+    cache: str = ""
+    output: str = ""
+    dump: bool = false
+    json: bool = false
+}
+
+fn equiv_options(args: Vec<str>) -> Option<EquivOptions> {
+    if args.len() < 5 || args[0] != "equiv" { return .None }
+    for i in 1..5 { if args[i] == "" || args[i].starts_with("--") { return .None } }
+    let opt = EquivOptions {
+        left: Candidate { file: args[1].clone(), target: args[2].clone() },
+        right: Candidate { file: args[3].clone(), target: args[4].clone() }
+    }
+    let seen = Set.new<str>()
+    let i = 5u64
+    while i < args.len() {
+        let flag = args[i]
+        if !seen.insert(flag.clone()) { return .None }
+        i += 1
+        if flag == "--json" { opt.json = true; continue }
+        if flag == "--dump" { opt.dump = true; continue }
+        let value = args.get_cloned(i) ?? return .None
+        if value == "" || value.starts_with("--") { return .None }
+        i += 1
+        match flag {
+            "--frozen" => opt.left.manifest = move value
+            "--right-frozen" => opt.right.manifest = move value
+            "--expect-claim" => opt.expected = move value
+            "--left-proof" | "--right-proof" => {
+                if !value.ends_with(".proof") && !value.ends_with(".ogp") { return .None }
+                if flag == "--left-proof" { opt.left.proof = move value } else { opt.right.proof = move value }
+            }
+            "--out" if value.ends_with(".ogp") => opt.output = move value
+            "--replay" if value.ends_with(".ogp") => opt.replay = move value
+            "--cache" => opt.cache = move value
+            // Same search budget as prove. Equivalence never invokes search.
+            "--budget" => if (value.parse_u64() ?? return .None) > MAX_SEARCH { return .None }
+            _ => return .None
+        }
+    }
+    if opt.left.manifest == "" || (opt.left.proof == "") != (opt.right.proof == "") { return .None }
+    if opt.right.manifest == "" { opt.right.manifest = opt.left.manifest.clone() }
+    if opt.replay != "" && (opt.cache != "" || opt.left.proof != "" || opt.output != "") { return .None }
+    .Some(move opt)
+}
+
+@derive(std.Json)
+struct Compared {
+    file: str
+    target: str
+    implementation: str = ""
+    bir: str = ""
+    witness: Vec<u64> = []
+}
+
+@derive(bind.Pack)
+priv struct EquivEvidence {
+    tag: str = "oath.equiv.evidence.v1"
+    subject: str
+    left: Vec<u64>
+    right: Vec<u64>
+    ogs: str
+    ogp: str
+}
+
+@derive(std.Json)
+struct EquivReport {
+    verdict: str = "UNKNOWN"
+    mode: str = "equiv"
+    checker: str = CHECKER
+    model: str = MODEL
+    oath_version: str = VERSION
+    blood_version: str = blood.BLOOD_VERSION
+    blood_revision: str = BLOOD_REVISION
+    compiler_image: str = ""
+    std_store: str = ""
+    platform: str = ""
+    bir_version: u8 = compiler.WIRE_VERSION
+    evidence_format: str = LINKED_GRAPH
+    axioms: Vec<str> = []
+    claim: str = ""
+    left: Compared
+    right: Compared
+    subject: str = ""
+    evidence_id: str = ""
+    graph: Option<GraphStatistics> = .None
+    evidence: str = ""
+    cached: bool = false
+    goals: str = ""
+    reason: str = ""
+}
+
+fn equiv_report(opt: EquivOptions) -> EquivReport {
+    EquivReport {
+        left: Compared { file: opt.left.file.clone(), target: opt.left.target.clone() },
+        right: Compared { file: opt.right.file.clone(), target: opt.right.target.clone() }
+    }
+}
+
+priv fn EquivReport.render(r: EquivReport) -> str {
+    let out = "${r.verdict}  ${r.left.file}:${r.left.target} == ${r.right.file}:${r.right.target}\n"
+    if r.reason != "" { return "$out  reason      ${r.reason}\n" }
+    out = "$out  claim       ${r.claim}\n  left        ${r.left.implementation}\n  right       ${r.right.implementation}\n"
+    out = "$out  subject     ${r.subject}\n  evidence id ${r.evidence_id}\n"
+    out = "$out  proof       both return normally with equal values throughout the approved domain\n"
+    out = "$out  admission   ${std.json.encode(r.left.witness)} (left), ${std.json.encode(r.right.witness)} (right)\n"
+    if r.graph is .Some(g) {
+        out = "$out  checker     ${r.checker} ($LINKED_GRAPH); ${g.modules} modules, ${g.nodes} nodes, ${g.fuel} fuel, ${g.peak_nodes} peak\n"
+    }
+    if r.cached { out = "$out  cache       replayed\n" }
+    if r.evidence != "" { out = "$out  evidence    ${r.evidence}\n" }
+    if r.goals != "" { out = "$out\n${r.goals}" }
+    out
+}
+
+priv fn Artifact.store_equiv(e: Artifact, opt: EquivOptions, dest: str) needs { std.sys.Fs } fails { Problem } {
+    let peer = graph_peer(dest)?
+    for path in [dest.clone(),peer] {
+        validate_output(opt.right.file,path)?
+        validate_output(opt.right.manifest,path)?
+        for file in [opt.left.proof.clone(),opt.right.proof.clone()] {
+            if file.ends_with(".ogp") {
+                validate_output(file,path)?
+                validate_output(graph_peer(file)?,path)?
+            }
+        }
+    }
+    e.store(opt.left.file,opt.left.manifest,dest)?
+}
+
+/// All producers (including two previously linked graph pairs) converge
+/// with cold and cached replay before the comparison and core check.
+fn run_equiv(p: Program, q: Program, opt: EquivOptions, mut r: EquivReport) needs { std.sys.Fs } fails { Problem } {
+    if opt.expected == "" { fail Problem { why: "equiv requires --expect-claim" } }
+    r.compiler_image = p.image.hex()
+    r.std_store = p.library.hex()
+    r.platform = p.platform.clone()
+    r.left.bir = p.bir.hex()
+    r.right.bir = q.bir.hex()
+    r.left.implementation = implementation(p)
+    r.right.implementation = implementation(q)
+    r.subject = std.enc.hex_str(equiv_key(opt.expected,r.left.implementation,r.right.implementation))
+    let cache = "${opt.cache}/${r.subject}.ogp"
+    let src = opt.replay.clone()
+    if src == "" && opt.left.proof == "" {
+        if opt.cache == "" { fail Problem { why: "supply both proofs, --replay or --cache" } }
+        src = cache.clone()
+    }
+    let artifact = Artifact { frames: oath.proof.GraphFrames {} }
+    let graph: Vec<oath.core.Segment> = []
+    if src != "" {
+        artifact = read_artifact(src)?
+        graph = artifact.decode()?
+    }
+    let c = comparison(p,q,opt,graph)?
+    r.claim = c.left.approved.claim.clone()
+    r.left.witness = c.left.approved.manifest.witness.clone()
+    r.right.witness = c.right.approved.manifest.witness.clone()
+    if src == "" {
+        artifact = c.compose(opt.left.proof,opt.right.proof)?
+        graph = artifact.decode()?
+    }
+    let cost = c.check(graph)?
+    confirm_return(p,c.left.trace,r.left.witness,true)?
+    confirm_return(q,c.right.trace,r.right.witness,true)?
+    if opt.dump { r.goals = dump_equation(c.equality,p)? }
+    let dest = src.clone()
+    if src == "" && opt.cache != "" {
+        std.sys.Fs.make_dir_all(opt.cache) ?? fail Problem { why: "cannot create evidence cache at ${opt.cache}" }
+        artifact.store_equiv(opt,cache)?
+        dest = cache.clone()
+    }
+    if opt.output != "" {
+        artifact.store_equiv(opt,opt.output)?
+        dest = opt.output.clone()
+    }
+    let g = artifact.statistics(graph.len(),cost)
+    let id = EquivEvidence { subject: r.subject.clone(), left: r.left.witness.clone(), right: r.right.witness.clone(),
+                             ogs: g.ogs_sha256.clone(), ogp: g.ogp_sha256.clone() }
+    r.evidence_id = sha(blood.codec.pack(id).view_of())
+    r.graph = .Some(move g)
+    r.evidence = move dest
+    r.cached = src != "" && opt.replay == ""
+    r.verdict = "PROVED"
+}
+
+fn equiv_command(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    if args.len() == 2 && (args[1] == "--help" || args[1] == "-h") {
+        std.sys.Stdio.write_out(EQUIV_USAGE) ?? return 2
+        return 0
+    }
+    let opt = equiv_options(args) ?? {
+        std.sys.Stdio.write_err_bytes(EQUIV_USAGE) ?? ()
+        return 2
+    }
+    let report = equiv_report(opt)
+    try {
+        let dir = blood.drive_core.scratch_work_dir("blood-oath") ?? fail Problem { why: "cannot create scratch directory" }
+        defer { std.os.remove_all(dir) ?? () }
+        let tool = Compiler.open(dir)?
+        // Distinct checkouts also allow the same qualified name in two
+        // independent one-file packages.
+        let p = tool.checkout(capture_path(opt.left.file,"$dir/left")?,"$dir/db1",opt.left.target)?
+        let q = tool.checkout(capture_path(opt.right.file,"$dir/right")?,"$dir/db2",opt.right.target)?
+        run_equiv(p,q,opt,mut report)?
+    } catch { Problem { why } => report.reason = why }
+    let text = if opt.json { "${std.json.encode(report)}\n" } else { report.render() }
+    std.sys.Stdio.write_out(text) ?? return 2
+    if report.verdict == "PROVED" { 0 } else { 2 }
+}

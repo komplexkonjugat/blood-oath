@@ -1,0 +1,9 @@
+namespace demo
+
+// Test-only checked addition, after returning from the recursive call.
+priv fn next(n: i64) -> i64 {
+    if n == 0 { return 1 }
+    next(0) + n
+}
+
+pub fn rise(n: i64) -> i64 { next(n) }

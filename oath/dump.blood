@@ -2,8 +2,35 @@
 /// Expand sharing for readability. Refuse an oversized rendering in full.
 namespace oath
 
-@derive(Copy)
-priv struct Display { remaining: u64 = 32768 }
+priv struct Display {
+    remaining: u64 = 32768
+    names: Vec<str> = []
+    linked_graph: bool = false
+    result_name: str = "r"
+}
+
+priv fn Display.name(out: Display, level: u64) -> str {
+    out.names.get_cloned(level) ?? "v$level"
+}
+
+// Collapse only a canonical, complete Horner chain in the pinned prefix.
+// The template gets checked again against the original statement tables.
+priv fn decimal(m: oath.core.Module, g: oath.core.Terms, id: u32) -> Option<u64> {
+    let node = id
+    let n = 0u64
+    for bit in 0..64 {
+        let .App { callee, argument } = g.nodes[node.to_u64()] else { return .None }
+        let .Global(i) = g.nodes[callee.to_u64()] else { return .None }
+        if i.to_u64() >= MACHINE_SIZE || i.to_u64() >= m.entries.len() { return .None }
+        let name = m.entries[i.to_u64()].name
+        if name == "bit1" { n |= 1u64 << bit } else if name != "bit0" { return .None }
+        node = argument
+        if g.nodes[node.to_u64()] is .Const(.Zero) {
+            return if name == "bit1" && n > 64 { .Some(n) } else { .None }
+        }
+    }
+    .None
+}
 
 priv fn Display.show(mut out: Display, m: oath.core.Module, g: oath.core.Terms, id: u32,
                      depth: u64, pad: str) -> str fails { Problem }
@@ -12,25 +39,31 @@ priv fn Display.show(mut out: Display, m: oath.core.Module, g: oath.core.Terms, 
     out.remaining -= 1
     let node = g.nodes[id.to_u64()]
     match node {
-        .Var(i) => "v${depth-1-i.to_u64()}"
-        .Global(i) => m.entries[i.to_u64()].name.clone()
+        .Var(i) => out.name(depth-1-i.to_u64())
+        .Global(i) => {
+            if i.to_u64() >= m.entries.len() { fail Problem { why: "unbound reference in linked goal" } }
+            let name = m.entries[i.to_u64()].name
+            if out.linked_graph && i.to_u64() < MACHINE_SIZE { "machine.$name" } else { name.clone() }
+        }
         .Const(.Zero) => "0"
         .Const(.Nat) => "Nat"
         .Const(.Bool) => "Bool"
         .Const(.True) => "True"
         .Const(.False) => "False"
+        .Const(.Id) => "Id"
         .Lam { domain, body } => {
             let ty = out.show(m,g,domain,depth,pad)?
             let result = out.show(m,g,body,depth+1,pad)?
-            "fn (v$depth: $ty) =>\n$pad$result"
+            "fn (${out.name(depth)}: $ty) =>\n$pad$result"
         }
         .Pi { domain, body } => {
             let ty = out.show(m,g,domain,depth,pad)?
             let result = out.show(m,g,body,depth+1,pad)?
             if g.nodes[body.to_u64()] is .Const | .Global { return "($ty -> $result)" }
-            "forall (v$depth: $ty) ->\n$pad$result"
+            "forall (${out.name(depth)}: $ty) ->\n$pad$result"
         }
         .App { .. } => {
+            if decimal(m,g,id) is .Some(n) { return "$n" }
             let head = id
             let args: Vec<u32> = []
             while g.nodes[head.to_u64()] is .App { callee, argument } {
@@ -42,14 +75,39 @@ priv fn Display.show(mut out: Display, m: oath.core.Module, g: oath.core.Terms, 
                 let n = prev.parse_u64() ?? return "Succ($prev)"
                 return "${n+1}"
             }
+            // The product type and projection families are inferable at
+            // each generated use. The template is elaborated back to the
+            // full primitive applications and compared with the raw tables.
+            if g.nodes[head.to_u64()] is .Const(.Pair) && args.len() == 4 {
+                let a = out.show(m,g,args[1],depth,pad)?
+                let b = out.show(m,g,args[0],depth,pad)?
+                return "pair($a,$b)"
+            }
+            if g.nodes[head.to_u64()] is .Const(.First | .Second) && args.len() == 3 {
+                let arg = out.show(m,g,args[0],depth,pad)?
+                return if g.nodes[head.to_u64()] is .Const(.First) { "fst($arg)" } else { "snd($arg)" }
+            }
             let name = out.show(m,g,head,depth,pad)?
             let parts: Vec<str> = []
             args.reverse()
             let inner = "$pad  "
             for i in 0..args.len() {
-                let split = (name == "branch" && i > 0) || (name == "guard" && i == 1) ||
-                    ((name == "Correct" || name == "Admitted") && i+1 == args.len())
+                let split = name == "loops.EqualRuns" ||
+                    ((name == "select" || name == "recursion.select" || name == "with_depth" || name == "recursion.with_depth") && i >= 2) ||
+                    ((name == "bind" || name == "recursion.bind" || name == "invoke" || name == "recursion.invoke" ||
+                      name == "require" || name == "recursion.require") && i+1 == args.len()) ||
+                    ((name == "branch" || name == "machine.branch") && i > 0) ||
+                    ((name == "guard" || name == "machine.guard") && i == 1) ||
+                    ((name == "Correct" || name == "Admitted" || name == "machine.Admitted" ||
+                      name == "machine.OnDomain" || name == "Exact" || name == "Live" ||
+                      name == "loops.Live" || name == "loops.Terminates") && i+1 == args.len())
+                // The result predicate and the fuel family have sibling
+                // binders at the same depth. Name them independently.
+                let post = (name == "Exact" || name == "loops.Terminates") && i == 1 && depth < out.names.len()
+                let fuel = if post { out.names[depth].clone() } else { "" }
+                if post { out.names[depth] = out.result_name.clone() }
                 let text = out.show(m,g,args[i],depth,if split { inner } else { pad })?
+                if post { out.names[depth] = move fuel }
                 parts.push(if split { "\n$inner$text" } else { text })
             }
             let values = std.text.join(parts,",")
@@ -65,8 +123,13 @@ fn dump(spec: [u8]) -> str fails { Problem } {
     // Validate the actual prefix before displaying its digest, even if a
     // future scalar program has a long generated suffix.
     let scan = m.entries.len() > SCAN_SIZE && m.entries[SCAN_SIZE].name == "visit"
-    let digest = if scan { SCAN_SHA256 } else { BASE_SHA256 }
-    let start = if scan { SCAN_SIZE } else { BASE_SIZE }
+    let machine = m.entries.len() > MACHINE_SIZE && m.entries[BASE_SIZE].name == "bit0"
+    let loops = machine && m.entries.len() > LOOPS_SIZE && m.entries[MACHINE_SIZE].name == "Step"
+    let rec = loops && m.entries.len() > RECURSION_SIZE && m.entries[LOOPS_SIZE].name == "Outcome"
+    let digest = if rec { RECURSION_SHA256 } else if loops { LOOPS_SHA256 } else if scan { SCAN_SHA256 }
+        else if machine { MACHINE_SHA256 } else { BASE_SHA256 }
+    let start = if rec { RECURSION_SIZE } else if loops { LOOPS_SIZE } else if scan { SCAN_SIZE }
+        else if machine { MACHINE_SIZE } else { BASE_SIZE }
     if m.entries.len() <= start { fail Problem { why: "missing linked goal" } }
     let base = oath.core.Module { entries: [m.entries[i].clone() for i in 0..start] }
     require_pin(base,start,digest)?
@@ -82,4 +145,156 @@ fn dump(spec: [u8]) -> str fails { Problem } {
         }
     }
     text
+}
+
+priv fn Display.bind(mut out: Display, g: Tree, hint: str) {
+    let name = if oath.proof.binder_name(hint) { hint.clone() } else { "arg${out.names.len()}" }
+    let next = out.names.len()
+    while out.names.contains(name) || g.slots.contains(name) {
+        next += 1
+        name = if name.len >= 64 { "arg$next" } else { "${name}_" }
+    }
+    out.names.push(move name)
+}
+
+priv fn Display.parameters(mut out: Display, p: Program, t: Trace, g: Tree, label: str) {
+    out.names.truncate(0)
+    if label == "progress" { out.bind(g,"xs"); return }
+    if label.starts_with("live_") {
+        if t.fueled() { out.loop_names(g) }
+        return
+    }
+    if label == "all_widths" { out.bind(g,"w"); out.bind(g,"wide") }
+    for i in 0..t.inputs {
+        if t.values[i].width != 0 { out.bind(g,p.sources[0].params[i]) }
+    }
+    for i in 0..t.inputs {
+        if t.values[i].width >= 8 { out.bind(g,"fits_${p.sources[0].params[i]}") }
+    }
+    if t.fueled() { out.loop_names(g) } else { out.bind(g,"r") }
+}
+
+priv fn Display.loop_names(mut out: Display, g: Tree) {
+    out.bind(g,"r")
+    out.result_name = out.names.pop() ?? "r"
+    out.bind(g,"k")
+    out.bind(g,"s")
+    out.bind(g,"more")
+    if g.slots.contains("with_depth") {
+        for i in 0..8 { out.bind(g,"result$i") }
+    }
+}
+
+/// Render the exact signature before proof search. Parse it back against
+/// the same module, so a name collision or source limit cannot silently
+/// produce an unusable or shortened template.
+fn template(p: Program) -> str needs { std.sys.Fs } fails { Problem } {
+    let t = trace(p)?
+    let goal = obligations(p,t)?
+    let m = goal.spec
+    let digest = t.pin()
+    let inputs = ["${p.sources[0].params[i]}=${goal.policy.witness[i]}" for i in 0..t.inputs]
+    let witness = std.text.join(inputs,", ")
+    let out = Display {}
+    let text = "// base OCS SHA-256 $digest\n// subject ${p.key.hex()}\n// witness ($witness)\n"
+    if t.cycle is .Some(plan) { text = "$text${plan.comments()}" }
+    for i in t.base_size()..m.entries.len() {
+        let d = m.entries[i]
+        let ty = d.statement
+        let root = (ty.nodes.len()-1).to_u32()
+        if d.definition is .Some(v) {
+            let sig = out.show(m,ty,root,0,"  ")?
+            let body = out.show(m,v,(v.nodes.len()-1).to_u32(),0,"  ")?
+            let comment = "provided definition ${d.name}: $sig := $body"
+            text = "$text\n// ${comment.replace("\n","\n// ")}\n"
+            continue
+        }
+        out.parameters(p,t,goal.tree,d.name)
+        let args: Vec<str> = []
+        while ty.nodes[root.to_u64()] is .Pi { domain, body } {
+            let depth = args.len()
+            let a = out.show(m,ty,domain,depth,"  ")?
+            args.push("${out.name(depth)}: $a")
+            root = body
+        }
+        let params = if args.len() == 0 { "" } else { "(${std.text.join(args,", ")})" }
+        let claim = out.show(m,ty,root,args.len(),"  ")?
+        text = "$text\ntheorem ${d.name}$params ->\n  $claim {\n    ?\n}\n"
+    }
+    let _ = attached(goal,t,text,true)?
+    text
+}
+
+priv fn graph_labels(g: Tree, loops: bool) -> oath.core.Module {
+    let m = oath.core.Module {}
+    let rec = if g.slots.contains("with_depth") { RECURSION_SIZE-LOOPS_SIZE } else { 0u64 }
+    let ext = if loops { LOOPS_SIZE-MACHINE_SIZE } else { 0u64 }
+    for i in 0..g.names.len() {
+        let name = g.names[i]
+        let label = if i >= g.names.len()-rec { "recursion.$name" }
+            else if i >= g.names.len()-rec-ext { "loops.$name" } else { name.clone() }
+        m.entries.push(oath.core.Declaration { name: label, statement: oath.core.Terms {} })
+    }
+    m
+}
+
+fn dump_equation(e: Equation, p: Program) -> str fails { Problem } {
+    let m = graph_labels(e.tree,true)
+    let out = Display { linked_graph: true }
+    for param in p.sources[0].params { out.bind(e.tree,param) }
+    out.bind(e.tree,"h")
+    out.loop_names(e.tree)
+    let d = e.spec.entries[0]
+    let ty = d.statement
+    let body = out.show(m,ty,(ty.nodes.len()-1).to_u32(),0,"  ")?
+    "${d.name}:\n  $body\n"
+}
+
+/// Stable roles, with all imported references qualified. Re-elaborate the
+/// printed signatures in a goal-only module after the same spec prefix.
+/// The holes are skipped here and rejected on an actual proof submission.
+fn frozen_template(p: Program, a: Approved, roots: Roots) -> str fails { Problem } {
+    let g = a.tree()
+    let m = graph_labels(g,a.loops is .Some)
+    let out = Display { linked_graph: true }
+    let header = "import spec\n"
+    let deps: Vec<u64> = [a.prefix.len()-1]
+    if a.loops is .Some {
+        header = "${header}import loops\n"
+        deps.push(a.prefix.len())
+        if a.recursion is .Some {
+            header = "${header}import recursion\n"
+            deps.push(a.prefix.len()+1)
+        } else {
+            let loop_info = trace(p)?.cycle ?? fail Problem { why: "missing loop in linked template" }
+            header = "$header${loop_info.comments()}"
+        }
+    }
+    let text = ""
+    for i in 0..roots.roles.len() {
+        out.names.truncate(0)
+        if roots.roles[i] == "entry" { for param in p.sources[0].params { out.bind(g,param) } }
+        if a.loops is .Some { out.loop_names(g) } else { out.bind(g,"r") }
+        let ty = roots.spec.entries[i].statement
+        let root = (ty.nodes.len()-1).to_u32()
+        let args: Vec<str> = []
+        while ty.nodes[root.to_u64()] is .Pi { domain, body } {
+            let depth = args.len()
+            let t = out.show(m,ty,domain,depth,"  ")?
+            args.push("${out.name(depth)}: $t")
+            root = body
+        }
+        let params = if args.len() == 0 { "" } else { "(${std.text.join(args,", ")})" }
+        let claim = out.show(m,ty,root,args.len(),"  ")?
+        text = "$text\ntheorem ${roots.roles[i]}$params ->\n  $claim {\n    ?\n}\n"
+    }
+    let sources = a.sources.clone()
+    if header.len+text.len > sources.remaining || sources.edges < deps.len() { fail Problem { why: "proof template exceeds import budget" } }
+    sources.imports.push(oath.proof.Imports { name: "goal", deps })
+    sources.texts.push(text.clone())
+    let graph = compile_graph(sources,a.prefix[0],true,a.loops,a.recursion)?
+    let last = graph.len()-1
+    seal_roles(roots,mut graph[last])?
+    require_roots(a,roots,graph)?
+    "$header$text"
 }

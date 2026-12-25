@@ -11,6 +11,7 @@ struct Statistics { admitted: str, excluded: str, total: str, nodes: u64, fuel: 
 fn Policy.counts(pol: Policy, t: Trace) -> (str,str,str) {
     let total = if t.bits == 64 { "18446744073709551616" } else { "${1u64 << t.bits}" }
     let admitted = match pol.domain {
+        .Generic => return ("unavailable","unavailable",total)
         .All => return (total.clone(),"0",total)
         .Ordered => {
             let last = maximum(t.values[0].width)
@@ -40,13 +41,22 @@ struct Report {
     evidence_format: str = FORMAT
     arithmetic_base: str = BASE_SHA256
     iteration_base: str = SCAN_SHA256
+    machine_base: str = MACHINE_SHA256
+    loops_base: str = LOOPS_SHA256
+    recursion_base: str = RECURSION_SHA256
     platform: str = ""
     std_store: str = ""
     bir_version: u8 = compiler.WIRE_VERSION
     bir: str = ""
     axioms: Vec<str> = []
     contracts: Vec<Contract> = []
+    mode: str = "contract"
+    claim: str = ""
+    implementation: str = ""
     subject: str = ""
+    witness: Vec<u64> = []
+    evidence_id: str = ""
+    graph: Option<GraphStatistics> = .None
     evidence: str = ""
     goals: str = ""
     cached: bool = false
@@ -75,7 +85,7 @@ fn Report.accept(mut r: Report, move result: Verdict) {
         }
         .Refuted(v) => {
             r.verdict = "REFUTED"
-            r.evidence_format = VIOLATION
+            r.evidence_format = if r.mode == "frozen" { COUNTEREXAMPLE } else { VIOLATION }
             r.counterexample = .Some(move v)
         }
     }
@@ -98,23 +108,44 @@ fn Report.render(r: Report) -> str {
     let model = if r.platform == "" { r.model } else { "${r.model} ${r.platform}" }
     out = "$out  verifier    Blood Oath ${r.oath_version}\n  compiler    Blood ${r.blood_version} (${r.blood_revision})\n  model       $model\n"
     if r.counterexample is .Some { out = "$out  evaluator   blood.eval (${r.evidence_format})\n" }
-    else { out = "$out  checker     ${r.checker} (${r.evidence_format})\n  axioms      none\n" }
+    if r.counterexample is .None || r.graph is .Some {
+        let format = if r.graph is .Some { LINKED_GRAPH } else { r.evidence_format }
+        out = "$out  checker     ${r.checker} ($format)\n  axioms      none\n"
+    }
     if r.bir != "" { out = "$out  BIR v${r.bir_version}     ${r.bir}\n" }
     if r.std_store != "" { out = "$out  std-store   ${r.std_store}\n" }
+    if r.claim != "" { out = "$out  claim       ${r.claim}\n" }
+    if r.implementation != "" { out = "$out  impl        ${r.implementation}\n" }
     if r.subject != "" { out = "$out  subject     ${r.subject}\n" }
+    if r.evidence_id != "" { out = "$out  evidence id ${r.evidence_id}\n" }
     for contract in r.contracts {
         out = "$out  contract    ${contract.function}\n"
         if contract.clauses.len() == 0 { out = "$out              (no explicit clauses)\n" }
         for clause in contract.clauses { out = "$out              $clause\n" }
     }
     if r.proof is .Some(p) {
-        out = "$out  proof       ${p.admitted} of ${p.total} inputs admitted; ${p.excluded} excluded\n"
-        out = "$out  core        ${p.nodes} nodes, ${p.fuel} fuel, ${p.peak_nodes} peak; ${p.ocs} OCS / ${p.ocp} OCP bytes\n"
+        if r.mode == "frozen" {
+            out = "$out  proof       normal and correct on the approved domain; admission at ${std.json.encode(r.witness)}\n"
+        } else if p.admitted == "unavailable" {
+            out = "$out  proof       ${p.total} inputs; exact admitted and excluded counts unavailable\n"
+        } else {
+            out = "$out  proof       ${p.admitted} of ${p.total} inputs admitted; ${p.excluded} excluded\n"
+        }
+        if r.graph is .None {
+            out = "$out  core        ${p.nodes} nodes, ${p.fuel} fuel, ${p.peak_nodes} peak; ${p.ocs} OCS / ${p.ocp} OCP bytes\n"
+        }
+    }
+    if r.graph is .Some(g) {
+        out = "$out  core        ${g.modules} modules, ${g.nodes} nodes, ${g.fuel} fuel, ${g.peak_nodes} peak; ${g.ogs_bytes} OGS / ${g.ogp_bytes} OGP bytes\n"
     }
     if r.counterexample is .Some(v) {
         let args: Vec<str> = ["${a.name} = ${a.value}" for a in v.input]
         let input = if args.len() == 0 { "()" } else { std.text.join(args, ", ") }
-        out = "$out  input       $input\n  trap        ${v.trap}\n  at          ${v.at.render(r.file)}\n"
+        out = "$out  input       $input\n"
+        if v.expected is .Some(want) && v.observed is .Some(got) {
+            out = "$out  expected    $want (checked)\n  observed    $got\n"
+        } else { out = "$out  trap        ${v.trap}\n" }
+        out = "$out  at          ${v.at.render(r.file)}\n"
         if v.requires_at is .Some(loc) { out = "$out  requires    ${loc.render(r.file)}\n" }
     }
     if r.reason != "" { out = "$out  reason      ${r.reason}\n" }

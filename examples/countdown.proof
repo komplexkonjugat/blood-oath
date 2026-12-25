@@ -1,0 +1,43 @@
+// Instantiate the two labels from --dump-obligations for this build.
+theorem entry_KEY(x: Nat, fits_x: Fits(8,x)) ->
+  Exact(lt(0,x),fn(r: Nat) => Holds(same(r,0)),fn(k: Nat) =>
+    branch(lt(0,x),
+      visits(Nat,fn(s: Nat, more: Nat -> Run) =>
+        branch(lt(0,s),
+          guard(le(1,s),more(sub(s,1))),
+          branch(same(s,0),returned(s),fault)),k,x),
+      denied)) {
+    let P = fn(r: Nat) => Holds(same(r,0));
+    let step: Step(Nat) = fn(s,more) =>
+        branch(lt(0,s),guard(le(1,s),more(sub(s,1))),branch(same(s,0),returned(s),fault));
+    let I = fn(_: Nat) => Unit;
+    let V = fn(s: Nat) => s;
+    let progress: Progress(Nat,I,V,P,step) =
+        fn(s,more,_,resume) =>
+        visit_branch(P,lt(0,s),guard(le(1,s),more(sub(s,1))),branch(same(s,0),returned(s),fault),
+            fn(go) =>
+                let dec = restore(1,s,go);
+                let less = rewrite(dec,Le(Succ(sub(s,1))),le_refl(Succ(sub(s,1))));
+                visit_guard(P,le(1,s),more(sub(s,1)),go,resume(sub(s,1),refl,less)),
+            fn(stop) =>
+                let zero = le_antisym(s,0,not_lt(0,s,stop),refl);
+                rw(zero,pair(refl,refl)));
+    pair(fn(h) => rw(h,loop_total(Nat,I,V,P,step,progress,x,refl)),
+        fn(h) =>
+            let bad: Fails(lt(0,x)) = cases lt(0,x) {
+                True(t) => void(Fails(lt(0,x)),clash(neg(lt(0,x)),h,neg_false(lt(0,x),t)))
+                False(f) => f
+            };
+            rw(bad,refl))
+}
+
+theorem live_KEY ->
+  Live(lt(0,1),fn(k: Nat) =>
+    branch(lt(0,1),
+      visits(Nat,fn(s: Nat, more: Nat -> Run) =>
+        branch(lt(0,s),
+          guard(le(1,s),more(sub(s,1))),
+          branch(same(s,0),returned(s),fault)),k,1),
+      denied)) {
+    pair(2,pair(refl,refl))
+}

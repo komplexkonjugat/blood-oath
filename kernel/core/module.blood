@@ -1,6 +1,6 @@
 /// A checked prefix contains closed types and, for transparent definitions,
-/// closed values. Only check_module can establish a module judgment. It
-/// never takes an arena, a context, or a previously checked prefix as input.
+/// closed values. Neither checking entry point accepts an arena, a
+/// context, or a previously checked prefix as input.
 namespace oath.core
 
 pub const MAX_DECLARATIONS: u64 = 512
@@ -13,14 +13,14 @@ struct Binding { ty: u32, value: Option<u32> = .None }
 
 /// A missing definition means exactly one proof is required from the
 /// separate evidence stream. It never authorizes an assumption.
-@derive(bind.Pack)
+@derive(Eq, bind.Pack)
 pub struct Declaration {
     name: str
     statement: Terms
     definition: Option<Terms> = .None
 }
 
-@derive(bind.Pack)
+@derive(Eq, bind.Pack)
 pub struct Module { entries: Vec<Declaration> = [] }
 
 @derive(Copy)
@@ -84,27 +84,40 @@ pub fn check(statement: Terms, proof: Terms) fails { Refusal } {
     k.declare(statement, proof, false)?
 }
 
+/// Debit this module's statements, definitions and proofs before loading
+/// their tables. Each module has its own names and exact witness stream.
+fn Kernel.segment(mut k: Kernel, m: Module, proofs: Vec<Terms>, mut slot: u64, mut remaining: u64)
+    fails { Refusal }
+{
+    let total = m.size()?
+    if proofs.len() > m.entries.len() { fail Refusal.Malformed }
+    if total > remaining { fail Refusal.Limit }
+    remaining -= total
+    let next = 0u64
+    for d in m.entries {
+        if d.definition is .Some(body) {
+            k.declare(d.statement, body, true)?
+        } else {
+            if next >= proofs.len() { fail Refusal.Malformed }
+            let proof = proofs[next]
+            let n = proof.nodes.len()
+            if n > MAX_MODULE_NODES - total || n > remaining { fail Refusal.Limit }
+            total += n
+            remaining -= n
+            k.declare(d.statement, proof, false)?
+            next += 1
+        }
+        slot += 1
+    }
+    if next != proofs.len() { fail Refusal.Malformed }
+}
+
 pub fn check_module(m: Module, proofs: Vec<Terms>) -> Usage fails { Rejection } {
     let slot = 0u64
     try {
-        let total = m.size()?
-        if proofs.len() > m.entries.len() { fail Refusal.Malformed }
         let k = Kernel { sig: signature(), fuel: MODULE_FUEL }
-        let next = 0u64
-        for d in m.entries {
-            if d.definition is .Some(body) {
-                k.declare(d.statement, body, true)?
-            } else {
-                if next >= proofs.len() { fail Refusal.Malformed }
-                let proof = proofs[next]
-                if proof.nodes.len() > MAX_MODULE_NODES - total { fail Refusal.Limit }
-                total += proof.nodes.len()
-                k.declare(d.statement, proof, false)?
-                next += 1
-            }
-            slot += 1
-        }
-        if next != proofs.len() { fail Refusal.Malformed }
+        let remaining = MAX_MODULE_NODES
+        k.segment(m,proofs,mut slot,mut remaining)?
         Usage { fuel: MODULE_FUEL - k.fuel, peak_nodes: k.peak_nodes }
     } catch { reason => fail Rejection { slot, reason } }
 }

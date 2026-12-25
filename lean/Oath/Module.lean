@@ -13,7 +13,7 @@ inductive Node where
   | app (callee argument : Nat)
   | con (op : Prim)
   | glob (slot : Nat)
-  deriving Repr
+  deriving Repr, DecidableEq
 
 abbrev Terms := List Node
 
@@ -21,7 +21,7 @@ structure Declaration where
   name : String
   statement : Terms
   definition : Option Terms := none
-  deriving Repr
+  deriving Repr, DecidableEq
 
 abbrev Module := List Declaration
 

@@ -1,0 +1,83 @@
+namespace oath.math
+
+@timeout(secs: 120)
+test "compact arithmetic checks within both limits and rejects a replaced proof" provide { std.sys.SystemFs } {
+    let s = Sources {}
+    s.load("math/compute.proof",true)?
+    let c = oath.proof.elaborate_graph(s.imports,s.texts)?
+    let u = oath.core.check_graph(c.graph)?
+    assert u.declarations == 169 && u.nodes == 18574 && u.peak_nodes == 5951
+    assert u.fuel == 852466 && u.conversion_fuel == 637682
+    assert oath.core.check_graph(c.graph,u.fuel)? == u
+    assert (try oath.core.check_graph(c.graph,u.fuel-1)) is .Err
+    c.graph[13].proofs[1] = oath.core.Terms { nodes: [.Const(.Zero)] }
+    let pair = oath.proof.encode_graph(c.graph)?
+    let changed = oath.proof.decode_graph(pair.statements.view_of(),pair.evidence.view_of())?
+    let .Err(bad) = try oath.core.check_graph(changed) else { assert false; return }
+    assert bad.slot == 166
+}
+
+@timeout(secs: 120)
+test "binary literals require exact definitions and arithmetic never wraps" provide { std.sys.SystemFs } {
+    let s = Sources {}
+    s.load("math/compute.proof",true)?
+    let last = s.texts.len()-1
+    s.texts[last] = "theorem shadow(bit1: Nat) -> 65 == 65 { refl }
+        theorem carry -> 18446744073709551614+1 == 18446744073709551615 { num_add(18446744073709551614,1) }
+        theorem le_max -> Le(64,18446744073709551615) { num_le(64,18446744073709551615) }
+        theorem short -> Lt(64,65) { num_lt(64,65) }
+        theorem square -> 4294967295*4294967295 == 18446744065119617025 { num_mul(4294967295,4294967295) }
+        theorem swap(a: Nat, b: Nat) -> (a+b)*(a+b) == b*b+2*(a*b)+a*a { by_poly }"
+    let c = oath.proof.elaborate_graph(s.imports,s.texts)?
+    let _ = oath.core.check_graph(c.graph)?
+    for text in ["Nat { 18446744073709551616 }", "Nat { num_lt(9,8) }",
+                 "Nat { num_add(18446744073709551615,1) }", "Nat { num_mul(2,9223372036854775808) }",
+                 "Nat { num_bound(9223372036854775808,63) }", "1 == 2 { by_poly }",
+                 "5*13 == 66 { num_mul(5,13) }", "Lt(2,1) { num_lt(1,3) }"] {
+        s.texts[last] = "theorem bad -> $text"
+        assert (try oath.proof.elaborate_graph(s.imports,s.texts)) is .Err
+    }
+    let fake = Sources {}
+    fake.load("math/bits.proof",true)?
+    fake.texts[1] = "def bit0(n: Nat) -> Nat { 0 } def bit1(n: Nat) -> Nat { 0 }"
+    fake.imports.push(oath.proof.Imports { name: "test", deps: [1] })
+    fake.texts.push("theorem forged -> 65 == 0 { refl }")
+    let .Err(d) = try oath.proof.elaborate_graph(fake.imports,fake.texts) else { assert false; return }
+    assert d.message.contains("checked bits")
+}
+
+@timeout(secs: 120)
+test "each module in the combined graph exports the same local tables in isolation" provide { std.sys.SystemFs } {
+    let s = Sources {}
+    s.load("math/combined.proof",true)?
+    let c = oath.proof.elaborate_graph(s.imports,s.texts)?
+    assert c.graph.len() == 27
+    let usage = oath.core.check_graph(c.graph)?
+    assert usage.declarations == 365 && usage.nodes == 33502
+    assert usage.fuel == 961066 && usage.conversion_fuel == 867436 && usage.peak_nodes == 11615
+    for i in 0..c.graph.len()-1 {
+        let branch = Sources {}
+        branch.load(s.parts[i].path,true)?
+        let one = oath.proof.elaborate_graph(branch.imports,branch.texts)?
+        let last = one.graph[one.graph.len()-1]
+        assert last.spec == c.graph[i].spec && last.proofs == c.graph[i].proofs
+        let _ = oath.core.check_graph(one.graph)?
+    }
+}
+
+@timeout(secs: 120)
+test "real graph collisions require explicit Run, Fits and done qualification" provide { std.sys.SystemFs } {
+    let s = Sources {}
+    s.load("math/combined.proof",true)?
+    let last = s.texts.len()-1
+    for (owner,name) in [("run","Run"),("mergesort","Run"),("unsigned","Fits"),
+                         ("midpoint","Fits"),("bridge","done"),("binary","done")] {
+        let source = s.texts.clone()
+        source[last] = s.texts[last].replace("$owner.$name",name)
+        assert source[last] != s.texts[last]
+        let .Err(d) = try oath.proof.elaborate_graph(s.imports,source) else { assert false; return }
+        assert d.code == "name" && d.message.contains("ambiguous `$name`")
+        s.locate(mut d)
+        assert d.file == "math/combined.proof"
+    }
+}

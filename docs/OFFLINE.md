@@ -1,29 +1,137 @@
-# Blood Oath 0.2.3 offline checks
+# Blood Oath offline checks
 
-Run these commands from the extracted `blood-oath/` directory. Keep the
-binary together with its `bin/std-store-oath`. No network access, separate
-Blood installation or Lean installation is required. `--version --json` should
-report Blood Oath `0.2.3`, Blood `0.0.22` and BIR version `31`. Regenerate
-linked proofs and caches when changing compiler images.
+For Linux x86-64, verify the release archive against a checksum you trust
+before extracting it:
 
 ```sh
-sha256sum -c proofs/SHA256SUMS proofs/LINKED.sha256
+archive=blood-oath-0.3.3-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz
+sha256sum -c "$archive.sha256"
+tar -xzf "$archive"
+cd blood-oath
+```
+
+Run the following checks from that directory. Keep the executable with
+`bin/std-store-oath` and unset `BLOOD_STD_STORE` so it uses the bundled
+library. No network access, separate Blood installation or Lean installation
+is required. `--version --json` should report Blood Oath `0.3.3`, Blood
+`0.0.23` (revision `f3fc22cb0beab5bef698feaf274a7d472deb61af`) and BIR
+version `31`. Regenerate linked proofs and caches when changing compiler images.
+
+```sh
+unset BLOOD_STD_STORE
+sha256sum -c proofs/SHA256SUMS proofs/LINKED.sha256 proofs/GRAPHS.sha256
 bin/blood-oath --version --json
 bin/blood-oath replay examples example.midpoint proofs/midpoint.ocp --dump
 bin/blood-oath replay examples example.midpoint_u32 proofs/midpoint_u32.ocp --dump
 bin/blood-oath replay examples example.first proofs/first.ocp --dump
+bin/blood-oath replay examples/remaining.blood demo.remaining proofs/remaining.ocp --dump
+bin/blood-oath replay examples/countdown.blood demo.countdown proofs/countdown.ocp --dump
+bin/blood-oath replay examples/recede.blood demo.recede proofs/recede.ocp --dump
+approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
+bin/blood-oath replay examples/frozen/double.blood demo.double proofs/double.ogp \
+  --frozen examples/frozen/double.oath --expect-claim "$approved" --dump
+bin/blood-oath replay examples/frozen/repeated.blood demo.repeated proofs/repeated.ogp \
+  --frozen examples/frozen/repeated.oath --expect-claim "$approved" --dump
+bin/blood-oath equiv examples/frozen/repeated.blood demo.repeated examples/frozen/double.blood demo.double \
+  --frozen examples/frozen/repeated.oath --right-frozen examples/frozen/double.oath \
+  --expect-claim "$approved" --replay proofs/equiv.ogp --dump
+for name in bisect split; do
+  bin/blood-oath replay "examples/frozen/$name.blood" "demo.$name" "proofs/$name.ogp" \
+    --frozen "examples/frozen/$name.oath" --expect-claim "$approved" --dump
+done
+bin/blood-oath equiv examples/frozen/bisect.blood demo.bisect examples/frozen/split.blood demo.split \
+  --frozen examples/frozen/bisect.oath --right-frozen examples/frozen/split.oath \
+  --expect-claim "$approved" --replay proofs/bisect-split.ogp --dump
 bin/blood-oath proof check math/foundations.proof
 bin/blood-oath proof replay math/index.proof proofs/index.ocp
 bin/blood-oath proof replay proofs/index.ocs proofs/index.ocp --json
+bin/blood-oath proof replay math/combined.proof proofs/combined.ogp --dag
+bin/blood-oath proof replay proofs/combined.ogs proofs/combined.ogp --dag --json
+bin/blood-oath proof replay proofs/compute.ogs proofs/compute.ogp --dag
+bin/blood-oath proof replay proofs/transfer.ogs proofs/transfer.ogp --dag
+bin/blood-oath proof replay proofs/equiv.ogs proofs/equiv.ogp --dag
 ```
 
-The first three replays link the functions again and reconstruct their
+The first six replays link the functions again and reconstruct their
 statements. Both midpoints admit exactly `lo < hi` and return the floor
 average in `[lo, hi)`. The `u32` claim classifies all 2⁶⁴ input pairs.
 `first` returns the first true position, or 8 if all flags are false.
+`remaining` admits exactly the byte pairs with `x + y ≤ 60` and returns
+`60 - x - y`. `countdown` returns zero for every positive byte and excludes
+zero. The recursive `recede` returns one for every positive byte and
+excludes zero. Contract attachments already have the labels for this build.
 The dumps show all linked obligations after the indicated library prefix.
 Use `--json` without `--dump` to reproduce the reports in `midpoint.json`,
-`midpoint_u32.json` and `first.json`.
+`midpoint_u32.json`, `first.json`, `remaining.json`, `countdown.json`,
+`recede.json`, `double.json`, `repeated.json`, `equiv.json`,
+`bisect.json`, `split.json` and `bisect-split.json`.
+
+The frozen replays check `examples/frozen/spec.proof`: for each natural
+`x ≤ 1000000`, `double`, `repeated`, `bisect` and `split` must return
+`2*x` normally using nonnegative `i64` values. Admission is checked
+at 3 for `repeated` and at 5 for the other three. Behavior outside
+the domain is unconstrained. `equiv --replay` relinks both functions,
+checks both admissions and checks the equality proof in a single graph.
+Only the combined pair is needed for this command. Review the specification and manifests before
+relying on a digest. `bin/blood-oath claim examples/frozen/double.oath --json`
+computes a candidate; keep the approved digest independently. To rebuild
+all eight certificates with BIR companions and compose both comparisons:
+
+```sh
+bin/blood-oath prove examples example.midpoint_u32 --out midpoint_u32.ocp --emit-bir
+bin/blood-oath prove examples/remaining.blood demo.remaining \
+  --proof examples/remaining.proof --budget 0 --out remaining.ocp --emit-bir
+bin/blood-oath prove examples/countdown.blood demo.countdown \
+  --proof examples/countdown.proof --budget 0 --out countdown.ocp --emit-bir
+bin/blood-oath prove examples/recede.blood demo.recede \
+  --proof examples/recede.proof --budget 0 --out recede.ocp --emit-bir
+approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
+bin/blood-oath prove examples/frozen/double.blood demo.double \
+  --frozen examples/frozen/double.oath --expect-claim "$approved" \
+  --proof examples/frozen/double.proof --budget 0 --out double.ogp --emit-bir
+bin/blood-oath prove examples/frozen/repeated.blood demo.repeated \
+  --frozen examples/frozen/repeated.oath --expect-claim "$approved" \
+  --proof examples/frozen/repeated.proof --budget 0 --out repeated.ogp --emit-bir
+bin/blood-oath equiv examples/frozen/repeated.blood demo.repeated examples/frozen/double.blood demo.double \
+  --frozen examples/frozen/repeated.oath --right-frozen examples/frozen/double.oath \
+  --expect-claim "$approved" --left-proof repeated.ogp --right-proof double.ogp \
+  --budget 0 --out equiv.ogp
+for name in bisect split; do
+  bin/blood-oath prove "examples/frozen/$name.blood" "demo.$name" \
+    --frozen "examples/frozen/$name.oath" --expect-claim "$approved" \
+    --proof "examples/frozen/$name.proof" --budget 0 --out "$name.ogp" --emit-bir
+done
+bin/blood-oath equiv examples/frozen/bisect.blood demo.bisect examples/frozen/split.blood demo.split \
+  --frozen examples/frozen/bisect.oath --right-frozen examples/frozen/split.oath \
+  --expect-claim "$approved" --left-proof bisect.ogp --right-proof split.ogp \
+  --budget 0 --out bisect-split.ogp
+for f in midpoint_u32.ocs midpoint_u32.ocp midpoint_u32.bir \
+         remaining.ocs remaining.ocp remaining.bir countdown.ocs countdown.ocp countdown.bir \
+         recede.ocs recede.ocp recede.bir bisect.ogs bisect.ogp bisect.bir \
+         split.ogs split.ogp split.bir bisect-split.ogs bisect-split.ogp \
+         double.ogs double.ogp double.bir repeated.ogs repeated.ogp repeated.bir equiv.ogs equiv.ogp; do
+  cmp "$f" "proofs/$f" || exit 1
+done
+```
+
+`--emit-bir` writes the exact linked v31 envelope hashed for the JSON
+`bir` field beside a proved `.ocp` or `.ogp`. The verifier relinks the
+source on replay; it never takes the companion as authority. The separate
+Lean project in the source checkout checks all eight envelopes against
+their certificates and independently selected specifications. It also
+uses `equiv.ogs` and `equiv.ogp` to prove that `repeated` and `double`
+agree on the approved domain, and `bisect-split.ogs` and `bisect-split.ogp`
+to prove the same for the recursive implementations. For this optional
+check, use the matching source checkout and its pinned Lean toolchain.
+Run from the checkout's `lean/` directory:
+
+```sh
+lean --run Verify.lean --external /path/to/blood-oath/proofs
+```
+
+This proves execution properties for the decoded scalar programs. File
+identity, source lowering, correspondence of the model with Blood and
+native code generation remain separate assumptions.
 
 To see a counterexample, run the following commands separately. Both
 should exit **1** and identify the overflowing addition in `example.naive`.
@@ -47,8 +155,22 @@ bin/blood-oath proof bench math/index.proof
 evidence (`.ocp`) pairs, including the arithmetic and iteration libraries.
 The three `counter_*` modules prove that specific defective implementations
 fail their specifications. `math/rejected/append_length.proof` should
-fail checking with exit 1. `proofs/LINKED.sha256` covers the three pairs
-bound to this compiler image, store, sources and linked intermediate code.
+fail checking with exit 1. `proofs/LINKED.sha256` covers six contract
+pairs, six linked graphs and eight `.bir` files. The linked proofs
+bind this compiler image, store, sources and linked intermediate code.
+
+`proofs/GRAPHS.sha256` covers seven mathematical graph pairs (`.ogs`, `.ogp`):
+`unsigned`, `mergesort`, `index`, `examples`, `combined`, `compute` and `transfer`. Use `--dag`
+for these pairs. The combined example imports both the search and execution
+libraries, including two distinct declarations each named `Run`, `Fits`
+and `done`. Check it with `bin/blood-oath proof bench math/combined.proof --dag`.
+`math/compute.proof` checks the sum of the first million squares by
+induction, binary arithmetic and exact division. `math/transfer.proof`
+proves that transferring a counter one unit at a time terminates and
+returns the same value as returning the input directly.
+Replay from source reconstructs the ordered imports, statements and
+transparent definitions. Raw replay needs an independently selected `.ogs`
+and checks every reachable module once, starting from the fixed signature.
 
 Review the definitions and claims in the source you intend to rely on.
 `proof replay` with source skips theorem bodies. With an independently
@@ -59,6 +181,8 @@ the claims match your intent or that the executable is trustworthy.
 For example, `bin/blood-oath proof replay proofs/midpoint.ocs proofs/midpoint.ocp`
 checks just the supplied core statements. Use `replay examples ...` above to
 also establish their binding to the selected function. Both routes check
-the whole module from scratch in `oath.core`. The source guarantee relies
-on faithful compilation and translation of the linked intermediate code.
-Native code generation remains outside the proof.
+the whole module from scratch in `oath.core`. The same distinction applies
+to raw `proof replay proofs/double.ogs proofs/double.ogp --dag` and linked
+frozen replay. The source guarantee relies on faithful compilation and
+translation of the linked intermediate code. Native code generation remains
+outside the proof.

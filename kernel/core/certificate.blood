@@ -1,6 +1,6 @@
 /// OCS: statements and transparent definitions, from the consumer.
 /// OCP: a subject digest and exactly one term per theorem, from the prover.
-/// Digests detect mistakes; only check_module establishes a judgment.
+/// Digests detect mistakes; only checking the declarations establishes a judgment.
 namespace oath.core
 
 pub const MAX_FRAME: u64 = 524288
@@ -56,14 +56,17 @@ priv fn table(bytes: [u8], mut r: bind.Reader, mut remaining: u64) -> Terms fail
 }
 
 /// Decode counts explicitly before allocating each table. This function
-/// returns syntax, never a pre-validated environment.
-pub fn decode_module(bytes: [u8]) -> Module fails { BadFrame } {
+/// returns syntax, never a pre-validated environment. A containing frame
+/// may tighten either budget; it cannot raise the standalone limits.
+pub fn decode_module(bytes: [u8], declarations: u64 = MAX_DECLARATIONS, nodes: u64 = MAX_MODULE_NODES)
+    -> Module fails { BadFrame }
+{
     let r = bind.reader_with_limit(bytes, MAX_FRAME) ?? fail BadFrame { why: "statement file too large" }
     let m = Module {}
     try {
         bind.expect_header(bytes, mut r, "OCS", 1)?
-        let count = bind.unsigned(bytes, mut r, MAX_DECLARATIONS)?
-        let remaining = MAX_MODULE_NODES
+        let count = bind.unsigned(bytes, mut r, std.num.min(declarations,MAX_DECLARATIONS))?
+        let remaining = std.num.min(nodes,MAX_MODULE_NODES)
         for _i in 0..count {
             // Same encoding as Pack for str, with a tighter length limit
             // before allocating. Module.size checks the spelling and uniqueness.
@@ -86,7 +89,7 @@ pub fn decode_module(bytes: [u8]) -> Module fails { BadFrame } {
 
 /// A decoded table is untrusted syntax. In particular the digest does not
 /// justify using any declaration as a checked prefix.
-pub fn decode_proofs(m: Module, bytes: [u8]) -> Vec<Terms> fails { BadFrame } {
+pub fn decode_proofs(m: Module, bytes: [u8], nodes: u64 = MAX_MODULE_NODES) -> Vec<Terms> fails { BadFrame } {
     if bytes.len < 69 || bytes.len > MAX_FRAME { fail BadFrame { why: "invalid proof file size" } }
     let end = bytes.len - 32
     let payload = bytes[0..end]
@@ -97,7 +100,7 @@ pub fn decode_proofs(m: Module, bytes: [u8]) -> Vec<Terms> fails { BadFrame } {
         fail BadFrame { why: "evidence belongs to different statements or definitions" }
     }
     let proofs: Vec<Terms> = []
-    let remaining = m.proof_budget()?
+    let remaining = std.num.min(nodes,m.proof_budget()?)
     try {
         // OCS uses reader_with_limit to check its byte length and derive
         // a work allowance. OCP already checked the whole frame (including

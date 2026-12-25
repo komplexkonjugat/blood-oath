@@ -1,5 +1,19 @@
 namespace oath.proof
 
+// No valid slot can be this large. Keep the ambiguity even after a third
+// declaration; a later import cannot silently win a name collision.
+const AMBIGUOUS: u32 = std.u32.MAX
+
+fn qualified(owner: str, name: str) -> str {
+    if owner == "" { name.clone() } else { "$owner.$name" }
+}
+
+fn register(mut slots: Map<str,u32>, owner: str, name: str, slot: u32) {
+    if owner != "" { slots.insert(qualified(owner,name),slot) }
+    let bare = if slots.contains(name) { AMBIGUOUS } else { slot }
+    slots.insert(name.clone(),bare)
+}
+
 fn primitive(s: str) -> Option<oath.core.Primitive> {
     match s {
         "Nat" => .Some(.Nat)
@@ -52,4 +66,13 @@ fn reserved(name: str) -> bool {
         "rewrite" | "pair" | "fst" | "snd" => true
         _ => false
     }
+}
+
+/// Can a source name be reused as a .proof binder?
+pub fn binder_name(name: str) -> bool {
+    if name.len == 0 || name.len > 64 || !starts_name(name.byte(0)) || reserved(name) { return false }
+    for i in 1..name.len {
+        if !starts_name(name.byte(i)) && !std.text.is_ascii_digit(name.byte(i)) { return false }
+    }
+    true
 }

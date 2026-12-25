@@ -1,0 +1,58 @@
+/// Union of independently elaborated, ordered dependency closures. Names
+/// and paths do not identify a module. Only direct edges change addresses;
+/// the tables keep their local DFS slots for check_graph to relocate.
+namespace oath.proof
+
+priv struct Union {
+    parts: Vec<oath.core.Segment> = []
+    ids: Vec<[u8;32]> = []
+}
+
+priv fn Union.intern(mut u: Union, move part: oath.core.Segment) -> u64 fails { oath.core.BadFrame } {
+    let id = module_id(u.ids,part)?
+    for i in 0..u.ids.len() {
+        if id != u.ids[i] { continue }
+        let prior = u.parts[i]
+        // Never discard a different evidence stream, including one that
+        // would have failed checking, simply because the OCS is shared.
+        if part.spec != prior.spec || part.deps != prior.deps || part.proofs != prior.proofs {
+            fail oath.core.BadFrame { why: "conflicting shared module or proof" }
+        }
+        return i
+    }
+    if u.parts.len()+1 >= oath.core.GRAPH_MODULES {
+        fail oath.core.BadFrame { why: "no room for the combined graph root" }
+    }
+    u.ids.push(id)
+    u.parts.push(move part)
+    u.parts.len()-1
+}
+
+priv fn Union.extend(mut u: Union, graph: Vec<oath.core.Segment>) -> u64 fails { oath.core.BadFrame } {
+    if graph.len() == 0 || graph.len() > oath.core.GRAPH_MODULES {
+        fail oath.core.BadFrame { why: "invalid input graph size" }
+    }
+    let addresses: Vec<u64> = []
+    for part in graph {
+        let rewritten = part.clone()
+        for d in mut rewritten.deps {
+            d = addresses.get_cloned(d) ?? fail oath.core.BadFrame { why: "invalid input dependency" }
+        }
+        addresses.push(u.intern(move rewritten)?)
+    }
+    addresses[graph.len()-1]
+}
+
+/// Return the prefix followed by both closures on first encounter, and
+/// the two root indices. The caller appends the common root and passes
+/// the complete graph through the ordinary framing and checking limits.
+pub fn compose(prefix: Vec<oath.core.Segment>, left: Vec<oath.core.Segment>, right: Vec<oath.core.Segment>)
+    -> (Vec<oath.core.Segment>,u64,u64) fails { oath.core.BadFrame }
+{
+    let u = Union {}
+    let _ = u.extend(prefix)?
+    if u.parts.len() != prefix.len() { fail oath.core.BadFrame { why: "duplicate shared prefix" } }
+    let a = u.extend(left)?
+    let b = u.extend(right)?
+    (move u.parts,a,b)
+}

@@ -1,0 +1,23 @@
+import spec
+import bounds
+
+def small(n: Nat) -> Type { Holds(D(n)) }
+def size(n: Nat) -> Nat { n }
+def answer(n: Nat, r: Nat) -> Type { r == S(n) }
+def q(n: Nat) -> Nat { quotient(n,2) }
+theorem inside(n: Nat, h: small(n), m: Nat, l: Le(m,n)) -> small(m) {
+    le_trans(m,n,1000000,l,h)
+}
+theorem join(n: Nat) -> (q(n)+q(n))+remainder(n,2) == n {
+    let a: q(n)+q(n) == 2*q(n) = twice_value(q(n));
+    trans(cong(fn(m: Nat) => m+remainder(n,2),a),divmod_eq(n,2,refl))
+}
+theorem smaller(n: Nat, h: Lt(0,n)) -> Lt(q(n),n) {
+    let m = q(n);
+    cases lt(0,m) {
+        True(p) => rewrite(join(n),Lt(m),
+            le_trans(Succ(m),m+m,(m+m)+remainder(n,2),
+                rewrite(add_one(m),fn(j) => Le(j,m+m),add_mono(m,1,m,p)),le_add(m+m,remainder(n,2))))
+        False(z) => le_trans(Succ(m),1,n,not_lt(0,m,z),h)
+    }
+}

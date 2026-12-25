@@ -1,0 +1,37 @@
+import spec
+import loops
+import recursion
+import parts
+
+theorem entry(n: Nat) ->
+  Terminates(D(n),fn(r: Nat) => r == S(n),fn(k: Nat) =>
+    guard(I64NatBool(n),with_depth(And(Nat,Nat),pair(0,0),
+      fn(s: Nat, more: Nat -> Outcome(And(Nat,Nat))) =>
+        select(And(Nat,Nat),same(s,0),yield_value(And(Nat,Nat),pair(0,0)),
+          require(And(Nat,Nat),pair(0,0),lt(0,2),
+            bind(And(Nat,Nat),pair(0,0),more(quotient(s,2)),fn(v) =>
+              let x = snd(v)+remainder(s,2);
+              require(And(Nat,Nat),pair(0,0),lt(0,2),
+              require(And(Nat,Nat),pair(0,0),I64NatBool(x),
+              require(And(Nat,Nat),pair(0,0),I64NatBool(x+x),
+                yield_value(And(Nat,Nat),pair(x,x+x)))))))),
+      k,fn(f: Nat -> Outcome(And(Nat,Nat))) =>
+        invoke(And(Nat,Nat),f(n),fn(v) => returned(snd(v)))))) {
+    total(n)
+}
+theorem live ->
+  Live(D(5),fn(k: Nat) =>
+    guard(I64NatBool(5),with_depth(And(Nat,Nat),pair(0,0),
+      fn(s: Nat, more: Nat -> Outcome(And(Nat,Nat))) =>
+        select(And(Nat,Nat),same(s,0),yield_value(And(Nat,Nat),pair(0,0)),
+          require(And(Nat,Nat),pair(0,0),lt(0,2),
+            bind(And(Nat,Nat),pair(0,0),more(quotient(s,2)),fn(v) =>
+              let x = snd(v)+remainder(s,2);
+              require(And(Nat,Nat),pair(0,0),lt(0,2),
+              require(And(Nat,Nat),pair(0,0),I64NatBool(x),
+              require(And(Nat,Nat),pair(0,0),I64NatBool(x+x),
+                yield_value(And(Nat,Nat),pair(x,x+x)))))))),
+      k,fn(f: Nat -> Outcome(And(Nat,Nat))) =>
+        invoke(And(Nat,Nat),f(5),fn(v) => returned(snd(v)))))) {
+    loop_live(D(5),answer(5),run(5),total(5),within(5,num_le(5,1000000)))
+}

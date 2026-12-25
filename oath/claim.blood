@@ -1,0 +1,231 @@
+/// A claim describes what the consumer approves independently of the
+/// selected implementation and producer. Paths only select local sources.
+namespace oath
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct Manifest {
+    version: u64
+    mode: str
+    model: str
+    target: str
+    inputs: Vec<str>
+    result: str
+    spec: str
+    domain: str
+    function: str
+    witness: Vec<u64>
+}
+
+@derive(Copy, Eq, bind.Pack, std.Json)
+struct Word { width: u64, signed: bool }
+
+fn word(name: str) -> Word fails { Problem } {
+    let width = match name {
+        "u8" => 8u64
+        "u16" => 16
+        "u32" => 32
+        "u64" | "i64" => 64
+        _ => fail Problem { why: "unsupported frozen word type `$name`" }
+    }
+    Word { width, signed: name == "i64" }
+}
+
+fn Word.contains(w: Word, n: u64) -> bool { n <= maximum(if w.signed { 63u64 } else { w.width }) }
+
+fn Manifest.arguments(m: Manifest, xs: Vec<u64>) fails { Problem } {
+    if m.inputs.len() != xs.len() { fail Problem { why: "wrong frozen input arity" } }
+    let bits = 0u64
+    for i in 0..xs.len() {
+        let w = word(m.inputs[i])?
+        bits += w.width
+        if bits > 64 { fail Problem { why: "more than 64 frozen input bits" } }
+        if !w.contains(xs[i]) { fail Problem { why: "input $i outside the represented ${m.inputs[i]} range" } }
+    }
+}
+
+fn parse_manifest(text: str) -> Manifest fails { Problem } {
+    let m = std.json.decode<Manifest>(text) ?? fail Problem { why: "invalid or non-strict frozen JSON manifest" }
+    if m.version != 1 || m.mode != "frozen" || m.model != MODEL {
+        fail Problem { why: "expected a version 1 frozen manifest for $MODEL" }
+    }
+    if m.target == "" || m.inputs.len() == 0 || !oath.proof.binder_name(m.domain) ||
+       !oath.proof.binder_name(m.function) || !m.spec.ends_with(".proof") ||
+       !oath.proof.binder_name(m.spec[0..m.spec.len-6]) {
+        fail Problem { why: "expected a target, inputs, a sibling name.proof, domain and function" }
+    }
+    m.arguments(m.witness)?
+    let _ = word(m.result)?
+    m
+}
+
+fn manifest(path: str) -> Manifest needs { std.sys.Fs } fails { Problem } {
+    let bytes = std.sys.Fs.read_regular_bounded(path,16384) ?? fail Problem { why: "cannot read frozen manifest at $path" }
+    let text = std.bytes.to_str(bytes.view_of()) ?? fail Problem { why: "expected UTF-8 manifest" }
+    parse_manifest(text)?
+}
+
+/// Fingerprint a compact de Bruijn table, replacing each *local* global
+/// address with the digest of that declaration's type and transparent
+/// body. Propagate opacity through both. The core has already checked all
+/// references, including ones hidden in types or discarded arguments.
+priv fn semantic_term(t: oath.core.Terms, local: Vec<Option<[u8;32]>>) -> Option<[u8;32]> {
+    let bytes: Vec<u8> = []
+    bind.Pack.pack(t.nodes.len(),mut bytes.items)
+    for n in t.nodes {
+        if n is .Global(slot) {
+            let id = local.get_cloned(slot.to_u64()) ?? return .None
+            bind.Pack.pack(oath.core.Node.Global(0),mut bytes.items)
+            bytes.push_bytes(id ?? return .None)
+        } else { bind.Pack.pack(n,mut bytes.items) }
+    }
+    .Some(std.crypto.sha256(bytes.view_of()))
+}
+
+priv fn transparent_id(d: oath.core.Declaration, local: Vec<Option<[u8;32]>>) -> Option<[u8;32]> {
+    let body = d.definition ?? return .None
+    let ty = semantic_term(d.statement,local) ?? return .None
+    let value = semantic_term(body,local) ?? return .None
+    let h = std.crypto.Sha256.new()
+    h.update("oath.transparent.v1")
+    h.update(ty)
+    h.update(value)
+    .Some(h.finish())
+}
+
+priv fn transparent_ids(graph: Vec<oath.core.Segment>) -> Vec<Option<[u8;32]>> fails { Problem } {
+    let scopes: Vec<oath.core.Scope> = []
+    let ids: Vec<Vec<Option<[u8;32]>>> = []
+    for part in graph {
+        let scope = oath.core.import_scope(scopes,part.deps) ?? fail Problem { why: "invalid specification imports" }
+        let local: Vec<Option<[u8;32]>> = []
+        for i in scope.order {
+            if i == ids.len() { break }
+            for id in ids[i] { local.push(id) }
+        }
+        let here: Vec<Option<[u8;32]>> = []
+        for d in part.spec.entries {
+            let id = transparent_id(d,local)
+            here.push(id)
+            local.push(id)
+        }
+        ids.push(move here)
+        scopes.push(move scope)
+    }
+    ids.pop() ?? fail Problem { why: "missing specification" }
+}
+
+priv fn select_definition(m: oath.core.Module, ids: Vec<Option<[u8;32]>>, name: str, arity: u64,
+                          result: oath.core.Primitive) -> [u8;32] fails { Problem } {
+    for i in 0..m.entries.len() {
+        let d = m.entries[i]
+        if d.name != name { continue }
+        let id = ids[i] ?? fail Problem { why: "opaque dependency in specification `$name`" }
+        let bad = Problem { why: "wrong type for specification `$name`" }
+        let ns = d.statement.nodes
+        let root = ns.len()-1
+        for _arg in 0..arity {
+            let .Pi { domain, body } = ns[root] else { fail bad }
+            if ns[domain.to_u64()] != oath.core.Node.Const(.Nat) { fail bad }
+            root = body.to_u64()
+        }
+        if ns[root] != oath.core.Node.Const(result) { fail bad }
+        return id
+    }
+    fail Problem { why: "no definition `$name` in the selected specification module" }
+}
+
+@derive(bind.Pack)
+priv struct ClaimKey {
+    tag: str = "oath.claim.v1"
+    mode: str = "frozen"
+    model: str = MODEL
+    interpretation: str = "Nat; unsigned full range; signed nonnegative"
+    observation: str = "in-domain representability, normal return and value equality; admission"
+    inputs: Vec<str>
+    result: str
+    domain: str
+    function: str
+}
+
+fn sha(bytes: [u8]) -> str { std.enc.hex_str(std.crypto.sha256(bytes)) }
+
+fn checked_graph(graph: Vec<oath.core.Segment>) -> oath.core.GraphUsage fails { Problem } {
+    try { oath.core.check_graph(graph)? } catch {
+        oath.core.Rejection { slot, reason } => fail Problem { why: "core rejected graph declaration $slot: ${refusal(reason)}" }
+    }
+}
+
+fn checked_claim(m: Manifest, graph: Vec<oath.core.Segment>) -> str fails { Problem } {
+    let _ = checked_graph(graph)?
+    let ids = transparent_ids(graph)?
+    let spec = graph[graph.len()-1].spec
+    let domain = select_definition(spec,ids,m.domain,m.inputs.len(),.Bool)?
+    let function = select_definition(spec,ids,m.function,m.inputs.len(),.Nat)?
+    let key = ClaimKey { inputs: m.inputs.clone(), result: m.result.clone(),
+                        domain: std.enc.hex_str(domain), function: std.enc.hex_str(function) }
+    sha(blood.codec.pack(key).view_of())
+}
+
+@derive(bind.Pack)
+priv struct ImplementationKey {
+    tag: str = "oath.implementation.v1"
+    model: str = MODEL
+    target: str
+    platform: str
+    image: blood.Hash
+    store: blood.Hash
+    definitions: Vec<(blood_core.DefName,str)>
+    bir_version: u8 = compiler.WIRE_VERSION
+    bir: blood.Hash
+    execution: str = "Report/AllowWithProof/Refuse"
+    steps: u64 = REPLAY_STEPS
+}
+
+fn implementation(p: Program) -> str {
+    let key = ImplementationKey {
+        target: p.target.clone(), platform: p.platform.clone(), image: p.image, store: p.library,
+        definitions: [(s.definition.clone(),s.text.clone()) for s in p.sources], bir: p.bir
+    }
+    sha(blood.codec.pack(key).view_of())
+}
+
+fn binding(claim: str, impl: str) -> str {
+    sha(blood.codec.pack(("oath.binding.v1",claim.clone(),impl.clone())).view_of())
+}
+
+@derive(std.Json)
+priv struct ClaimReport {
+    model: str = MODEL
+    mode: str = "frozen"
+    claim: str
+    inputs: Vec<str>
+    result: str
+    domain: str
+    function: str
+}
+
+// This command computes a candidate digest. Only an independently supplied
+// --expect-claim can authorize a verification; there is no implicit trust
+// file or approval field in the manifest.
+fn claim_command(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Fs, std.sys.Stdio } {
+    if (args.len() != 2 && !(args.len() == 3 && args[2] == "--json")) || args[1].starts_with("--") {
+        std.sys.Stdio.write_err_bytes("usage: blood-oath claim FILE.oath [--json]\n") ?? ()
+        return 2
+    }
+    let text = try {
+        let base = bridge_path(blood.drive_core.self_image_path())?
+        let a = specification(args[1],machine_library(base)?)?
+        let m = a.manifest
+        let report = ClaimReport { claim: a.claim.clone(), inputs: m.inputs.clone(), result: m.result.clone(),
+                                   domain: m.domain.clone(), function: m.function.clone() }
+        if args.len() == 3 { std.json.encode(report) } else { a.claim.clone() }
+    } catch {
+        Problem { why } => {
+            std.sys.Stdio.write_err_bytes("claim: $why\n") ?? ()
+            return 2
+        }
+    }
+    std.sys.Stdio.write_out("$text\n") ?? return 2
+    0
+}

@@ -1,6 +1,6 @@
 /// Every term edge points to an earlier node in the same table. Bound
 /// variables use de Bruijn indices: 0 is the nearest binder. Global slots
-/// are absolute and refer only to a module's already checked prefix.
+/// index the module's dependency closure and earlier local declarations.
 namespace oath.core
 
 @derive(Copy, Eq, Hash, bind.Pack)
@@ -26,7 +26,7 @@ pub enum Node {
 
 /// The last node is the root. These constructors are conveniences; a
 /// checker must also accept or refuse tables built without them.
-@derive(bind.Pack)
+@derive(Eq, bind.Pack)
 pub struct Terms { nodes: Vec<Node> = [] }
 
 pub fn Terms.add(mut g: Terms, node: Node) -> u32 {

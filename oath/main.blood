@@ -1,17 +1,23 @@
 namespace oath
 
-priv const USAGE: str = "Blood Oath verification:\n  blood-oath prove PATH FUNCTION [--out FILE.ocp] [--cache DIR] [--budget N] [--dump] [--json]\n  blood-oath prove [PATH] [--cache DIR] [--budget N] [--dump] [--json]\n  blood-oath replay PATH FUNCTION EVIDENCE [--dump] [--json]\nPATH is a Blood file, package or workspace (default: current directory).\nOmit FUNCTION to select every @oath function. --budget bounds proof search (0 to 200000).\nProofs use a sibling .ocs file. --dump prints the checked linked goals.\nExit: 0 proved, 1 refuted, 2 unknown or invalid usage.\n"
+priv const USAGE: str = "Blood Oath verification:\n  blood-oath prove PATH FUNCTION --dump-obligations [--json]\n  blood-oath prove PATH FUNCTION [--proof FILE.proof] [--out FILE.ocp [--emit-bir]] [--cache DIR] [--budget N] [--dump] [--json]\n  blood-oath prove [PATH] [--cache DIR] [--budget N] [--dump] [--json]\n  blood-oath replay PATH FUNCTION EVIDENCE [--dump] [--json]\n  blood-oath claim FILE.oath [--json]\nFor a frozen claim add --frozen FILE.oath --expect-claim DIGEST to named prove or replay.\nUse an independently approved digest. The claim command only computes a candidate.\nFor a frozen refutation add --counterexample INPUT[,INPUT...]:EXPECTED or :trap to prove.\nSupply --proof FILE.proof for the pointwise goals, or inspect them with --dump-obligations.\nPATH is a Blood file, package or workspace (default: current directory).\nOmit FUNCTION to select every @oath function. --budget bounds proof search (0 to 200000).\n--dump-obligations prints a proof template without verification. --proof bypasses search and cache reads.\nContract proofs use .ocs/.ocp, frozen proofs .ogs/.ogp, counterexamples .ocv. --dump prints the checked linked goals.\n--emit-bir writes the linked .bir envelope beside a proved .ocp or .ogp.\nExit: 0 proved or template printed, 1 refuted, 2 unknown or invalid usage.\n"
 
 struct Options {
     file: str
     target: str = ""
     marked: bool = false
     evidence: Option<str> = .None
+    attachment: Option<str> = .None
+    frozen: Option<str> = .None
+    expected: Option<str> = .None
+    counter: Option<str> = .None
+    obligations: bool = false
     output: Option<str> = .None
     cache: Option<str> = .None
     budget: u64 = MAX_SEARCH
     json: bool = false
     dump: bool = false
+    emit_bir: bool = false
 }
 
 fn options(args: Vec<str>) -> Option<Options> {
@@ -40,11 +46,23 @@ fn options(args: Vec<str>) -> Option<Options> {
         i += 1
         if flag == "--json" && !opt.json { opt.json = true; continue }
         if flag == "--dump" && !opt.dump { opt.dump = true; continue }
-        if opt.evidence is .Some || i == args.len() { return .None }
+        if flag == "--emit-bir" && !opt.emit_bir { opt.emit_bir = true; continue }
+        if flag == "--dump-obligations" && !opt.marked && !opt.obligations && opt.evidence is .None {
+            opt.obligations = true
+            continue
+        }
+        if i == args.len() { return .None }
         let value = args[i]
         if value == "" || value.starts_with("--") { return .None }
         i += 1
-        if flag == "--out" && !opt.marked && opt.output is .None { opt.output = .Some(value.clone()) }
+        if flag == "--frozen" && !opt.marked && opt.frozen is .None { opt.frozen = .Some(value.clone()) }
+        else if flag == "--expect-claim" && !opt.marked && opt.expected is .None { opt.expected = .Some(value.clone()) }
+        else if opt.evidence is .Some { return .None }
+        else if flag == "--counterexample" && !opt.marked && opt.counter is .None { opt.counter = .Some(value.clone()) }
+        else if flag == "--out" && !opt.marked && opt.output is .None { opt.output = .Some(value.clone()) }
+        else if flag == "--proof" && !opt.marked && opt.attachment is .None && value.ends_with(".proof") {
+            opt.attachment = .Some(value.clone())
+        }
         else if flag == "--cache" && opt.cache is .None { opt.cache = .Some(value.clone()) }
         else if flag == "--budget" && !has_budget {
             has_budget = true
@@ -52,6 +70,13 @@ fn options(args: Vec<str>) -> Option<Options> {
             if opt.budget > MAX_SEARCH { return .None }
         } else { return .None }
     }
+    if (opt.expected is .Some || opt.counter is .Some) && opt.frozen is .None { return .None }
+    if opt.emit_bir {
+        let out = opt.output ?? return .None
+        if opt.counter is .Some || !out.ends_with(if opt.frozen is .Some { ".ogp" } else { ".ocp" }) { return .None }
+    }
+    if opt.obligations && (opt.dump || opt.output is .Some || opt.attachment is .Some ||
+                           opt.cache is .Some || has_budget) { return .None }
     .Some(move opt)
 }
 
@@ -66,7 +91,7 @@ priv fn validate_output(source: str, dest: str) needs { std.sys.Fs } fails { Pro
         fail Problem { why: "refusing to overwrite dependency lockfile: $dest" }
     }
     try {
-        if dest.ends_with(".blood") || std.sys.Fs.resolve(source)? == std.sys.Fs.resolve(dest)? {
+        if dest.ends_with(".blood") || dest.ends_with(".proof") || std.sys.Fs.resolve(source)? == std.sys.Fs.resolve(dest)? {
             fail Problem { why: "refusing to overwrite the input source" }
         }
         if std.sys.Fs.exists(dest)? && !(std.sys.Fs.stat(dest)?.kind is .File) {
@@ -113,7 +138,7 @@ fn run(p: Program, opt: Options, mut report: Report) -> Verdict needs { std.sys.
     if opt.evidence is .Some(path) {
         return check_file(p, opt, path, mut report)?
     }
-    if opt.cache is .Some(dir) {
+    if opt.attachment is .None && opt.cache is .Some(dir) {
         for ext in ["ocp","ocv"] {
             let path = "$dir/${p.key.hex()}.$ext"
             let exists = try { std.sys.Fs.exists(path)? }
@@ -125,7 +150,7 @@ fn run(p: Program, opt: Options, mut report: Report) -> Verdict needs { std.sys.
             return verdict
         }
     }
-    let e = generate(p,opt.budget)?
+    let e = generate(p,opt.budget,opt.attachment)?
     let verdict = replay(p,e)?
     if opt.dump && verdict is .Proved { report.goals = dump(e.spec.view_of())? }
     if opt.cache is .Some(dir) {
@@ -143,6 +168,23 @@ fn run(p: Program, opt: Options, mut report: Report) -> Verdict needs { std.sys.
     verdict
 }
 
+priv fn bir_path(opt: Options) -> str fails { Problem } {
+    let out = opt.output ?? fail Problem { why: "missing output path" }
+    "${out[0..out.len-4]}.bir"
+}
+
+// decode_version retains a copy of the exact envelope hashed in link_program.
+// Never serialize the symbolic translation as a substitute for these bytes.
+priv fn finish(p: Program, opt: Options, move verdict: Verdict, mut report: Report) needs { std.sys.Fs } fails { Problem } {
+    if opt.emit_bir && verdict is .Proved {
+        let path = bir_path(opt)?
+        let bytes = p.module.bytes.slice_u8(0,p.module.bytes.len())
+        if blood.digest("oath.bir.v1",bytes) != p.bir { fail Problem { why: "linked BIR digest mismatch" } }
+        std.sys.Fs.write_atomic(path,bytes) ?? fail Problem { why: "cannot write BIR at $path" }
+    }
+    report.accept(move verdict)
+}
+
 priv fn verify_target(tool: Compiler, mut batch: Checkout, input: Capture, opt: Options, target: Target) -> Report
     needs { std.sys.Fs }
 {
@@ -153,6 +195,19 @@ priv fn verify_target(tool: Compiler, mut batch: Checkout, input: Capture, opt: 
             fail Problem { why: "the selected definition is not the @oath function in ${target.file}" }
         }
         report.identify(p)
+        if opt.emit_bir {
+            let dest = bir_path(opt)?
+            validate_output(opt.file,dest)?
+            if opt.frozen is .Some(path) { validate_output(path,dest)? }
+        }
+        if opt.frozen is .Some(path) {
+            if run_frozen(p,path,opt,mut report)? is .Some(verdict) { finish(p,opt,move verdict,mut report)? }
+            return report
+        }
+        if opt.obligations {
+            report.goals = template(p)?
+            return report
+        }
         let verdict = try { run(p, opt, mut report)? } catch {
             Problem { why, site } => {
                 if site is .Some(at) { report.unknown_at = .Some(locate(p, at)) }
@@ -160,7 +215,7 @@ priv fn verify_target(tool: Compiler, mut batch: Checkout, input: Capture, opt: 
                 return report
             }
         }
-        report.accept(move verdict)
+        finish(p,opt,move verdict,mut report)?
     } catch {
         Problem { why } => report.reason = why
     }
@@ -217,6 +272,8 @@ fn verify(opt: Options) -> Vec<Report> needs { std.os.Libc, std.sys.Env, std.sys
 pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process } {
     let args = std.os.args()
     if args.len() > 0 && args[0] == "proof" { return oath.math.command(args) }
+    if args.len() > 0 && args[0] == "claim" { return claim_command(args) }
+    if args.len() > 0 && args[0] == "equiv" { return equiv_command(args) }
     if version_request(args) {
         std.sys.Stdio.write_out(version(args.len() == 2)) ?? return 2
         return 0
@@ -224,7 +281,7 @@ pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs,
     // Keep Blood's normal command parsing, workers, diagnostics and runtime.
     if args.len() == 0 || (args[0] != "prove" && args[0] != "replay") {
         if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
-            std.sys.Stdio.write_out("$USAGE\n${oath.math.HELP}\n") ?? return 2
+            std.sys.Stdio.write_out("$USAGE\n$EQUIV_USAGE\n${oath.math.HELP}\n") ?? return 2
         }
         return blood.drive.cli_entry(args)
     }
@@ -238,6 +295,12 @@ pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs,
     }
     let reports = verify(opt)
     if reports.len() == 0 { return 2 }
+    if opt.obligations && reports[0].goals != "" && reports[0].reason == "" {
+        reports[0].verdict = "OBLIGATIONS"
+        let text = if opt.json { "${std.json.encode(reports[0])}\n" } else { reports[0].goals.clone() }
+        std.sys.Stdio.write_out(text) ?? return 2
+        return 0
+    }
     if opt.json {
         let text = if opt.marked { std.json.encode(reports) } else { std.json.encode(reports[0]) }
         std.sys.Stdio.write_out("$text\n") ?? return 2

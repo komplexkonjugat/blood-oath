@@ -1,0 +1,177 @@
+namespace oath
+
+priv fn recursive_candidate(name: str) -> Candidate {
+    let path = "examples/frozen/$name"
+    Candidate { file: "$path.blood", target: "demo.$name", manifest: "$path.oath", proof: "$path.proof" }
+}
+
+// Keep the original argument and all guards, but use the right sibling
+// twice in the final addition. This is a valid, differently bound v31
+// envelope and an observable change for odd inputs.
+priv fn lose_sibling(p: Program) -> Program fails { std.Malformed } {
+    let q = p.clone()
+    let changed = 0u64
+    for b in mut q.module.functions[1].function.blocks {
+        for ins in mut b.insts {
+            if ins.op is .Binary { op: .IntAddChecked, dst, lhs, rhs, operand_ty } {
+                assert lhs != rhs
+                ins.op = .Binary { op: .IntAddChecked, dst, lhs: rhs, rhs, operand_ty }
+                changed += 1
+            }
+        }
+    }
+    repack(mut q)?
+    assert changed == 1 && q.bir != p.bir && q.key != p.key
+    q
+}
+
+test "recursive replay reconstructs sibling calls, pins the body and checks every cached proof" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-frozen-recursion")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let c = recursive_candidate("bisect")
+    let opt = Options { file: c.file.clone(), target: c.target.clone(), frozen: .Some(c.manifest.clone()),
+                        attachment: .Some(c.proof.clone()), expected: .Some(DOUBLE_CLAIM),
+                        cache: .Some(dir.clone()), dump: true, budget: 0 }
+    let p = compile(std.sys.Fs.read_text(c.file)?,c.target)?
+    let t = trace(p)?
+    assert t.recursion is .Some(Recursion { function: 1, pair: false })
+    let levels = [level for e in t.events if e is .Call { level, .. }]
+    assert levels == [0u64,0,1]
+    for n in [0u64,1,2,3,7,128,255] { assert normal_value(p,t,[n],"sibling calls",true)? == n+n }
+    let first = frozen_report(p,opt)?
+    assert first.code() == 0 && !first.cached && first.witness == [5u64]
+    assert first.graph is .Some(g) && (g.modules,g.fuel,g.peak_nodes,g.nodes) == (8,406394,6644,18633)
+    for token in ["import spec\nimport loops\nimport recursion","recursion.bind(","recursion.with_depth(",
+                  "machine.both(","machine.sub(","machine.quotient(","loops.Terminates(","loops.Live("] {
+        assert first.goals.contains(token)
+    }
+    let graph = read_artifact(first.evidence)?.decode()?
+    assert graph[3].deps == [2u64] && graph[7].deps == [1u64,2,3,6]
+    p.base = "absent"
+    opt.attachment = .None
+    let cold = opt.clone()
+    cold.cache = .None
+    cold.evidence = .Some(first.evidence.clone())
+    let hit = frozen_report(p,opt)?
+    assert hit.cached && hit.evidence_id == first.evidence_id && hit.goals == first.goals
+    assert frozen_report(p,cold)?.evidence_id == first.evidence_id
+    for i in 0..7 {
+        let bad = graph.clone()
+        match i {
+            0 => bad[3].spec.entries[8].name = "other_recur"
+            1 => bad[7].deps = [1,2,6]
+            2 => {
+                bad[7].spec.entries[1].statement = oath.core.Terms { nodes: [.Const(.Nat)] }
+                bad[7].proofs[1] = oath.core.Terms { nodes: [.Const(.Zero)] }
+            }
+            3 => bad[3].proofs[7] = oath.core.Terms { nodes: [.Const(.Zero)] }
+            4 => bad[6].proofs[1] = oath.core.Terms { nodes: [.Const(.Zero)] }
+            _ => bad[7].proofs[i-5] = oath.core.Terms { nodes: [.Const(.Zero)] }
+        }
+        if i < 3 { let _ = checked_graph(bad)? }
+        let e = Artifact { frames: oath.proof.encode_graph(bad)? }
+        e.store(c.file,c.manifest,first.evidence)?
+        for request in [cold.clone(),opt.clone()] { assert (try frozen_report(p,request)) is .Err }
+    }
+    let q = lose_sibling(p)?
+    assert normal_value(q,trace(q)?,[3],"stale result",true)? == 8
+    let key = binding(first.claim,implementation(q))
+    graph[7].spec.entries[0].name = "entry_${key[0..32]}"
+    graph[7].spec.entries[1].name = "live_${key[32..64]}"
+    let _ = checked_graph(graph)?
+    let rebound = Artifact { frames: oath.proof.encode_graph(graph)? }
+    rebound.store(c.file,c.manifest,"$dir/$key.ogp")?
+    cold.evidence = .Some("$dir/$key.ogp")
+    for request in [cold,opt] {
+        let .Err(error) = try frozen_report(q,request) else { assert false; return }
+        assert error.why.contains("reconstructed goals")
+    }
+}
+
+test "recursive pairs keep ordered fields, call targets and matching ownership" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let c = recursive_candidate("split")
+    let p = compile(std.sys.Fs.read_text(c.file)?,c.target)?
+    let t = trace(p)?
+    assert t.recursion is .Some(Recursion { function: 1, pair: true })
+    assert p.sources.len() == 3 && p.sources[2].name == "demo.twice"
+    for n in [0u64,1,2,3,5,92,1000000,maximum(62)] {
+        assert normal_value(p,t,[n],"returned pair",true)? == n+n
+    }
+    let (bad,at) = confirm_trap(p,t,[1u64 << 62],true)?
+    assert at.function == 2 && bad.trap == "integer_overflow"
+    for i in 0..5 {
+        let q = p.clone()
+        let changed = 0u64
+        for b in mut q.module.functions[0].function.blocks {
+            for ins in mut b.insts {
+                let op = ins.op.clone()
+                if op is .LoadPlace { dst, place } && place.projections.len() == 1 && i < 3 {
+                    if i == 0 { ins.ownership = .None }
+                    else {
+                        let .Field { field_ty, .. } = place.projections[0] else { assert false; return }
+                        let other = place.clone()
+                        other.projections[0] = .Field { field_idx: if i == 1 { 0u64 } else { 2u64 }, field_ty }
+                        ins.op = .LoadPlace { dst, place: move other }
+                    }
+                    changed += 1
+                } else if op is .Call { dst, callee, args } && i >= 3 {
+                    if i == 3 { ins.op = .Call { dst, callee, args: [] } }
+                    else { ins.op = .Call { dst, callee: p.module.functions[2].def, args: args.clone() } }
+                    changed += 1
+                }
+            }
+        }
+        assert changed == 1 && (try trace(q)) is .Err
+    }
+}
+
+test "recursive equivalence replays both ordered roots and shares only matching closures" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-equiv-recursive")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let opt = EquivOptions { left: recursive_candidate("bisect"), right: recursive_candidate("split"),
+                             expected: DOUBLE_CLAIM, cache: temp.path() }
+    let p = compile(std.sys.Fs.read_text(opt.left.file)?,opt.left.target)?
+    let q = compile(std.sys.Fs.read_text(opt.right.file)?,opt.right.target)?
+    let r = compared(p,q,opt)?
+    let graph = read_artifact(r.evidence)?.decode()?
+    assert graph.len() == 11 && graph[10].deps == [1u64,2,3,7,9]
+    let cost = checked_graph(graph)?
+    assert (cost.declarations,cost.nodes,cost.fuel,cost.peak_nodes) == (280,20317,498173,7421)
+    assert oath.core.check_graph(graph,cost.fuel)? == cost
+    assert (try oath.core.check_graph(graph,cost.fuel-1)) is .Err
+    let same = opt.clone()
+    same.cache = ""
+    same.left = opt.right.clone()
+    assert compared(q,q,same)?.graph is .Some(GraphStatistics { modules: 9 })
+    let other = comparison_options()
+    let scalar = compile(std.sys.Fs.read_text(other.right.file)?,other.right.target)?
+    let looped = compile(std.sys.Fs.read_text(other.left.file)?,other.left.target)?
+    same.right = other.right.clone()
+    assert compared(q,scalar,same)?.verdict == "PROVED"
+    other.right = opt.left.clone()
+    assert compared(looped,p,other)?.verdict == "PROVED"
+    opt.left.proof = ""
+    opt.right.proof = ""
+    p.base = "absent"
+    q.base = "absent"
+    let cold = opt.clone()
+    cold.cache = ""
+    cold.replay = r.evidence.clone()
+    assert compared(p,q,opt)?.cached && compared(p,q,cold)?.evidence_id == r.evidence_id
+    for i in 0..6 {
+        let bad = graph.clone()
+        match i {
+            0 => bad[10].deps = [1,2,7,9]
+            1 => bad[9].deps = [1,2,8]
+            2 => bad[3].spec.entries[5].name = "other_bind"
+            3 => bad[3].proofs[7] = oath.core.Terms { nodes: [.Const(.Zero)] }
+            4 => bad[9].proofs[1] = oath.core.Terms { nodes: [.Const(.Zero)] }
+            _ => bad[10].proofs[0] = oath.core.Terms { nodes: [.Const(.Zero)] }
+        }
+        if i < 3 { let _ = checked_graph(bad)? }
+        let a = Artifact { frames: oath.proof.encode_graph(bad)? }
+        a.store(opt.left.file,opt.left.manifest,r.evidence)?
+        for request in [cold.clone(),opt.clone()] { assert (try compared(p,q,request)) is .Err }
+    }
+}

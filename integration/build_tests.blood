@@ -43,7 +43,7 @@ test "distribution round trips and GNU tar reproduces bytes after timestamps cha
     assert std.sys.Fs.read_text("$root/example")? == "same contents"
 }
 
-@timeout(secs: 120)
+@timeout(secs: 240)
 test "distribution proof and replay require the bundled standard library" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let temp = std.r#test.TempDir.with_prefix("oath-dist")?
     let stage = temp.path()
@@ -64,13 +64,51 @@ test "distribution proof and replay require the bundled standard library" provid
     }
 
     let root = "$stage/unpacked/blood-oath"
+    let report = std.sys.Fs.read_text("$root/midpoint.json")?
+    let mid = std.json.Value.parse(report)?
+    let version = std.json.Value.parse(checked(bundled_command(root,["--version","--json"])?)?)?
+    assert version.get("version")? == mid.get("oath_version")?
+    assert version.get("compiler_image")? == mid.get("compiler_image")?
+    assert mid.get("compiler_image")?.len() == 64 && mid.get("std_store")?.len() == 64
+    for name in ["midpoint_u32","first","remaining","countdown","recede","double","repeated","equiv","bisect","split","bisect-split"] {
+        let other = std.json.Value.parse(std.sys.Fs.read_text("$root/$name.json")?)?
+        for field in ["oath_version","blood_version","blood_revision","bir_version","platform","compiler_image","std_store"] {
+            assert other.get(field)? == mid.get(field)?
+        }
+    }
     assert std.sys.Fs.read_text("$root/math/index.proof")? == std.sys.Fs.read_text("math/index.proof")?
     assert std.sys.Fs.read_text("$root/proofs/SHA256SUMS")?.contains("  proofs/index.ocp\n")
     let linked = std.sys.Fs.read_text("$root/proofs/LINKED.sha256")?
+    for name in ["double","repeated","equiv","bisect","split","bisect-split"] {
+        for ext in ["ogs","ogp"] { assert linked.contains("  proofs/$name.$ext\n") }
+    }
+    for name in ["remaining","double","midpoint_u32","countdown","repeated","recede","bisect","split"] {
+        assert linked.contains("  proofs/$name.bir\n")
+        let bytes = std.sys.Fs.read("$root/proofs/$name.bir")?
+        let digest = std.enc.hex_str(std.hash.blake3_derive_key("oath.bir.v1",bytes.view_of()))
+        let json = std.json.Value.parse(std.sys.Fs.read_text("$root/$name.json")?)?
+        assert json.get("bir")?.as_str() == .Some(digest)
+    }
+    let accepted = std.sys.Fs.read_text("$root/double.json")?
+    assert std.json.Value.parse(accepted)?.get("claim")?.as_str() == .Some(DOUBLE_CLAIM)
+    for file in ["bounds","double","induction","repeated","divide","bisection","parts","bisect","split"] {
+        std.sys.Fs.remove("$root/examples/frozen/$file.proof")?
+    }
     // Replay reconstructs the base from the pinned prefix inside each
     // distributed pair. No access to the producer's library is needed.
-    for file in ["bridge","bridge-scan"] {
+    for file in ["bridge","bridge-scan","bridge-machine","bridge-loops","bridge-recursion"] {
         for ext in ["ocs","ocp"] { std.sys.Fs.remove("$root/bin/$file.$ext")? }
+    }
+    for name in ["double","repeated","bisect","split"] {
+        assert frozen_report(root,name,true)? == std.sys.Fs.read_text("$root/$name.json")?
+        for ext in ["ogs","ogp"] { std.sys.Fs.remove("$root/proofs/$name.$ext")? }
+    }
+    for name in ["equiv","bisect-split"] {
+        assert equiv_report(root,true,name)? == std.sys.Fs.read_text("$root/$name.json")?
+    }
+    for entry in ["remaining","countdown","recede"] {
+        std.sys.Fs.remove("$root/examples/$entry.proof")?
+        assert contract_report(root,entry,true)? == std.sys.Fs.read_text("$root/$entry.json")?
     }
     for t in LINKED {
         for ext in ["ocs","ocp"] { assert linked.contains("  proofs/$t.$ext\n") }
@@ -86,6 +124,10 @@ test "distribution proof and replay require the bundled standard library" provid
     assert result.get("axioms")?.len() == 0
     let names = result.get("theorems")?
     assert names.at(names.len() - 1)?.as_str() == .Some("index_substitution")
+    let dag = bundled_command(root, ["proof","replay","proofs/combined.ogs","proofs/combined.ogp","--dag","--json"])?
+    let combined = std.json.Value.parse(checked(dag)?)?
+    assert combined.get("verdict")?.as_str() == .Some("REPLAYED")
+    assert combined.get("graph")?.get("nodes")?.as_u64() == .Some(33502u64)
     let external = std.sys.Fs.resolve("$OUTPUT/std-store-oath")?
     let valid = std.sys.Env.snapshot().set("BLOOD_STD_STORE", external)?
     let replay = provide { std.sys.Env.Fixed(move valid) } {

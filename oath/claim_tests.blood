@@ -1,0 +1,134 @@
+namespace oath
+
+fn test_manifest() -> Manifest {
+    Manifest { version: 1, mode: "frozen", model: MODEL, target: "f", inputs: ["i64"], result: "i64",
+               spec: "spec.proof", domain: "D", function: "S", witness: [5] }
+}
+
+const ID_SPEC: str = "import machine\ndef D(n: Nat) -> Bool { le(n,1000000) }\ndef S(n: Nat) -> Nat { n }\n"
+
+test "strict frozen manifests reject extra, missing, duplicate and ill-typed fields" {
+    let m = test_manifest()
+    let text = std.json.encode(m)
+    assert std.json.encode(parse_manifest(text)?) == text
+    for bad in [text.replace("{","{\"extra\":true,"),text.replace("{","{\"mode\":\"frozen\","),
+                text.replace("{","{\"\\u0074arget\":\"f\","),text.replace("\"version\":1,",""),
+                text.replace("\"version\":1","\"version\":\"1\""),text.replace("frozen","contract"),
+                text.replace(MODEL,"old"),text.replace("spec.proof","../spec.proof"),
+                text.replace("spec.proof","spec"),text.replace("\"D\"","\"other.D\""),
+                text.replace("i64","i32"),text.replace("[5]","[]"),text.replace("[5]","[-1]"),
+                text.replace("[5]","[9223372036854775808]"),"$text {}"] {
+        assert (try parse_manifest(bad)) is .Err
+    }
+    m.inputs = ["u32","u32"]
+    m.witness = [4294967295,0]
+    let _ = parse_manifest(std.json.encode(m))?
+    m.inputs = ["u32","i64"]
+    assert (try parse_manifest(std.json.encode(m))) is .Err
+    m.inputs = ["u8","u8"]
+    assert (try parse_manifest(std.json.encode(m))) is .Err
+}
+
+test "claim follows transparent definitions across imports and ignores target, witness and unrelated syntax" provide { std.sys.SystemEnv, std.sys.SystemFs } {
+    let temp = std.r#test.TempDir.with_prefix("oath-claim")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let path = "$dir/test.oath"
+    let machine = machine_library("build/bin/bridge")?
+    let m = test_manifest()
+    std.sys.Fs.write_atomic(path,std.json.encode(m))?
+    let spec = "import machine\nimport bound\ndef D(n: Nat) -> Bool { le(n,bound.top) }\ndef S(n: Nat) -> Nat { n }\n"
+    std.sys.Fs.write_atomic("$dir/spec.proof",spec)?
+    std.sys.Fs.write_atomic("$dir/bound.proof","import machine\ndef top -> Nat { 1000000 }")?
+    let a = specification(path,machine)?
+    assert a.prefix.len() == 3 && a.claim.len == 64
+    m.target = "renamed.g"
+    m.witness = [6]
+    m.function = "renamed"
+    std.sys.Fs.write_atomic(path,std.json.encode(m))?
+    std.sys.Fs.write_atomic("$dir/spec.proof",spec.replace("def S","theorem note -> Nat { 0 }\ndef renamed"))?
+    std.sys.Fs.write_atomic("$dir/bound.proof","import machine\ntheorem other -> Nat { 1 }\ndef top -> Nat { 1000000 }")?
+    assert specification(path,machine)?.claim == a.claim
+    std.sys.Fs.write_atomic("$dir/bound.proof","import machine\ndef top -> Nat { 999999 }")?
+    assert specification(path,machine)?.claim != a.claim
+    std.sys.Fs.write_atomic("$dir/bound.proof","import machine\ndef top -> Nat { 1000000 }")?
+    std.sys.Fs.write_atomic("$dir/spec.proof",spec.replace("def S","def renamed").replace("{ n }","{ Succ(n) }"))?
+    assert specification(path,machine)?.claim != a.claim
+    m = test_manifest()
+    std.sys.Fs.write_atomic("$dir/spec.proof",spec)?
+    m.result = "u64"
+    std.sys.Fs.write_atomic(path,std.json.encode(m))?
+    assert specification(path,machine)?.claim != a.claim
+    m = test_manifest()
+    m.inputs = ["u64"]
+    std.sys.Fs.write_atomic(path,std.json.encode(m))?
+    assert specification(path,machine)?.claim != a.claim
+    machine.spec.entries[0].name = "replacement"
+    assert (try specification(path,machine)) is .Err
+}
+
+test "opaque dependencies in either definition or its type are refused even through hidden arguments and sibling modules" provide { std.sys.SystemEnv, std.sys.SystemFs } {
+    let temp = std.r#test.TempDir.with_prefix("oath-opaque")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let path = "$dir/test.oath"
+    let machine = machine_library("build/bin/bridge")?
+    std.sys.Fs.write_atomic(path,std.json.encode(test_manifest()))?
+    let helpers = "import machine\ntheorem token -> Nat { 1 }\ndef alias -> Nat { token }\ndef ignore(x: Nat) -> Nat { 0 }\ndef T(x: Nat) -> Type { Nat }\n"
+    std.sys.Fs.write_atomic("$dir/hidden.proof",helpers)?
+    let good = "import machine\nimport hidden\ndef D(n: Nat) -> Bool { le(n,5) }\ndef S(n: Nat) -> Nat { n }"
+    for s in [good.replace("def S","theorem S"),good.replace("def D","theorem D"),
+              good.replace("{ n }","{ hidden.token }"),good.replace("{ n }","{ hidden.alias }"),
+              good.replace("{ n }","{ ignore(alias) }"),good.replace("le(n,5)","le(n,alias)"),
+              good.replace("S(n: Nat)","S(n: T(alias))")] {
+        std.sys.Fs.write_atomic("$dir/spec.proof",s)?
+        let .Err(err) = try specification(path,machine) else { assert false; return }
+        assert err.why.contains("opaque dependency")
+    }
+    for s in [good.replace("-> Nat { n }","-> Bool { True }"),good.replace("S(n: Nat)","S(n: Nat,y: Nat)"),
+              good.replace("D(n: Nat)","D(n: Bool)").replace("le(n,5)","n")] {
+        std.sys.Fs.write_atomic("$dir/spec.proof",s)?
+        let .Err(err) = try specification(path,machine) else { assert false; return }
+        assert err.why.contains("wrong type")
+    }
+    std.sys.Fs.write_atomic("$dir/spec.proof",good)?
+    let _ = specification(path,machine)?
+}
+
+test "frozen roots quantify all input naturals and guard representation before the actual linked run" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-goals")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let path = "$dir/test.oath"
+    let machine = machine_library("build/bin/bridge")?
+    let m = test_manifest()
+    std.sys.Fs.write_atomic(path,std.json.encode(m))?
+    std.sys.Fs.write_atomic("$dir/spec.proof","${ID_SPEC}def guard -> Nat { 0 }\ndef add -> Nat { 0 }\n")?
+    let a = specification(path,machine)?
+    let p = compile("fn f(n: i64) -> i64 { (n + 1000000) * n / 3 }","f")?
+    let t = trace(p)?
+    require_interface(m,p,t)?
+    let key = binding(a.claim,implementation(p))
+    let roots = frozen_roots(a,t,key)?
+    assert roots.spec.entries[0].name == "entry_${key[0..32]}"
+    assert roots.spec.entries[1].name == "live_${key[32..64]}"
+    let text = frozen_template(p,a,roots)?
+    assert text.contains("theorem entry(n: Nat)") && text.contains("machine.OnDomain(spec.D(n),fn (r: Nat)")
+    assert text.contains("Id(Nat,r,spec.S(n))") && text.contains("machine.guard(machine.I64NatBool(n),")
+    assert text.contains("machine.I64NatBool(machine.add(n,1000000))")
+    assert text.contains("machine.I64NatBool(machine.mul(machine.add(n,1000000),n))")
+    assert text.contains("machine.guard(machine.lt(0,3)") && text.contains("machine.quotient(")
+    assert text.contains("theorem live") && text.contains("machine.Admitted(spec.D(5),")
+    assert !text.contains("Fits") && !text.contains("entry_") && !text.contains("live_")
+    m.inputs = ["u64"]
+    assert (try require_interface(m,p,t)) is .Err
+    m = test_manifest()
+    m.result = "u64"
+    assert (try require_interface(m,p,t)) is .Err
+    m = test_manifest()
+    m.target = "other"
+    assert (try require_interface(m,p,t)) is .Err
+    let q = compile("fn f(n: i64) -> i64 { 3 / n }","f")?
+    assert (try require_interface(a.manifest,q,trace(q)?)) is .Err
+    assert implementation(p) != implementation(q)
+}

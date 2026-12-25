@@ -1,0 +1,28 @@
+import bridge
+import digits
+import euclidean
+import polynomial
+
+// Nat represents precisely the nonnegative part of a signed word.
+def I64NatBool(n: Nat) -> Bool { le(n,capacity(63)) }
+def I64Nat(n: Nat) -> Type { Le(n,capacity(63)) }
+theorem i64_bound(n: Nat, h: Lt(n,pow2(63))) -> I64Nat(n) { bound_fits(63,n,h) }
+theorem i64_below(n: Nat, m: Nat, h: Le(n,m), b: I64Nat(m)) -> I64Nat(n) {
+    le_trans(n,m,capacity(63),h,b)
+}
+
+// Conditional correctness deliberately says nothing about a run outside
+// the approved domain. Admission is required separately for a real input.
+def OnDomain(d: Bool, P: Nat -> Type, t: Run) -> Type {
+    Holds(d) -> And(Holds(normal(t)),P(value(t)))
+}
+theorem on_live(d: Bool, P: Nat -> Type, t: Run, ok: OnDomain(d,P,t), h: Holds(d))
+    -> Admitted(d,t) { pair(h,fst(ok(h))) }
+theorem on_guard(d: Bool, P: Nat -> Type, c: Bool, t: Run, h: Holds(d) -> Holds(c), ok: OnDomain(d,P,t))
+    -> OnDomain(d,P,guard(c,t)) {
+    fn(valid) => rw(h(valid),ok(valid))
+}
+theorem on_return(d: Bool, P: Nat -> Type, n: Nat, ok: Holds(d) -> P(n))
+    -> OnDomain(d,P,returned(n)) {
+    fn(valid) => pair(refl,ok(valid))
+}

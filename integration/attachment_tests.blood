@@ -1,0 +1,158 @@
+/// The two proof files are ordinary consumer inputs. Only the two
+/// image-dependent labels change between builds.
+namespace integration
+
+@timeout(secs: 180)
+test "external derivations prove two compound domains and replay with no search" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-attached")?
+    let dir = temp.path()
+    defer std.r#test.TempDir.close_quiet(move temp)
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"ordinary\" }\n")?
+    for (stem,name,x) in [("remaining","demo.remaining",0u64),("restricted","restricted.remaining",5)] {
+        let file = "$stem.blood"
+        std.sys.Fs.write_atomic("$dir/$file",std.sys.Fs.read_text("examples/$file")?)?
+        let _ = invoke("blood",dir,["check","."],0)?
+        let dump = invoke(exe,dir,["prove",file.clone(),name.clone(),"--dump-obligations"],0)?.stdout
+        assert dump.contains("// witness (x=$x, y=0)") && !dump.contains("PROVED") && !dump.contains("…")
+        assert dump.contains("(x: Nat, y: Nat, fits_x: Fits(8,x), fits_y: Fits(8,y))")
+        assert dump.contains("fn (r: Nat)") && dump.contains("same(add(add(r,x),y),60)") && dump.contains("Admitted(")
+        let lines = std.text.lines(dump)
+        assert lines[1].starts_with("// subject ")
+        let key = lines[1][11..lines[1].len]
+        assert key.len == 64
+        let entry = "entry_${key[0..32]}"
+        let live = "live_${key[32..64]}"
+        assert dump.contains("theorem $entry(") && dump.contains("theorem $live ->")
+        let source = std.sys.Fs.read_text("examples/$stem.proof")?
+        let text = source.replace("entry_KEY",entry).replace("live_KEY",live)
+        std.sys.Fs.write_atomic("$dir/$stem.proof",text)?
+        let disabled = invoke(exe,dir,["prove",file.clone(),name.clone(),"--budget","0"],2)?
+        assert disabled.stdout.contains("proof search budget exhausted")
+        let fresh = report(exe,dir,["prove",file.clone(),name.clone(),"--proof","$stem.proof",
+            "--budget","0","--cache","cache","--out","$stem.ocp","--dump"],0)?
+        let cost = fresh.get("proof")?
+        assert fresh.get("verdict")?.as_str() == .Some("PROVED") && fresh.get("subject")?.as_str() == .Some(key.clone())
+        assert fresh.get("cached")?.as_bool() == .Some(false) && fresh.get("axioms")?.len() == 0
+        assert cost.get("total")?.as_str() == .Some("65536")
+        for field in ["admitted","excluded"] { assert cost.get(field)?.as_str() == .Some("unavailable") }
+        let cold = report(exe,dir,["replay",file.clone(),name.clone(),"$stem.ocp","--dump"],0)?
+        let hit = report(exe,dir,["prove",file.clone(),name.clone(),"--cache","cache","--budget","0","--dump"],0)?
+        assert hit.get("cached")?.as_bool() == .Some(true)
+        let out = "$stem-copy"
+        std.sys.Fs.make_dir_all("$dir/$out.bir")?
+        let refused = report(exe,dir,["prove",file.clone(),name.clone(),"--cache","cache","--budget","0",
+            "--out","$out.ocp","--emit-bir"],2)?
+        assert refused.get("verdict")?.as_str() == .Some("UNKNOWN")
+        assert !std.sys.Fs.exists("$dir/$out.ocp")? && !std.sys.Fs.exists("$dir/$out.ocs")?
+        std.sys.Fs.remove_tree("$dir/$out.bir")?
+        let copy = report(exe,dir,["prove",file.clone(),name.clone(),"--cache","cache","--budget","0",
+            "--out","$out.ocp","--emit-bir"],0)?
+        assert copy.get("cached")?.as_bool() == .Some(true)
+        let bir = std.sys.Fs.read("$dir/$out.bir")?
+        assert copy.get("bir")?.as_str() == .Some(std.enc.hex_str(std.hash.blake3_derive_key("oath.bir.v1",bir.view_of())))
+        for field in ["proof","goals","subject","verdict"] {
+            assert fresh.get(field)? == cold.get(field)? && fresh.get(field)? == hit.get(field)?
+        }
+        let core = report(exe,dir,["proof","replay","$stem.ocs","$stem.ocp"],0)?
+        assert core.get("verdict")?.as_str() == .Some("REPLAYED")
+        let cached = "$dir/cache/$key"
+        for ext in ["ocs","ocp"] {
+            assert std.sys.Fs.read("$cached.$ext")? == std.sys.Fs.read("$dir/$stem.$ext")?
+        }
+
+        // Even a valid cache entry cannot rescue a missing, incorrect or
+        // incomplete proof, or a valid proof of an unrelated theorem.
+        for bad in [dump, "theorem $entry -> Nat { 0 } theorem $live -> Nat { 1 }",
+                    text.replace("restore(x,k,hx)","refl(x)"), "$text theorem extra -> Nat { 0 }"] {
+            std.sys.Fs.write_atomic("$dir/forged.proof",bad)?
+            let err = report(exe,dir,["prove",file.clone(),name.clone(),"--proof","forged.proof",
+                "--cache","cache","--out","forged.ocp"],2)?
+            assert err.get("verdict")?.as_str() == .Some("UNKNOWN") && err.get("cached")?.as_bool() == .Some(false)
+            assert !std.sys.Fs.exists("$dir/forged.ocp")? && !std.sys.Fs.exists("$dir/forged.ocs")?
+        }
+        let _ = invoke(exe,dir,["prove",file.clone(),name.clone(),"--proof","absent.proof","--cache","cache"],2)?
+
+        // Replace individual proof tables and recompute all checksums.
+        // A fresh kernel check must still fail on each zero-budget hit.
+        let m = oath.core.decode_module(std.sys.Fs.read("$cached.ocs")?.view_of())?
+        let tables = oath.core.decode_proofs(m,std.sys.Fs.read("$cached.ocp")?.view_of())?
+        for slot in [0u64,tables.len()-2,tables.len()-1] {
+            let wrong = tables.clone()
+            wrong[slot] = oath.core.Terms { nodes: [.Const(.Zero)] }
+            std.sys.Fs.write_atomic("$cached.ocp",m.certificate(wrong)?.view_of())?
+            let err = invoke(exe,dir,["prove",file.clone(),name.clone(),"--cache","cache","--budget","0"],2)?
+            assert err.stdout.contains("core rejected declaration")
+        }
+        // Explicit attachment also bypasses a corrupted cache and may
+        // repair it, but only after its own successful source replay.
+        let fixed = report(exe,dir,["prove",file.clone(),name.clone(),"--proof","$stem.proof","--cache","cache"],0)?
+        assert fixed.get("proof")? == cost && fixed.get("cached")?.as_bool() == .Some(false)
+        assert std.sys.Fs.read("$cached.ocp")? == std.sys.Fs.read("$dir/$stem.ocp")?
+    }
+}
+
+@timeout(secs: 120)
+test "no automatic fallback, evidence substitution or ambiguous attachment modes" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-attachment-controls")?
+    let dir = temp.path()
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let source = "namespace p\n@oath fn f(x: u8) -> u8 ensures { r => r == x } { x }\n@oath fn g() {}"
+    std.sys.Fs.write_atomic("$dir/f.blood",source)?
+    let _ = invoke(exe,dir,["prove","f.blood","p.f","--out","f.ocp"],0)?
+    let template = invoke(exe,dir,["prove","f.blood","p.f","--dump-obligations"],0)?.stdout
+    std.sys.Fs.write_atomic("$dir/f.proof",template)?
+    let refused = report(exe,dir,["prove","f.blood","p.f","--proof","f.proof"],2)?
+    assert refused.get("verdict")?.as_str() == .Some("UNKNOWN")
+    let invalid_utf8: Vec<u8> = [255]
+    let large = Vec.filled(262145,32u8)
+    for bytes in [invalid_utf8,large] {
+        std.sys.Fs.write_atomic("$dir/invalid.proof",bytes.view_of())?
+        let out = invoke(exe,dir,["prove","f.blood","p.f","--proof","invalid.proof"],2)?
+        assert out.stdout.contains("UNKNOWN") && out.stdout.contains("attachment")
+    }
+    let _ = invoke(exe,dir,["prove","f.blood","p.f","--out","f.proof"],2)?
+    assert std.sys.Fs.read_text("$dir/f.proof")? == template
+    // Two producers for the same entry. The attached witness reduces
+    // directly at zero; automation uses the admission theorem.
+    let parts = template.split("?")
+    assert parts.len() == 3
+    let entry = "let P = fn(v: Nat) => Holds(same(v,x));
+        let eq = same_refl(x);
+        take_yes(True,P,same(x,x),returned(x),fault,eq,done(True,P,x,refl,eq))"
+    std.sys.Fs.write_atomic("$dir/id.proof","${parts[0]}$entry${parts[1]}pair(refl,refl)${parts[2]}")?
+    let _ = invoke(exe,dir,["prove","f.blood","p.f","--proof","id.proof","--budget","0","--out","id.ocp"],0)?
+    assert std.sys.Fs.read("$dir/f.ocs")? == std.sys.Fs.read("$dir/id.ocs")?
+    assert std.sys.Fs.read("$dir/f.ocp")? != std.sys.Fs.read("$dir/id.ocp")?
+    let invalid: Vec<Vec<str>> = [
+        ["prove","f.blood","--proof","f.proof"],
+        ["prove","f.blood","p.f","--proof","f.proof","--dump-obligations"],
+        ["prove","f.blood","p.f","--dump-obligations","--proof","f.proof"],
+        ["replay","f.blood","p.f","f.ocp","--proof","f.proof"]
+    ]
+    for args in invalid {
+        let out = invoke(exe,dir,args.clone(),2)?
+        assert out.stderr.contains("Blood Oath verification:") && !out.stdout.contains("PROVED")
+    }
+    std.sys.Fs.write_atomic("$dir/f.blood",source.replace("r == x","r <= x"))?
+    let changed = invoke(exe,dir,["replay","f.blood","p.f","f.ocp"],2)?
+    assert changed.stdout.contains("does not match reconstructed statements")
+    let good = std.sys.Fs.read_text("examples/remaining.blood")?
+    std.sys.Fs.write_atomic("$dir/f.blood",good.replace("requires x","requires x > 60 && x"))?
+    let empty = invoke(exe,dir,["prove","f.blood","demo.remaining","--out","empty.ocp","--emit-bir"],2)?
+    assert empty.stdout.contains("UNKNOWN") && empty.stdout.contains("witness") && !std.sys.Fs.exists("$dir/empty.ocp")?
+    assert !std.sys.Fs.exists("$dir/empty.bir")?
+    std.sys.Fs.write_atomic("$dir/f.blood",good.replace("(60 - x) - y","60 - x"))?
+    let no_search = invoke(exe,dir,["prove","f.blood","demo.remaining","--proof","f.proof"],2)?
+    assert no_search.stdout.contains("UNKNOWN") && !no_search.stdout.contains("REFUTED")
+    let bug = report(exe,dir,["prove","f.blood","demo.remaining","--out","bug.ocv"],1)?
+    let rejected = report(exe,dir,["prove","f.blood","demo.remaining","--emit-bir","--out","bad.ocp"],1)?
+    assert rejected.get("verdict")?.as_str() == .Some("REFUTED") && !std.sys.Fs.exists("$dir/bad.bir")?
+    let example = bug.get("counterexample")?
+    assert example.get("trap")?.as_str() == .Some("ensures_violation")
+    assert example.get("input")?.at(0)?.get("value")?.as_u64() == .Some(0)
+    assert example.get("input")?.at(1)?.get("value")?.as_u64() == .Some(1)
+    let replayed = report(exe,dir,["replay","f.blood","demo.remaining","bug.ocv"],1)?
+    assert replayed.get("counterexample")? == example
+}

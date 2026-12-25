@@ -1,19 +1,21 @@
 # Blood Oath design
 
-[Blood Oath](README.md) 0.2.3 checks both mathematical `.proof` specifications and contracts derived from linked Blood programs with `oath.core`. This document distinguishes the [current implementation](docs/PROGRESS.md) from the long-term design for dependent types in Blood programs and verified compilation.
+[Blood Oath](README.md) checks mathematical `.proof` modules and linked Blood programs with `oath.core`. This document distinguishes the [current implementation](docs/BRIDGE.md) from the long-term design for dependent types in Blood programs and verified compilation.
 
 | Commands | Consumer supplies | Current guarantee |
 |---|---|---|
-| `proof check`, `proof certify`, `proof replay` | Mathematical definitions and statements, from source or an exported specification on replay | `oath.core` checks every declaration of a pure dependent module. Universally quantified inputs have no machine-size bound. |
-| `prove`, `replay` | A Blood package, selected function and ordinary contracts | The consumer reconstructs an ordered module from linked BIR. `oath.core` checks every declaration. Blood's evaluator must also agree on a concrete normal return. |
+| `proof check`, `proof certify`, `proof replay` | Mathematical definitions and statements, from source or an exported specification on replay | `oath.core` checks every declaration in an ordered module or, with `--dag`, a graph of modules. Universally quantified inputs have no machine-size bound. |
+| `prove`, `replay` | A Blood package, selected function and ordinary contracts | The consumer reconstructs an ordered module from source clauses and linked BIR. `oath.core` checks every declaration. Blood's evaluator must also agree on a concrete normal return. |
+| `prove`, `replay` with `--frozen` | A Blood function, [manifest and specification](docs/FROZEN.md), and an independently approved Claim digest | The consumer reconstructs the specification and linked obligations. `oath.core` checks the whole graph. Success requires normal return with the specified value on the approved domain and a concrete admission witness. |
+| `equiv` | Two Blood functions, their manifests and a single approved Claim digest | The consumer checks both implementations, both admissions and a [pointwise equality theorem](docs/FROZEN.md#check-a-substitution) in one graph. |
 
-The [Lean project](lean/README.md) certifies the calculus and a separate checking algorithm. The source-to-BIR translation and compiled native code remain outside that proof.
+The [Lean project](lean/README.md) certifies the calculus and a separate checking algorithm. For eight [programs](lean/README.md#scalar-bir-adequacy) it also derives execution properties directly from serialized BIR and the checked certificates, including substitution of a loop by a straight-line expression and agreement between two recursive implementations. Source lowering and compiled native code remain outside those proofs.
 
 ## Extending Blood
 
-**Every valid Blood program should remain valid unchanged.** New forms such as `@oath` and types indexed by values would make Blood Oath a strict superset. The implementation should extend Blood's compiler and tools directly, building on its type checker, ownership rules, standard library, and [package format](https://github.com/anomalyco/blood/blob/v0.0.22/docs/guide/packages.md).
+**Every valid Blood program should remain valid unchanged.** Blood Oath 0.3.3 embeds [Blood 0.0.23](https://github.com/anomalyco/blood/tree/v0.0.23) with a [49-line patch](integration/blood-0.0.23.patch). The patch exposes the ordinary driver and recognizes a bare `@oath` on functions. Naming a function explicitly lets a project use the same source with stock Blood. Dependent types currently live in separate `.proof` files.
 
-Blood is evolving rapidly. This version pins [Blood 0.0.22](https://github.com/anomalyco/blood/tree/v0.0.22) so that results refer to a specific compiler and set of semantics. Each supported revision should have tests that exercise existing Blood packages unchanged, including code that uses identifiers the extension might otherwise reserve.
+The [compatibility tests](integration/cli_tests.blood) exercise ordinary packages with both compilers, including Blood's unmodified core tests and dot calls whose visibility changes with the [package dependencies](https://github.com/anomalyco/blood/blob/v0.0.23/docs/guide/packages.md). Verification respects the target's toolchain pin and the compiler's namespace rules for external packages.
 
 ### Program validity and verification policy
 
@@ -31,11 +33,16 @@ An ordinary Blood function can still run when verification returns `Unknown`. Co
 | Verified caller → verified function | Prove the callee's preconditions at the call site. Use its proved guarantees only under the assumptions recorded with its proof. |
 | Verified caller → ordinary function | Check the callee transitively or reuse matching evidence. A runtime contract alone cannot establish that the call terminates without trapping. Report `Unknown` if the obligation remains unresolved. |
 
+Today the verifier follows the linked bodies of ordinary direct calls. For
+one self-recursive function it constructs a separate [recursion obligation](docs/BRIDGE.md#direct-recursion).
+`equiv` compares two entries on their shared domain. Reusing an independently
+verified callee inside a caller remains a separate goal.
+
 ## Agent-first verification
 
 An agent should be able to write a contract, implement the function, and prove that it meets the contract. Blood's compiler should expose each proof obligation in a machine-readable form, including the goal, the assumptions in scope, and the source expression or contract clause that generated it.
 
-For example, `lo + hi` in [the first midpoint implementation](README.md#fix-the-arithmetic) generates a goal: show that the mathematical sum is at most `255`, given two `u8` values with `lo < hi`. A refutation should point to the addition and give concrete inputs the agent can replay. If proof search times out, the compiler should return the open goal and report the timeout.
+For example, `lo + hi` in [the first midpoint implementation](README.md#a-midpoint-for-binary-search) generates a goal: show that the mathematical sum is at most `255`, given two `u8` values with `lo < hi`. A refutation should point to the addition and give concrete inputs the agent can replay. If proof search times out, the compiler should return the open goal and report the timeout.
 
 ### Proofs and specifications
 
@@ -47,15 +54,17 @@ Users should be able to rely on a proved contract even if the proof author made 
 
 The checker establishes the claim the program states. Whether that claim captures the intended behavior is a question for whoever relies on it.
 
+For a named function, `--dump-obligations` prints the complete theorem signatures. [Attached `.proof` files](docs/PROOFS.md#attaching-a-proof-to-a-blood-function) and automatic tactics can supply derivations for those slots. The consumer owns the definitions, domain, result predicate and concrete witness. [Exact counts](docs/BRIDGE.md#admission-and-counts) are optional.
+
 When an agent revises a function, the verification report should separate changes to the contract and its dependencies from edits to the implementation and proof. Where possible, show which previously permitted inputs the new contract excludes. For example, [narrowing the midpoint precondition](README.md#which-inputs-does-the-proof-cover) excludes 32,385 pairs, including `(200, 250)`. A valid proof now covers only the remaining 255 pairs.
 
 ### Reproducible evidence
 
 An agent or automated prover can submit a proof certificate containing evidence for the obligations. A deterministic checker must validate it without repeating proof search or calling an AI model. A counterexample must replay against the same program and contract.
 
-Each linked result [identifies](oath/link.blood) the selected program, contract and referenced definitions, compiler image and library, verification model and assumptions. `--version --json` exposes the two pinned OCS digests, checker and evidence format. OCS contains the claims and transparent definitions; OCP carries the opaque proofs. A concrete violation uses a separate negative-only OCV file.
+Each linked result [identifies](oath/link.blood) the selected program, contract and referenced definitions, compiler image and library, verification model and assumptions. `--version --json` exposes the five pinned OCS digests and checker. OCS contains the claims and transparent definitions; OCP carries the opaque proofs. OGS and OGP group these records into graphs. A concrete violation uses a separate negative-only OCV file.
 
-Those inputs key a content-addressed proof cache. An unrelated edit can leave reusable evidence intact. A changed callee, imported predicate or arithmetic model invalidates dependent results. [Fresh, cached and explicitly replayed proofs](oath/main.blood) all pass through [the same check](oath/replay.blood). The verifier compares the entire reconstructed OCS and checks the proof stream from scratch. No checked prefix or positive Boolean verdict can be supplied by a producer.
+Those inputs key a content-addressed proof cache. An unrelated edit can leave reusable evidence intact. A changed callee, imported predicate or arithmetic model invalidates dependent results. [Fresh, cached and explicitly replayed proofs](oath/main.blood) all pass through the same checks for their mode. The verifier compares the [whole contract OCS](oath/replay.blood) or [frozen prefix and root](oath/frozen_replay.blood) and checks every proof from scratch. No checked prefix or positive Boolean verdict can be supplied by a producer.
 
 ## Dependent core
 
@@ -68,7 +77,7 @@ The core design needs to account for:
 - Structural and well-founded recursion for total logical computation.
 - Erasure of computationally irrelevant proofs, with a justification that erasure preserves observable behavior.
 
-The [current rules](kernel/RULES.md#closed-dependent-terms) use a small intensional calculus. The [vector example](README.md#types-that-depend-on-values) checks that appending vectors of lengths `n` and `m` produces a vector of length `n + m`, then separately proves ordered traversal. The [source guide](docs/PROOFS.md) covers the pure mathematical language.
+The [current rules](kernel/RULES.md#closed-dependent-terms) use a small intensional calculus. The [vector example](math/foundations.proof) checks that appending vectors of lengths `n` and `m` produces a vector of length `n + m`, then separately proves ordered traversal. The [source guide](docs/PROOFS.md) covers the pure mathematical language.
 
 ### Mathematical source and evidence
 
@@ -87,17 +96,18 @@ may mention an earlier theorem, but conversion cannot inspect that theorem's
 body. A semicolon in a replay specification requires a proof in the matching
 slot; it cannot introduce an assumption. There is no axiom allowlist.
 
-Every `oath.core.check_module` starts over with the fixed signature and an
-empty prefix. Interning structurally equal syntax during export saves space.
-It confers no typing information: two uses of the same de Bruijn variable
-under different binders can have different types. The kernel checks each
-use in context. Conversion reduces weak heads and descends as required.
+Both `oath.core.check_module` and `oath.core.check_graph` start over with
+the fixed signature and an empty prefix. Interning structurally equal syntax
+during export saves space. It confers no typing information: two uses of
+the same de Bruijn variable under different binders can have different
+types. The kernel checks each use in context. Conversion reduces weak
+heads and descends as required.
 Deterministic work limits can refuse a valid proof. A failed check is
 insufficient evidence for a claim or its negation.
 
 ### Scaling proof checking
 
-In 0.2.3 the checker collects consecutive arguments to a function and
+Since 0.2.3 the checker collects consecutive arguments to a function and
 [substitutes them together](kernel/RULES.md#simultaneous-substitution).
 For example, checking `f(A,x,p)` still checks `A`, then `x` at the
 domain determined by `A`, then `p` at the domain determined by `A,x`.
@@ -107,13 +117,66 @@ conversion the same operation contracts consecutive lambdas. The
 display of goals reduces lambdas while keeping global names readable.
 No context, substitution or conversion result survives into replay.
 
-The next scaling problem is the [aggregate node limit](docs/BENCHMARKS.md#failure-boundaries).
-Today each exported module includes the entire import closure. A future
-milestone could split the closure into checked modules. The consumer would
-still select the claims and dependencies, and each replay would check the
-whole required closure from the fixed signature. A supplied prefix or a
-digest alone cannot establish that its proofs are valid. Factoring repeated
-Boolean proof terms in the optional producer is another separate experiment.
+The standalone format counts the entire import closure toward its limit
+of 32,768 nodes. [Modular replay](docs/PROOFS.md#modular-imports) keeps the same
+limit per file. For example, `unsigned` imports `capacity` and `halves`,
+which both import `order`. Each branch can be elaborated independently.
+The [graph checker](kernel/core/graph.blood) checks `order` once and
+translates each branch's global references into a common environment.
+Only the declared dependencies and earlier local declarations are
+visible. Two modules can number shared dependencies in opposite orders.
+The [relocation proof](lean/Oath/Relocation.lean) permits these permutations.
+
+The consumer selects the ordered dependency graph, statements and
+transparent definitions in [OGS1](kernel/RULES.md#graph-framing). OGP1
+supplies one proof stream per module. The combined library uses 33,502
+nodes across 27 modules. Splitting declarations across files leaves the
+size limit on an individual table unchanged. Repeated conversion can
+still exhaust checking fuel and retained definitions share one arena.
+
+**Graph identity and Claim identity.** An OGS1 digest identifies the
+whole graph, including auxiliary declarations. Adding a private lemma
+changes that digest. Replacing a valid opaque witness preserves it.
+This matters even for data: if one module proves `witness : Nat` and a
+second defines `S(n) = witness`, either `0` or `1` can inhabit the first
+slot. Conversion can unfold `S(5)` to `witness` but cannot inspect the
+witness. [The test](proof/import_tests.blood) checks both replacements
+and rejects both attempted numeral reductions. Opacity alone gives no
+computational irrelevance or justification for erasure.
+
+In [frozen mode](docs/FROZEN.md#what-identifies-the-result) the consumer
+therefore approves a separate **Claim** digest. It covers the interface,
+interpretation, model, observation requirements and the transitive closure
+of the domain and result definitions. The [closure check](oath/claim.blood)
+visits types and bodies and requires transparent definitions all the way
+to the fixed primitives. Proofs may use checked opaque theorems.
+
+The **Implementation** digest binds the selected entry and its reachable
+code to the compiler, store and execution configuration. The root labels
+bind both identities. Changing a proof, a private lemma set or a positive
+admission witness can change **Evidence** without changing either Claim
+or Implementation. An independently supplied `--expect-claim` prevents
+a producer from gaining approval by regenerating a valid certificate for
+a smaller domain. Raw graph replay alone establishes only the selected
+mathematics.
+
+**Substitution.** For a functional specification, the two equalities
+`left(x) = S(x)` and `right(x) = S(x)` imply `left(x) = right(x)`.
+The [implementation](oath/equiv.blood) reconstructs that conclusion under
+`Holds(D(x))` with separate witnesses for termination and both normal
+returns. The [proof](math/loops.proof) uses symmetry and transitivity.
+The [graph union](proof/compose.blood) shares imports by identity, keeping
+each module's own slot numbering. A distinct ordered subject binds the
+Claim and both Implementations. Replaying a different pair requires a
+fresh comparison against the newly linked bodies.
+
+**Large arithmetic.** [Compact naturals](docs/PROOFS.md#large-naturals)
+use transparent doubling and successor. A proof producer can compute a
+product with machine arithmetic, but the result needs a term built from
+digit lemmas. Similarly, [Euclidean uniqueness](math/euclidean.proof)
+identifies an exact quotient symbolically from a product equality. This
+lets the checker verify a [million-term sum](math/compute.proof) without
+any new reduction rule or machine-integer primitive.
 
 ### Universe levels
 
@@ -128,13 +191,13 @@ together.
 
 Ordinary Blood programs can loop, mutate state, perform I/O, and fail. The kernel must be able to compare types without running an arbitrary Blood program. A diverging computation cannot serve as a proof of an arbitrary proposition. Reasoning about such a computation requires a model of its behavior.
 
-Blood's [typed effects](https://github.com/anomalyco/blood/blob/v0.0.22/docs/guide/effects.md) and [linear resources](https://github.com/anomalyco/blood/blob/v0.0.22/docs/guide/ownership.md#linear-types) give that model a starting point. For an upload function, `needs { std.sys.Fs }` identifies the service. A proof about permitted writes also needs a specification of the filesystem operations and the authority attached to each path.
+Blood's [typed effects](https://github.com/anomalyco/blood/blob/v0.0.23/docs/guide/effects.md) and [linear resources](https://github.com/anomalyco/blood/blob/v0.0.23/docs/guide/ownership.md#linear-types) give that model a starting point. For an upload function, `needs { std.sys.Fs }` identifies the service. A proof about permitted writes also needs a specification of the filesystem operations and the authority attached to each path.
 
-A cleanup proof must distinguish normal returns, declared failures, and traps. Blood runs `defer` on structured exits, but [traps skip it](https://github.com/anomalyco/blood/blob/v0.0.22/docs/guide/effects.md#defer-and-errdefer). A proof about a file's state must also respect ownership: reasoning about a handle twice cannot grant permission to close it twice.
+A cleanup proof must distinguish normal returns, declared failures, and traps. Blood runs `defer` on structured exits, but [traps skip it](https://github.com/anomalyco/blood/blob/v0.0.23/docs/guide/effects.md#defer-and-errdefer). A proof about a file's state must also respect ownership: reasoning about a handle twice cannot grant permission to close it twice.
 
 ## Checking Blood contracts
 
-The [linked fragment](docs/BRIDGE.md) covers pure scalar programs with at most 64 total input bits, acyclic direct calls and a restricted first-true scan. Compiler-inferred `NoWrap`, `NonZero` and `.Proved` bounds facts produce obligations in the execution model. Each guard must hold on the paths reaching it. The model includes explicit rules for unsigned wrapping addition and subtraction. Unsupported operations are refused.
+The [linked fragment](docs/BRIDGE.md) covers pure scalar programs with at most 64 total input bits and acyclic direct calls. A program may also use one structured scalar loop, a restricted first-true scan or [one directly recursive function](docs/BRIDGE.md#direct-recursion). The recursive function can return an integer or an ordered pair of nonnegative `i64` values. Compiler-inferred `NoWrap`, `NonZero` and `.Proved` bounds facts produce obligations in the execution model. Each guard must hold on the paths reaching it. The model includes explicit rules for unsigned wrapping addition and subtraction. Unsupported operations are refused.
 
 Extract the contract and Blood intermediate representation (BIR) from the same compiler build. Generate obligations for **total correctness**:
 
@@ -145,9 +208,25 @@ Extract the contract and Blood intermediate representation (BIR) from the same c
 
 The model also requires exact agreement between claimed admission and normal return, and between its complement and entry exclusion. A separate theorem supplies a concrete admitted input. The [narrower midpoint contract](README.md#which-inputs-does-the-proof-cover) passes that check because it admits 255 pairs. For the two published midpoints an independent policy requires **every** `lo < hi` pair and the exact floor average. For a scan it requires the first true position, with the length as sentinel.
 
+For a [scalar loop](docs/BRIDGE.md#scalar-loops), the consumer derives the
+header, state and step from the linked control flow. The obligation asks
+for some finite number of visits that suffices to return normally. Running
+out of visits faults. This lets two authors choose different invariants
+and termination measures while proving identical statements. The
+[induction rule](math/loops.proof) requires a strictly smaller measure
+and a preserved invariant at each use of the continuation.
+
 For the [bounded scan](docs/BRIDGE.md#one-bounded-loop), the consumer checks a fixed preheader, preserves an immutable array and a cursor and requires a newly defined value for any other register or slot read in a visit. The reconstructed step must preserve the invariant and decrease the measure on each continuation. The [induction proof](math/iteration.proof) treats exhaustion as a fault. This rule introduces no general recursion in the logic.
 
-Blood [lowers a failed postcondition to a trap](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/check/contracts/requires.blood#L626-L727). Consider:
+For direct recursion, [the library](math/recursion.proof) asks for a finite
+call depth for each input. A proof can establish that bound by showing that
+a natural number decreases on every recursive call. In [bisect](examples/frozen/bisect.blood),
+both halves are smaller than the original argument. The two calls can use
+the same smaller depth, and the proof must justify adding the two results.
+This proves termination in the model without imposing a fixed recursion
+limit on all inputs.
+
+Blood [lowers a failed postcondition to a trap](https://github.com/anomalyco/blood/blob/v0.0.23/compiler/check/contracts/requires.blood#L614-L710). Consider:
 
 ```blood
 fn broken() -> u8
@@ -159,44 +238,79 @@ fn broken() -> u8
 
 `broken()` computes `0`, then hits `ensures_violation`. A checker that considered only successful returns could accept it because there are none. Replaying `broken()` demonstrates the violation.
 
+### Frozen specifications
+
+A stock Blood function can be correct on an externally defined domain
+even when it has no `requires` clauses. The consumer reconstructs
+`OnDomain(D(x), fn(r) => r == S(x), run(x))` for all mathematical
+inputs. `run` includes representation checks and every reachable
+arithmetic and contract guard. [OnDomain](math/machine.proof) requires
+normal return with exactly that value for every input satisfying `D`.
+For a scalar loop, [Terminates](math/loops.proof) additionally packages
+a sufficient visit count for each such input. The separate admission
+theorem and evaluator check still rule out an empty domain. No behavior
+is prescribed outside it.
+
+Using a function `S` makes a single wrong result decisive. A
+[pointwise proof](kernel/RULES.md#frozen-counterexamples) establishes that
+the input belongs to the domain and the expected value equals `S(x)`.
+The evaluator must then reproduce a distinct normal result. Two
+implementations disagreeing without this evidence cannot identify the
+incorrect one. For a trap, the domain proof alone supplies the mathematical
+premise; the verifier separately confirms the trap.
+
 ### Verdicts
 
 - **Proved:** the checker accepts evidence for all obligations under the listed assumptions.
-- **Refuted:** a replay demonstrates a violation. For a body failure, the input must satisfy all preconditions. For a trap inside a precondition, the replay must show how evaluation reached that clause.
+- **Refuted:** a replay demonstrates a violation. For a body failure, the input must satisfy all entry preconditions. For a trap inside a precondition, the replay must show how evaluation reached that clause. Frozen refutations additionally require the pointwise evidence above.
 - **Unknown:** the verifier has neither an accepted proof nor a replayable violation. Report missing evidence, unsupported operations, or exhausted budgets explicitly.
 
-A false precondition excludes an input. An error evaluating that precondition cannot silently exclude it. Contradictory preconditions block `Proved`. A rejected certificate alone says nothing about whether the implementation is correct. `Refuted` requires evaluator agreement on the precise trap, function and site. A false inferred fact or a witness that exhausts the 100,000-step evaluator budget remains inconclusive.
+In contract mode a false entry precondition excludes an input. An error evaluating that precondition cannot silently exclude it. In frozen mode a failed entry requirement on an in-domain input violates the obligation to return normally. A rejected certificate alone says nothing about whether the implementation is correct. Trap refutations require evaluator agreement on the precise trap, function and site. A false inferred fact or a witness that exhausts the 100,000-step evaluator budget remains inconclusive.
 
 ## Trust boundaries
 
 The proof author and proof search tools are outside the trusted base. Users still need to review the contracts and the specifications they reference. Both checks rely on correct execution of the checker itself, including the compiler, runtime and standard library it uses.
 
-**Formal certification.** [Lean](lean/README.md) proves preservation, consistency under ordered extension and sound acceptance for its functional checker. Opaque witnesses establish semantic validity while staying unavailable to conversion. For ten decoded modules, including both midpoints and the scan, Lean's kernel also reduces the checks on literal tables. An independent Rust kernel checks the exported theorem closures. The formal results do not establish that Blood's arena implementation, the bytes-to-terms mapping or either compiled executable implements those proofs correctly.
+**Formal certification.** [Lean](lean/README.md) proves preservation, consistency under ordered extension and sound acceptance for its module and graph checkers. Opaque witnesses establish semantic validity while staying unavailable to conversion. Lean's kernel checks literal tables for 13 standalone modules, including both midpoints, the scan, `countdown` and `recede`, plus the `unsigned` graph and all six linked graphs. The independent Rust kernel `nanoda` checks the exported theorem closures. File identification, certificate decoding, Blood's arena implementation and the compiled executables remain separate obligations.
 
 **Mathematical replay.** For an independently supplied `.ocs`, review the
 [fixed signature](kernel/core/signature.blood), [typing](kernel/core/check.blood),
 [conversion](kernel/core/convert.blood), [prefix management](kernel/core/module.blood)
-and [binary decoding](kernel/core/certificate.blood). The evidence producer
+and [binary decoding](kernel/core/certificate.blood). For an `.ogs`, also
+review [graph decoding](proof/graph.blood) and the [dependency and slot
+rules](kernel/RULES.md#checked-imports). The evidence producer
 can be wrong or malicious. A digest or cache entry never grants a judgment.
 When relying on a statement written in `.proof`, also check how imports,
 parsing and elaboration map the intended statement to its core representation.
 An error there could direct a correct proof to the wrong question. Standalone
 replay bypasses the mathematical frontend and the Blood compiler's BIR model.
 
-**Linked verification.** The consumer must confirm that a certificate matches the function body, contract, compiler, model and assumptions, then check every generated obligation. The resulting claim concerns the extracted BIR. It relies on faithful lowering, source clause alignment, the guarded unsigned natural-number model, correct treatment of arrays and ownership, a sound checker and a build that acts on its result.
+**Linked verification.** The consumer must confirm that a certificate matches the function body, approved specification or contract, compiler, model and assumptions, then check every generated obligation. The resulting claim concerns the extracted BIR. It relies on faithful lowering, source clause alignment, the guarded representation of unsigned words and nonnegative `i64`, correct treatment of arrays and ownership, a sound checker and a build that acts on its result.
 
-This includes trusting the proof obligation generator to cover every reachable path. If it skips a branch that traps, every proof it requests could still be valid. The verifier is not a sandbox for running hostile Blood packages or build scripts.
+The Blood CLI relies on its [translator](oath/trace.blood) to cover every reachable path. If it skips a branch that traps, every proof it requests could still be valid. The verifier is not a sandbox for running hostile Blood packages or build scripts.
 
-The [current bridge](docs/BRIDGE.md) reconstructs the obligations and checks every intermediate bound at the program point where it matters. To remove the translation assumption, a future checker would use a formal semantics of BIR to establish coverage and agreement with each step of the linked program.
+**Independent scalar check.** The [Lean bridge](lean/README.md#scalar-bir-adequacy) takes BIR v31 octets, checked tables and a consumer-selected specification. It reconstructs the run from the decoded instructions, checks the expanded definitions and both theorem statements, and proves that the run agrees with a deterministic machine. The proofs for [`remaining`, `midpoint_u32` and frozen `double`](lean/ScalarReplay.lean) and for the [`countdown` and `repeated` loops](lean/LoopSemantics.lean) require no assumption about the Blood translator. [Fault injections](docs/BRIDGE.md#translator-faults) exercise this distinction with fresh, well-typed proofs.
+
+For a [structured loop](lean/README.md#structured-loops-and-substitution), Lean reconstructs the header, live state and simultaneous transfers. It recovers a finite number of visits from the mathematical proof. Induction on this number yields a finite machine execution; the transition relation itself has no fuel. For `equiv`, Lean checks both implementations and admissions in one graph and uses the final equality to obtain two normal executions with the same result. It does not assume the implementations take the same number of steps.
+
+For [direct calls and recursion](lean/README.md#direct-calls-and-recursion),
+the Lean machine saves the caller's frame and destination, then resumes it
+with a word or an ordered pair. [Execution proofs](lean/CallSemantics.lean)
+cover the `recede` contract and the `bisect` and `split` implementations
+of doubling. The independent comparison checks which field `split` reads
+and which values survive the two calls in `bisect`.
+
+The diagram shows the separate inputs to that check. The operational semantics define the scalar model under review. Agreement with Blood's implementation of v31, selection of the intended source and specification, and support for other BIR fragments remain open. The ordinary `prove` and `replay` commands run without Lean.
 
 ```mermaid
 flowchart TD
-    accTitle: Long-term design for checking a proof
-    accDescr: The checker receives the original BIR and contract directly, along with the proof certificate and formal BIR semantics.
-    S[Blood source] -->|Pinned compiler| B[Extracted BIR and contract]
+    accTitle: Independent scalar proof validation
+    accDescr: The checker receives the serialized BIR, the consumer's specification, the proof certificate and the formal BIR semantics.
+    S[Blood source] -->|Pinned compiler| B[Serialized BIR]
     B -->|Verification engine| C[Proof certificate]
     B --> K[Independent checker]
     C --> K
+    D[Consumer specification] --> K
     M[Formal BIR semantics] --> K
     K -->|Accepts| V[Proved]
 ```
@@ -216,7 +330,7 @@ The long-term goal includes verifying Blood's self-hosted compiler. A proof abou
 
 A proof of `midpoint` alone leaves its callers unchecked. A whole-program verdict would require evidence for `main` and all reachable code, including dependencies and the standard library. An ordinary build without proofs carries only Blood's existing guarantees.
 
-The compiler should derive routine safety proofs from Blood's ownership checks. The kernel must check that evidence, including proofs for operations that require [`std.Unsafe`](https://github.com/anomalyco/blood/blob/v0.0.22/docs/guide/ffi.md#imports-extern-service).
+The compiler should derive routine safety proofs from Blood's ownership checks. The kernel must check that evidence, including proofs for operations that require [`std.Unsafe`](https://github.com/anomalyco/blood/blob/v0.0.23/docs/guide/ffi.md#imports-extern-service).
 
 Given a correct trusted base and the stated machine and runtime assumptions, the goal for a verified executable is:
 
@@ -226,7 +340,7 @@ Given a correct trusted base and the stated machine and runtime assumptions, the
 
 Resource exhaustion can still abort a run, including at a call that runs out of stack. A verdict alone gives no bounds on time or memory use and no protection against side channels. A proof about I/O describes the requests and responses in the model. For example, a successful write need not mean the bytes survived a power failure.
 
-If a program relies on an unverified [foreign function](https://github.com/anomalyco/blood/blob/v0.0.22/docs/guide/ffi.md), its contract becomes an explicit axiom. The verdict must list that assumption and stop at BIR. The linked foreign implementation and its interaction with the executable remain outside the proof.
+The verifier currently refuses unverified [foreign functions](https://github.com/anomalyco/blood/blob/v0.0.23/docs/guide/ffi.md). Allowing a foreign contract as an explicit assumption would require a separate trust policy. Such a verdict would have to list the assumption and stop at BIR. The linked foreign implementation and its interaction with the executable would remain outside the proof.
 
 ## First milestones
 
@@ -238,7 +352,11 @@ The same calculus supports both a fixed-width midpoint and proofs about families
 - [x] Check a length-indexed `append` independently of the tool that generated its proof. Reject an incorrect length claim.
 - [x] Demonstrate that replay needs no agent or proof search and that unrestricted Blood recursion cannot enter type checking as logical computation.
 - [x] Check [stable sorting, binary search and indexed lookup](docs/PROOFS.md#following-the-sorting-proof) over arbitrary finite lists.
+- [x] Combine independently numbered libraries using [checked imports](kernel/RULES.md#checked-imports) with shared dependencies and scoped global references.
 - [x] Certify the calculus and positive checking algorithm in Lean and test independent replay of every packaged pair.
+- [x] Derive [execution theorems](lean/README.md#scalar-bir-adequacy) from eight serialized BIR programs and their checked proofs.
+- [x] Check [a scalar loop and a straight-line replacement](docs/FROZEN.md#check-a-substitution) against the same frozen function and replay the equality proof.
+- [x] Prove [two recursive implementations](docs/FROZEN.md#prove-a-recursive-function) equivalent, including sibling calls and tuple projection.
 
 ### Midpoint verification
 
@@ -267,8 +385,9 @@ Returning `lo` gives the exact midpoint only for the 255 intervals containing a 
 - [x] Refute the safe midpoint implementation if its postcondition overflows while computing `(lo + hi) / 2` in `u8`.
 - [x] Reject a certificate for a different function body or a weaker contract, such as a range-only proof when the exact midpoint is required.
 - [x] Reject corrupted certificates and certificates missing a required proof.
+- [x] Independently reject [valid proofs of incorrectly translated runs](docs/BRIDGE.md#translator-faults) after omitting an arithmetic guard, reversing a branch, carrying a stale loop variable or reading the wrong field of a recursive result.
 - [x] Reject proofs with holes and all attempts to introduce user axioms.
-- [x] Require a normal-return witness. For `lo < hi && hi <= lo` report [possible vacuity](oath/model_tests.blood#L80-L88) and return `Unknown`. Failure to find a witness alone cannot establish that the domain is empty.
+- [x] Require a normal-return witness. For `lo < hi && hi <= lo` report [possible vacuity](oath/model_tests.blood#L87-L90) and return `Unknown`. Failure to find a witness alone cannot establish that the domain is empty.
 - [x] Return `Unknown` for unsupported operations and exhausted proof budgets. Keep all required targets in the report.
 
 If future releases allow external axioms, a dependency using one must require

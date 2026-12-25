@@ -24,9 +24,9 @@ struct Goals {
 // graph supports a stronger theorem for every w >= 2. At the concrete
 // instance keep the doubled width symbolic as add(w,w).
 @derive(Copy)
-priv struct Widths { narrow: u64, w: u32, double: u32 }
+struct Widths { narrow: u64, w: u32, double: u32 }
 
-priv fn Widths.term(ws: Widths, mut g: Tree, width: u64) -> u32 {
+fn Widths.term(ws: Widths, mut g: Tree, width: u64) -> u32 {
     if ws.narrow != 0 && width == ws.narrow { return ws.w }
     if ws.narrow != 0 && width == 2*ws.narrow { return ws.double }
     g.num(width)
@@ -47,13 +47,14 @@ priv fn operation(mut g: Tree, t: Trace, ws: Widths, ids: Vec<u32>, op: compiler
             if op is .Ne { g.call("neg",[eq]) } else { eq }
         }
         .IntAddChecked | .IntAddNoWrap => g.call("add",[a,b])
+        .IntMulChecked | .IntMulNoWrap => g.call("mul",[a,b])
         .IntSubChecked | .IntSubNoWrap => g.call("sub",[a,b])
         .IntAddWrap | .IntSubWrap => {
             let w = ws.term(mut g,t.values[x].width)
             g.call(if op is .IntAddWrap { "wrap_add" } else { "wrap_sub" },[w,a,b])
         }
         .IntDivChecked | .IntDivNonZero => {
-            if t.values[y].expr is .Literal(2) { g.call("right_size",[a]) }
+            if !t.values[y].signed && t.values[y].expr is .Literal(2) { g.call("right_size",[a]) }
             else { g.call("quotient",[a,b]) }
         }
         .IntRemChecked | .IntRemNonZero => g.call("remainder",[a,b])
@@ -69,12 +70,18 @@ priv fn guard_term(mut g: Tree, t: Trace, ws: Widths, ids: Vec<u32>, i: u64) -> 
     }
     let .Binary { op, x, y } = v.expr else { fail Problem { why: "missing arithmetic operation" } }
     match op {
-        .IntAddChecked | .IntAddNoWrap => {
+        .IntAddChecked | .IntAddNoWrap | .IntMulChecked | .IntMulNoWrap => {
+            if v.signed { return g.call("I64NatBool",[ids[i]]) }
             let w = ws.term(mut g,v.width)
             let bound = g.call("capacity",[w])
             g.call("le",[ids[i],bound])
         }
-        .IntSubChecked | .IntSubNoWrap => g.call("le",[ids[y],ids[x]])
+        .IntSubChecked | .IntSubNoWrap => {
+            let order = g.call("le",[ids[y],ids[x]])
+            if !v.signed { return order }
+            let fits = g.call("I64NatBool",[ids[i]])
+            g.call("both",[order,fits])
+        }
         .IntDivChecked | .IntDivNonZero | .IntRemChecked | .IntRemNonZero => {
             let zero = g.num(0)
             g.call("lt",[zero,ids[y]])
@@ -83,12 +90,19 @@ priv fn guard_term(mut g: Tree, t: Trace, ws: Widths, ids: Vec<u32>, i: u64) -> 
     }
 }
 
-priv fn execution(mut g: Tree, t: Trace, ws: Widths, xs: Vec<u32>) -> u32 fails { Problem } {
+priv fn execution(mut g: Tree, t: Trace, ws: Widths, xs: Vec<u32>, depth: u64 = 0, frozen: bool = false)
+    -> u32 fails { Problem } {
+    let loop_vars = loop_terms(mut g,t,depth)
+    let rec = rec_terms(mut g,t,depth)
     let ids = xs.clone()
     for i in t.inputs..t.values.len() {
         let v = t.values[i]
         let id = match v.expr {
             .Input => fail Problem { why: "unexpected input expression" }
+            .Formal => g.var(depth+1)
+            .Bound(result) => rec.bound(mut g,result)
+            .Tuple { first, second } => g.tuple(ids[first],ids[second])
+            .Carried(index) => loop_vars.fields[index]
             // scan_step binds xs, i and the continuation at levels 0,1,2.
             .Cursor => g.var(1)
             .Read(index) => { let array = g.var(0); g.app(array,ids[index]) }
@@ -100,31 +114,45 @@ priv fn execution(mut g: Tree, t: Trace, ws: Widths, xs: Vec<u32>) -> u32 fails 
         ids.push(id)
     }
     // Fold from leaves to root. Both branch subtrees include the entire
-    // remaining call stack. Only a *literal* branch can be cut here.
+    // remaining call stack. Keep even literal branches on loop paths.
     let n = t.events.len()
     let runs = Vec.filled(n+1,g.call("fault",[]))
     for j in 0..n {
         let i = n-1-j
         let next = runs[i+1]
+        let inner = t.recursion is .Some && i >= t.step_start
         runs[i] = match t.events[i] {
+            .Call { input, .. } => rec.call(mut g,inner,ids[input],next)
             .Guard { result, .. } => {
                 let c = guard_term(mut g,t,ws,ids,result)?
-                g.call("guard",[c,next])
+                if inner { g.call("require",[rec.result,rec.zero,c,next]) }
+                else { g.call("guard",[c,next]) }
             }
             .Branch { condition, other } => {
-                if t.values[condition].expr is .Literal(b) { if b == 1 { next } else { runs[other] } }
+                if inner { g.call("select",[rec.result,ids[condition],next,runs[other]]) }
+                else if !t.fueled() && t.values[condition].expr is .Literal(b) { if b == 1 { next } else { runs[other] } }
                 else { g.call("branch",[ids[condition],next,runs[other]]) }
             }
+            .Return(value) if inner => g.call("yield_value",[rec.result,ids[value]])
             .Return(value) => {
                 let r = if t.result_width == 1 { g.call("bit",[ids[value]]) } else { ids[value] }
                 g.call("returned",[r])
             }
             .Continue(next_index) => { let k = g.var(2); g.app(k,ids[next_index]) }
-            .Trap { kind: .RequiresViolation, caller: .None, .. } => g.call("denied",[])
+            .Back(index) => {
+                let state = loop_vars.tuple(mut g,ids,t.states[index])?
+                g.app(loop_vars.more,state)
+            }
+            .Enter(index) => {
+                let init = loop_vars.tuple(mut g,ids,t.states[index])?
+                loop_vars.enter(mut g,runs[t.step_start],init)
+            }
+            .Trap { .. } if inner => g.call("abort",[rec.result,rec.zero])
+            .Trap { kind: .RequiresViolation, caller: .None, .. } if !frozen => g.call("denied",[])
             .Trap { .. } => g.call("fault",[])
         }
     }
-    runs[0]
+    if t.recursion is .Some { rec.enter(mut g,runs[t.step_start],runs[0]) } else { runs[0] }
 }
 
 @derive(Copy)
@@ -159,22 +187,26 @@ priv fn obligation(mut g: Tree, t: Trace, pol: Policy, narrow: u64, kind: Instan
             domains.push(g.call("Fits",[size,xs[i]]))
         }
     }
-    if t.scan is .Some { return scan_instance(mut g,move domains,move xs) }
-    let (domain,post) = pol.predicates(mut g,xs)
-    let run = execution(mut g,t,ws,xs)?
+    let (domain,defined,post) = pol.predicates(mut g,t,ws,xs,domains.len())?
+    if t.scan is .Some { return scan_instance(mut g,move domains,move xs,post) }
+    let run = execution(mut g,t,ws,xs,domains.len())?
+    if defined != g.prim(.True) { run = g.call("guard",[defined,run]) }
+    if t.fueled() { run = g.bind_all([nat],run,false) }
     Obligation { domains, inputs: xs, domain, post, run }
 }
 
-priv fn declare(mut g: Tree, mut m: oath.core.Module, name: str, o: Obligation, witness: bool) fails { Problem } {
-    let claim = if witness { g.call("Admitted",[o.domain,o.run]) } else { g.call("Correct",[o.domain,o.post,o.run]) }
+priv fn declare(mut g: Tree, mut m: oath.core.Module, name: str, o: Obligation, witness: bool, fueled: bool = false)
+    fails { Problem } {
+    let claim = if witness { g.call(if fueled { "Live" } else { "Admitted" },[o.domain,o.run]) }
+        else { g.call(if fueled { "Exact" } else { "Correct" },[o.domain,o.post,o.run]) }
     let root = g.bind_all(o.domains,claim,true)
     m.entries.push(oath.core.Declaration { name: name.clone(), statement: g.close(root)? })
     g.register(name)
 }
 
 fn reconstruct(p: Program, t: Trace, move base: oath.core.Module) -> Goals fails { Problem } {
+    t.contract_mode()?
     require_base(base,t)?
-    if t.values.any(|v| v.expr is .Literal(n) && n > 64) { fail Problem { why: "unsigned constant exceeds 64" } }
     let pol = policy(p,t)?
     let g = Tree {}
     for d in base.entries { g.register(d.name) }
@@ -188,14 +220,15 @@ fn reconstruct(p: Program, t: Trace, move base: oath.core.Module) -> Goals fails
     // Other functions may be safe only at their declared machine width.
     if pol.mean {
         let o = obligation(mut g,t,pol,narrow,.General)?
-        declare(mut g,mut base,"all_widths",o,false)?
+        declare(mut g,mut base,"all_widths",o,false,t.fueled())?
         general = .Some(move o)
     }
     let entry = obligation(mut g,t,pol,narrow,.Entry)?
+    pol.select(mut g,t,entry)?
     let live = obligation(mut g,t,pol,narrow,.Witness)?
     // Two labels carry all 256 subject bits, within the 64-byte label limit.
     let key = p.key.hex()
-    declare(mut g,mut base,"entry_${key[0..32]}",entry,false)?
-    declare(mut g,mut base,"live_${key[32..64]}",live,true)?
+    declare(mut g,mut base,"entry_${key[0..32]}",entry,false,t.fueled())?
+    declare(mut g,mut base,"live_${key[32..64]}",live,true,t.fueled())?
     Goals { tree: g, spec: base, general, step, entry, live, policy: pol }
 }

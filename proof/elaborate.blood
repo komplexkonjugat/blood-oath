@@ -80,6 +80,10 @@ priv fn Elab.apply(mut e: Elab, tree: Syntax, callee: u64, args: Vec<u64>, goal:
 {
     let at = tree.nodes[callee].at
     if tree.nodes[callee].form is .Name(name) {
+        if e.digits is .Some && numerical(name) && !e.slots.contains(name) && !e.locals.contains(name) &&
+            !e.aliases.any(|v| v.name == name) {
+            return e.calculate(tree,at,name,args)?
+        }
         match name {
             "rw" => return e.rewrite_goal(tree, at, args, goal)?
             "refl" => {
@@ -123,12 +127,20 @@ fn Elab.lower(mut e: Elab, tree: Syntax, id: u64, goal: Option<u32>) -> Typed fa
             let term = e.builtin(.Refl, [path[0], path[1]])?
             Typed { term, ty: e.builtin(.Id, [path[0], path[1], path[1]])? }
         }
-        .Name(name) => e.lookup(at, name, goal)?
+        .Name(name) => {
+            if name == "by_poly" && e.digits is .Some && !e.slots.contains(name) &&
+                !e.locals.contains(name) && !e.aliases.any(|v| v.name == name) {
+                e.polynomial(at,goal)?
+            } else { e.lookup(at, name, goal)? }
+        }
         .Operator(slot) => e.global(slot)?
         .Natural(n) => {
             let z = e.constant(.Zero)?
             let term = z.term
-            if n > 0 {
+            if n > 64 {
+                let slot = e.digits ?? fail e.issue(at,"limit","larger literals require the checked bits module",goal,.None)
+                term = e.binary(slot,n)?
+            } else if n > 0 {
                 let succ = e.k.emit(.Const(.Succ))?
                 for _i in 0..n { term = e.call(succ, term)? }
             }

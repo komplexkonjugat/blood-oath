@@ -1,0 +1,197 @@
+namespace oath
+
+const DOUBLE_CLAIM: str = "ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3"
+const DOUBLE_PATH: str = "examples/frozen/double.oath"
+
+fn double_options() -> Options {
+    Options { file: "examples/frozen/double.blood", target: "demo.double", frozen: .Some(DOUBLE_PATH),
+              expected: .Some(DOUBLE_CLAIM), attachment: .Some("examples/frozen/double.proof"), budget: 0 }
+}
+
+fn frozen_report(p: Program, opt: Options) -> Report needs { std.sys.Fs } fails { Problem } {
+    let report = Report { file: opt.file.clone(), target: p.target.clone() }
+    report.identify(p)
+    let path = opt.frozen ?? fail Problem { why: "missing test manifest" }
+    if run_frozen(p,path,opt,mut report)? is .Some(v) { report.accept(move v) }
+    report
+}
+
+test "portable roles check the reconstructed statements, independent of auxiliary order and private names" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-roles")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let opt = double_options()
+    let p = compile(std.sys.Fs.read_text(opt.file)?,opt.target)?
+    let first = frozen_report(p,opt)?
+    assert first.code() == 0 && !first.cached && first.claim == DOUBLE_CLAIM
+    assert first.graph is .Some(GraphStatistics { modules: 4, declarations: 210, nodes: 14785, fuel: 301762, peak_nodes: 4686 })
+    let text = std.sys.Fs.read_text("examples/frozen/double.proof")?
+    std.sys.Fs.write_atomic("$dir/bounds.proof",std.sys.Fs.read_text("examples/frozen/bounds.proof")?)?
+    std.sys.Fs.write_atomic("$dir/extra.proof","import spec\ndef guard -> Nat { 0 }\ntheorem entry -> Nat { 1 }")?
+    let root = text.replace("import bounds","import extra\nimport bounds").replace("guard(","machine.guard(")
+    std.sys.Fs.write_atomic("$dir/other.proof",root)?
+    opt.attachment = .Some("$dir/other.proof")
+    let second = frozen_report(p,opt)?
+    assert second.code() == 0 && first.claim == second.claim && first.implementation == second.implementation
+    assert first.subject == second.subject && first.evidence_id != second.evidence_id
+    let .Some(s) = second.graph else { assert false; return }
+    assert s.modules == 5 && first.graph is .Some(f) && s.ogs_sha256 != f.ogs_sha256
+    // Change only a private proof. OGS remains identical; OGP and E change.
+    std.sys.Fs.write_atomic("$dir/extra.proof","import spec\ndef guard -> Nat { 0 }\ntheorem entry -> Nat { 2 }")?
+    let third = frozen_report(p,opt)?
+    assert third.subject == first.subject && third.evidence_id != second.evidence_id
+    assert third.graph is .Some(t) && s.ogs_sha256 == t.ogs_sha256 && s.ogp_sha256 != t.ogp_sha256
+    // Deliberately use a hidden alias for an equal proposition. Even a
+    // valid proof of a convertible statement is not the consumer's table.
+    std.sys.Fs.write_atomic("$dir/extra.proof","import spec\ndef alias(n: Nat) -> Bool { D(n) }")?
+    for bad in [root.replace("D(x)","alias(x)"),root.replace("theorem live","theorem extra"),
+                root.replace("import spec\n",""),root.replace("import extra\nimport bounds","import bounds\nimport bounds"),
+                root.replace("theorem entry","def entry"),root.replace("theorem live","def live"),
+                root.replace("D(5)","D(6)"),root.replace("goal.entry(5,h)","goal.entry(1000001,h)"),
+                "$root\ntheorem more -> Nat { 0 }"] {
+        std.sys.Fs.write_atomic("$dir/other.proof",bad)?
+        assert (try frozen_report(p,opt)) is .Err
+    }
+}
+
+test "recomputed graph digests cannot authorize altered goals, proof tables or BIR on explicit or cached replay" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-reseal")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let opt = double_options()
+    opt.cache = .Some(dir.clone())
+    let p = compile(std.sys.Fs.read_text(opt.file)?,opt.target)?
+    let first = frozen_report(p,opt)?
+    assert first.code() == 0
+    let path = first.evidence
+    opt.attachment = .None
+    let replay = opt.clone()
+    replay.cache = .None
+    replay.evidence = .Some(path.clone())
+    let pair = read_artifact(path)?
+    let original = pair.decode()?
+    let last = original.len()-1
+    p.base = "$dir/no-producer-library"
+    assert frozen_report(p,replay)?.evidence_id == first.evidence_id
+    assert frozen_report(p,opt)?.cached
+    for (segment,proof) in [(0u64,0u64),(2,0),(last,0),(last,1)] {
+        let bad = original.clone()
+        bad[segment].proofs[proof] = oath.core.Terms { nodes: [.Const(.Zero)] }
+        let artifact = Artifact { frames: oath.proof.encode_graph(bad)? }
+        artifact.store(opt.file,DOUBLE_PATH,path)?
+        for request in [replay.clone(),opt.clone()] {
+            let .Err(error) = try frozen_report(p,request) else { assert false; return }
+            assert error.why.contains("core rejected graph declaration")
+        }
+    }
+    for i in 0..2 {
+        // A genuine proof of a different theorem, under the right name,
+        // with a valid library, closure, module IDs and all checksums.
+        let bad = original.clone()
+        bad[last].spec.entries[i].statement = oath.core.Terms { nodes: [.Const(.Nat)] }
+        bad[last].proofs[i] = oath.core.Terms { nodes: [.Const(.Zero)] }
+        if i == 0 {
+            bad[last].spec.entries[1].statement = oath.core.Terms { nodes: [.Const(.Nat)] }
+            bad[last].proofs[1] = oath.core.Terms { nodes: [.Const(.Zero)] }
+        }
+        let _ = checked_graph(bad)?
+        let artifact = Artifact { frames: oath.proof.encode_graph(bad)? }
+        artifact.store(opt.file,DOUBLE_PATH,path)?
+        for request in [replay.clone(),opt.clone()] {
+            let .Err(error) = try frozen_report(p,request) else { assert false; return }
+            assert error.why.contains("reconstructed goals")
+        }
+    }
+    // Change the executable operation in the real envelope and give the
+    // old proof the matching new labels. Raw graph replay still succeeds.
+    let q = p.clone()
+    for b in mut q.module.functions[0].function.blocks {
+        for inst in mut b.insts {
+            if inst.op is .Binary { dst, lhs, rhs, operand_ty, .. } {
+                inst.op = .Binary { dst, lhs, rhs, operand_ty, op: .IntMulChecked }
+            }
+        }
+    }
+    repack(mut q)?
+    assert implementation(q) != first.implementation && trace(q)?.observe([5])? is .Normal(25)
+    let key = binding(first.claim,implementation(q))
+    let changed = original.clone()
+    changed[last].spec.entries[0].name = "entry_${key[0..32]}"
+    changed[last].spec.entries[1].name = "live_${key[32..64]}"
+    let _ = checked_graph(changed)?
+    let attack = Artifact { frames: oath.proof.encode_graph(changed)? }
+    let forged = "$dir/$key.ogp"
+    attack.store(opt.file,DOUBLE_PATH,forged)?
+    replay.evidence = .Some(forged)
+    for request in [replay.clone(),opt.clone()] {
+        let .Err(error) = try frozen_report(q,request) else { assert false; return }
+        assert error.why.contains("reconstructed goals")
+    }
+}
+
+test "a witness is evidence only and cannot be changed under an old live theorem" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-witness")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let opt = double_options()
+    let p = compile(std.sys.Fs.read_text(opt.file)?,opt.target)?
+    opt.cache = .Some(dir.clone())
+    let first = frozen_report(p,opt)?
+    let path = "$dir/changed.oath"
+    let m = manifest(DOUBLE_PATH)?
+    m.witness = [1000000]
+    std.sys.Fs.write_atomic(path,std.json.encode(m))?
+    for file in ["spec","bounds"] {
+        std.sys.Fs.write_atomic("$dir/$file.proof",std.sys.Fs.read_text("examples/frozen/$file.proof")?)?
+    }
+    opt.attachment = .None
+    opt.frozen = .Some(path.clone())
+    let .Err(error) = try frozen_report(p,opt) else { assert false; return }
+    assert error.why.contains("reconstructed goals")
+    let proof = std.sys.Fs.read_text("examples/frozen/double.proof")?.replace("5","1000000")
+    std.sys.Fs.write_atomic("$dir/large.proof",proof)?
+    opt.attachment = .Some("$dir/large.proof")
+    let second = frozen_report(p,opt)?
+    assert second.code() == 0 && second.witness == [1000000u64]
+    assert second.implementation == first.implementation && second.claim == first.claim && second.subject == first.subject
+    assert second.evidence_id != first.evidence_id
+    opt.attachment = .None
+    assert frozen_report(p,opt)?.cached
+    m.witness = [1000001]
+    std.sys.Fs.write_atomic(path,std.json.encode(m))?
+    opt.attachment = .Some("$dir/large.proof")
+    let bad = std.sys.Fs.read_text("examples/frozen/double.proof")?.replace("5","1000001")
+    std.sys.Fs.write_atomic("$dir/large.proof",bad)?
+    let .Err(failure) = try frozen_report(p,opt) else { assert false; return }
+    assert failure.why.contains("false comparison")
+}
+
+test "a renamed implementation can reuse source roles but cannot reuse a bound certificate" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-rename")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let opt = double_options()
+    let source = std.sys.Fs.read_text(opt.file)?
+    let old = compile(source,opt.target)?
+    opt.output = .Some("$dir/old.ogp")
+    let first = frozen_report(old,opt)?
+    let m = manifest(DOUBLE_PATH)?
+    m.target = "demo.twice"
+    let p = compile(source.replace("double","twice"),m.target)?
+    assert (try frozen_report(p,opt)) is .Err
+    std.sys.Fs.write_atomic("$dir/test.oath",std.json.encode(m))?
+    std.sys.Fs.write_atomic("$dir/spec.proof",std.sys.Fs.read_text("examples/frozen/spec.proof")?)?
+    opt.frozen = .Some("$dir/test.oath")
+    opt.output = .None
+    let renamed = frozen_report(p,opt)?
+    assert first.claim == renamed.claim && first.implementation != renamed.implementation
+    assert first.subject != renamed.subject && first.evidence_id != renamed.evidence_id
+    opt.attachment = .None
+    opt.evidence = .Some(first.evidence.clone())
+    let .Err(error) = try frozen_report(p,opt) else { assert false; return }
+    assert error.why.contains("reconstructed goals")
+    opt.evidence = .None
+    opt.cache = .Some(dir.clone())
+    read_artifact(first.evidence)?.store(opt.file,"$dir/test.oath","$dir/${renamed.subject}.ogp")?
+    assert (try frozen_report(p,opt)) is .Err
+}

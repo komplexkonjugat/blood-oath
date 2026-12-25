@@ -1,0 +1,88 @@
+import loops
+
+// A recursive callee can return a value of R, or fail. Only the outer
+// entry can exclude an input. An unsuccessful payload is never consumed.
+def Outcome(R: Type) -> Type { And(Bool,R) }
+def yield_value(R: Type, r: R) -> Outcome(R) { pair(True,r) }
+def abort(R: Type, z: R) -> Outcome(R) { pair(False,z) }
+def select(R: Type, c: Bool, yes: Outcome(R), no: Outcome(R)) -> Outcome(R) {
+    Choose(Outcome(R),c,yes,no)
+}
+def require(R: Type, z: R, c: Bool, next: Outcome(R)) -> Outcome(R) {
+    select(R,c,next,abort(R,z))
+}
+def bind(R: Type, z: R, t: Outcome(R), next: R -> Outcome(R)) -> Outcome(R) {
+    require(R,z,fst(t),next(snd(t)))
+}
+def invoke(R: Type, t: Outcome(R), next: R -> Run) -> Run {
+    guard(fst(t),next(snd(t)))
+}
+def Body(R: Type) -> Type { Nat -> (Nat -> Outcome(R)) -> Outcome(R) }
+def recur(R: Type, z: R, body: Body(R), depth: Nat) -> Nat -> Outcome(R) {
+    induction depth {
+        Zero => fn(_) => abort(R,z)
+        Succ(_,more) => fn(x) => body(x,more)
+    }
+}
+// Share one closed body across all calls in the entry and its helpers.
+def with_depth(R: Type, z: R, body: Body(R), depth: Nat, entry: (Nat -> Outcome(R)) -> Run) -> Run {
+    entry(recur(R,z,body,depth))
+}
+
+def Delivers(R: Type, P: R -> Type, t: Outcome(R)) -> Type { And(Holds(fst(t)),P(snd(t))) }
+theorem select_ok(R: Type, P: R -> Type, c: Bool, yes: Outcome(R), no: Outcome(R),
+                  y: Holds(c) -> Delivers(R,P,yes), n: Fails(c) -> Delivers(R,P,no)) ->
+    Delivers(R,P,select(R,c,yes,no)) {
+    cases c { True(h) => rw(h,y(h)) False(h) => rw(h,n(h)) }
+}
+theorem require_ok(R: Type, z: R, P: R -> Type, c: Bool, t: Outcome(R),
+                   h: Holds(c), ok: Delivers(R,P,t)) ->
+    Delivers(R,P,require(R,z,c,t)) { rw(h,ok) }
+theorem bind_ok(R: Type, z: R, P: R -> Type, Q: R -> Type, t: Outcome(R), next: R -> Outcome(R),
+                h: Delivers(R,P,t), go: forall(v: R) -> P(v) -> Delivers(R,Q,next(v))) ->
+    Delivers(R,Q,bind(R,z,t,next)) {
+    require_ok(R,z,Q,fst(t),next(snd(t)),fst(h),go(snd(t),snd(h)))
+}
+theorem invoke_ok(R: Type, P: R -> Type, Q: Nat -> Type, t: Outcome(R), next: R -> Run,
+                  h: Delivers(R,P,t), go: forall(v: R) -> P(v) -> Returns(Q,next(v))) ->
+    Returns(Q,invoke(R,t,next)) {
+    visit_guard(Q,fst(t),next(snd(t)),fst(h),go(snd(t),snd(h)))
+}
+theorem bind_value(R: Type, z: R, Q: R -> Type, t: Outcome(R), next: R -> Outcome(R), v: R,
+                   h: Delivers(R,fn(r) => r == v,t), go: Delivers(R,Q,next(v))) ->
+    Delivers(R,Q,bind(R,z,t,next)) {
+    bind_ok(R,z,fn(r) => r == v,Q,t,next,h,fn(r,e) => rw(e,go))
+}
+theorem invoke_value(R: Type, Q: Nat -> Type, t: Outcome(R), next: R -> Run, v: R,
+                     h: Delivers(R,fn(r) => r == v,t), go: Returns(Q,next(v))) ->
+    Returns(Q,invoke(R,t,next)) {
+    invoke_ok(R,fn(r) => r == v,Q,t,next,h,fn(r,e) => rw(e,go))
+}
+
+// The producer chooses a single natural measure V and a private relation
+// P between arguments and results. Each sibling may use the same smaller
+// depth independently; there is no bound on total steps in this theorem.
+def Smaller(R: Type, I: Nat -> Type, V: Nat -> Nat, P: Nat -> R -> Type,
+            n: Nat, more: Nat -> Outcome(R)) -> Type {
+    forall(m: Nat) -> I(m) -> Lt(V(m),V(n)) -> Delivers(R,P(m),more(m))
+}
+def Descends(R: Type, I: Nat -> Type, V: Nat -> Nat, P: Nat -> R -> Type, body: Body(R)) -> Type {
+    forall(n: Nat, more: Nat -> Outcome(R)) -> I(n) -> Smaller(R,I,V,P,n,more) ->
+        Delivers(R,P(n),body(n,more))
+}
+theorem rec_bound(R: Type, z: R, I: Nat -> Type, V: Nat -> Nat, P: Nat -> R -> Type, body: Body(R),
+                  ok: Descends(R,I,V,P,body), k: Nat) ->
+    forall(n: Nat) -> I(n) -> Le(V(n),k) -> Delivers(R,P(n),recur(R,z,body,Succ(k),n)) {
+    induction k {
+        Zero => fn(n,h,b) => ok(n,recur(R,z,body,0),h,
+            fn(m,_,lt) => void(Delivers(R,P(m),recur(R,z,body,0,m)),
+                le_trans(Succ(V(m)),V(n),0,lt,b)))
+        Succ(i,ih) => fn(n,h,b) => ok(n,recur(R,z,body,Succ(i)),h,
+            fn(m,hm,lt) => ih(m,hm,le_trans(Succ(V(m)),V(n),Succ(i),lt,b)))
+    }
+}
+theorem rec_total(R: Type, z: R, I: Nat -> Type, V: Nat -> Nat, P: Nat -> R -> Type, body: Body(R),
+                  ok: Descends(R,I,V,P,body), n: Nat, h: I(n)) ->
+    Sigma(Nat,fn(k) => Delivers(R,P(n),recur(R,z,body,k,n))) {
+    pair(Succ(V(n)),rec_bound(R,z,I,V,P,body,ok,V(n),n,h,le_refl(V(n))))
+}

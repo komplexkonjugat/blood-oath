@@ -14,7 +14,7 @@ fn summary(action: str, json: str) -> Option<str> {
     let requested = r.get("requested_engine") ?? return .None
     let engine = requested.as_str() ?? return .None
     if engine != action { return .None }
-    let minimum = if engine == "vm" { 90u64 } else if engine == "native" { 187u64 } else { return .None }
+    let minimum = if engine == "vm" { 105u64 } else if engine == "native" { 272u64 } else { return .None }
     let field = r.get("executed") ?? return .None
     let n = field.as_u64() ?? return .None
     if n < minimum { return .None }

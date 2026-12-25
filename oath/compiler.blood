@@ -45,6 +45,12 @@ fn Checkout.entry(batch: Checkout, name: str) -> Option<blood_core.Product> {
     batch.products.get_cloned(name) ?? .None
 }
 
+fn bridge_path(exe: Option<str>) -> str fails { Problem } {
+    let path = exe ?? fail Problem { why: "missing verifier path" }
+    let parent = std.path.parent_in(std.path.host_flavor(),path) ?? fail Problem { why: "missing verifier directory" }
+    "$parent/bridge"
+}
+
 /// Read the same sysroot as ordinary commands, sealed by this executable.
 /// The working directory may be the compiler checkout even when the proof
 /// target is another project, so resolve relative to the image explicitly.
@@ -59,9 +65,7 @@ fn Compiler.open(db: str) -> Compiler needs { std.os.Libc, std.sys.Env } fails {
     let dir = found ?? fail Problem { why: "missing std-store; run blood-oath build --std-store from the source checkout" }
     let lib = try { blood.drive.query_std(mut disk, dir, id.image)? }
         catch { _ => fail Problem { why: "invalid or mismatched std-store at $dir; rebuild it with this blood-oath binary" } }
-    let path = exe ?? fail Problem { why: "missing verifier path" }
-    let parent = std.path.parent_in(std.path.host_flavor(),path) ?? fail Problem { why: "missing verifier directory" }
-    Compiler { id, lib, base: "$parent/bridge" }
+    Compiler { id, lib, base: bridge_path(exe)? }
 }
 
 /// Resolve the marked definitions together so they share a single source
@@ -116,4 +120,12 @@ fn Compiler.link(tool: Compiler, mut batch: Checkout, target: str, single_file: 
     let p = link_program(prog, link, batch.read.sites, target, tool.id.image, library, single_file)?
     p.base = tool.base.clone()
     p
+}
+
+fn Compiler.checkout(mut tool: Compiler, input: Capture, db: str, target: str) -> Program
+    needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let batch = tool.prepare(input, db, [Target { name: target.clone(), file: "" }])?
+    defer batch.read.cs.close()
+    tool.link(mut batch, target, input.single_file)?
 }

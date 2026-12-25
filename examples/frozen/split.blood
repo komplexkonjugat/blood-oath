@@ -1,0 +1,17 @@
+namespace demo
+
+priv fn twice(x: i64) -> i64 { x + x }
+
+// Return the reconstructed integer and its double. Only the second
+// component of the preceding result is needed at each level.
+priv fn parts(n: i64) -> (i64, i64) {
+    if n == 0 { return (0, 0) }
+    let (_, d) = parts(n / 2)
+    let x = d + n % 2
+    (x, twice(x))
+}
+
+pub fn split(n: i64) -> i64 {
+    let (_, d) = parts(n)
+    d
+}

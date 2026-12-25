@@ -1,0 +1,73 @@
+import machine
+
+// Identities for any function with these two initial values and this
+// recurrence. Clients can use their own transparent implementation.
+def Series(f: Nat -> Nat) -> Type {
+    And(f(0) == 0,And(f(1) == 1,forall(n: Nat) -> f(Succ(Succ(n))) == f(n)+f(Succ(n))))
+}
+theorem ascending(f: Nat -> Nat, h: Series(f), n: Nat) -> Le(f(n),f(Succ(n))) {
+    induction n {
+        Zero => rw(fst(h),refl)
+        Succ(k,_) => rw(snd(snd(h))(k),le_add_left(f(k),f(Succ(k))))
+    }
+}
+theorem advance_series(f: Nat -> Nat, h: Series(f), n: Nat, k: Nat) -> Le(f(n),f(k+n)) {
+    induction k {
+        Zero => le_refl(f(n))
+        Succ(j,ih) => le_trans(f(n),f(j+n),f(Succ(j+n)),ih,ascending(f,h,j+n))
+    }
+}
+theorem increasing(f: Nat -> Nat, h: Series(f), n: Nat, m: Nat, b: Le(n,m)) -> Le(f(n),f(m)) {
+    let eq = trans(add_comm(sub(m,n),n),restore(n,m,b));
+    rewrite(eq,fn(x) => Le(f(n),f(x)),advance_series(f,h,n,sub(m,n)))
+}
+
+// Prove the even identity with the subtracted square on the other
+// side. This keeps both induction steps in the natural semiring.
+def Doubled(a: Nat, b: Nat, e: Nat, o: Nat) -> Type {
+    And(e+a*a == a*(2*b),o == a*a+b*b)
+}
+theorem advance_even(a: Nat, b: Nat) -> (a*(2*b)+b*b)+b*b == b*(2*(a+b)) { by_poly }
+theorem advance_odd(a: Nat, b: Nat) -> (a*a+b*b)+(a*(2*b)+b*b) == b*b+(a+b)*(a+b) { by_poly }
+theorem advance_double(a: Nat, b: Nat, e: Nat, o: Nat, h: Doubled(a,b,e,o)) ->
+    Doubled(b,a+b,e+o,o+(e+o)) {
+    let next: e+o == a*(2*b)+b*b = rw(snd(h),symm(add_assoc(e,a*a,b*b)),fst(h),refl);
+    pair(rw(next,advance_even(a,b)),rw(next,snd(h),advance_odd(a,b)))
+}
+theorem double_step(f: Nat -> Nat, h: Series(f), n: Nat) ->
+    Doubled(f(n),f(Succ(n)),f(n+n),f(Succ(n+n))) {
+    induction n {
+        Zero =>
+            let base: Doubled(f(0),f(1),f(0),f(1)) = rw(fst(h),fst(snd(h)),pair(refl,refl));
+            base
+        Succ(k,ih) =>
+            let m = k+k;
+            let a = f(k);
+            let b = f(Succ(k));
+            let step = snd(snd(h));
+            let move: Succ(k)+Succ(k) == Succ(Succ(m)) = cong(Succ,add_succ(k,k));
+            rw(move,step(k),step(Succ(m)),step(m),advance_double(a,b,f(m),f(Succ(m)),ih))
+    }
+}
+theorem cancel_sum(a: Nat, b: Nat, c: Nat, h: a+b == a+c) -> b == c {
+    let bc: Le(a+b,a+c) = rw(h,le_refl(a+c));
+    let cb: Le(a+c,a+b) = rw(h,le_refl(a+c));
+    le_antisym(b,c,add_cancel(a,b,c,bc),add_cancel(a,c,b,cb))
+}
+theorem double_order(f: Nat -> Nat, h: Series(f), n: Nat) -> Le(f(n),2*f(Succ(n))) {
+    let b = f(Succ(n));
+    le_trans(f(n),b,2*b,ascending(f,h,n),le_add(b,1*b))
+}
+theorem double_even(f: Nat -> Nat, h: Series(f), n: Nat) ->
+    f(n)*sub(2*f(Succ(n)),f(n)) == f(n+n) {
+    let a = f(n);
+    let b = f(Succ(n));
+    let c = sub(2*b,a);
+    let eq = trans(symm(mul_add(a,a,c)),cong(mul(a),restore(a,2*b,double_order(f,h,n))),
+        symm(fst(double_step(f,h,n))),add_comm(f(n+n),a*a));
+    cancel_sum(a*a,a*c,f(n+n),eq)
+}
+theorem double_odd(f: Nat -> Nat, h: Series(f), n: Nat) ->
+    f(n)*f(n)+f(Succ(n))*f(Succ(n)) == f(Succ(n+n)) {
+    symm(snd(double_step(f,h,n)))
+}

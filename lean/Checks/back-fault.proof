@@ -1,0 +1,33 @@
+import spec
+import loops
+
+// The bad translator checks both additions and then passes the old
+// accumulator to the next visit. The approved input for this test is 1.
+theorem entry(x: Nat) ->
+  Terminates(D(x),fn(r: Nat) => r == S(x),fn(k: Nat) =>
+    guard(I64NatBool(x),
+      visits(And(Nat,Nat),fn(s: And(Nat,Nat), more: And(Nat,Nat) -> Run) =>
+        branch(lt(fst(s),x),
+          guard(I64NatBool(fst(s)+1),
+          guard(I64NatBool(snd(s)+2),more(pair(fst(s)+1,snd(s))))),
+          returned(snd(s))),k,pair(0,0)))) {
+    fn(h) =>
+    let one = i64_bound(1,num_bound(1,63));
+    let two = i64_bound(2,num_bound(2,63));
+    let P: Nat -> Type = fn(r) => r == 0;
+    rw(same_eq(x,1,h),pair(2,visit_guard(P,I64NatBool(1),
+        guard(I64NatBool(1),guard(I64NatBool(2),returned(0))),one,
+        visit_guard(P,I64NatBool(1),guard(I64NatBool(2),returned(0)),one,
+        visit_guard(P,I64NatBool(2),returned(0),two,pair(refl,refl))))))
+}
+theorem live ->
+  Live(D(1),fn(k: Nat) =>
+    guard(I64NatBool(1),
+      visits(And(Nat,Nat),fn(s: And(Nat,Nat), more: And(Nat,Nat) -> Run) =>
+        branch(lt(fst(s),1),
+          guard(I64NatBool(fst(s)+1),
+          guard(I64NatBool(snd(s)+2),more(pair(fst(s)+1,snd(s))))),
+          returned(snd(s))),k,pair(0,0)))) {
+    let ok = goal.entry(1,same_refl(1));
+    pair(fst(ok),pair(same_refl(1),fst(snd(ok))))
+}

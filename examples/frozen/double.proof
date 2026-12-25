@@ -1,0 +1,13 @@
+import spec
+import bounds
+
+theorem entry(x: Nat) ->
+    OnDomain(D(x),fn(r: Nat) => r == S(x),
+        guard(I64NatBool(x),guard(I64NatBool(x+x),returned(x+x)))) {
+    fn(h) => rw(input_ok(x,h),sum_ok(x,h),pair(refl,twice_value(x)))
+}
+theorem live ->
+    Admitted(D(5),guard(I64NatBool(5),guard(I64NatBool(5+5),returned(5+5)))) {
+    let h = within(5,num_le(5,1000000));
+    pair(h,fst(goal.entry(5,h)))
+}

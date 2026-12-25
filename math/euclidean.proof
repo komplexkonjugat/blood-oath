@@ -1,0 +1,62 @@
+import product
+
+def pair_advance(q: Nat, r: Nat) -> And(Nat,Nat) { pair(q,Succ(r)) }
+def pair_reset(q: Nat) -> And(Nat,Nat) { pair(Succ(q),0) }
+
+// Prove the equations once for the existing quotient and remainder.
+// Applications can then give any proposed decomposition without computing
+// divmod by induction on a concrete machine-sized dividend.
+theorem divmod_eq(n: Nat, d: Nat, nz: Lt(0,d)) -> d*quotient(n,d)+remainder(n,d) == n {
+    induction n {
+        Zero => cong(fn(x: Nat) => x+0,mul_zero(d))
+        Succ(k,ih) =>
+            let q = quotient(k,d);
+            let r = remainder(k,d);
+            let small = pair_advance(q,r);
+            let large = pair_reset(q);
+            let claim = fn(p: And(Nat,Nat)) => d*fst(p)+snd(p) == Succ(k);
+            cases lt(Succ(r),d) {
+                True(t) =>
+                    let e = choose_yes(And(Nat,Nat),lt(Succ(r),d),small,large,t);
+                    rewrite(symm(e),claim,trans(add_succ(d*q,r),cong(Succ,ih)))
+                False(f) =>
+                    let e = choose_no(And(Nat,Nat),lt(Succ(r),d),small,large,f);
+                    let full = le_antisym(d,Succ(r),not_lt(Succ(r),d,f),remainder_lt(k,d,nz));
+                    rewrite(symm(e),claim,trans(add_zero(d*Succ(q)),mul_succ(d,q),
+                        add_comm(d,d*q),cong(add(d*q),full),add_succ(d*q,r),cong(Succ,ih)))
+            }
+    }
+}
+
+theorem digit_bound(d: Nat, q: Nat, r: Nat, p: Nat, s: Nat,
+                    eq: d*q+r == d*p+s, small: Lt(s,d)) -> Le(q,p) {
+    cases le(q,p) {
+        True(t) => t
+        False(f) =>
+            let lower = times_mono(d,Succ(p),q,not_le(q,p,f));
+            let upper = le_trans(d*Succ(p),d*q,d*q+r,lower,le_add(d*q,r));
+            let too_big: Le(d*p+d,d*p+s) = rw(add_comm(d*p,d),symm(mul_succ(d,p)),symm(eq),upper);
+            void(Le(q,p),impossible(s,d,small,add_cancel(d*p,d,s,too_big)))
+    }
+}
+theorem divmod_unique(n: Nat, d: Nat, q: Nat, r: Nat, nz: Lt(0,d),
+                      eq: d*q+r == n, small: Lt(r,d))
+    -> And(quotient(n,d) == q,remainder(n,d) == r) {
+    let p = quotient(n,d);
+    let s = remainder(n,d);
+    let e = trans(divmod_eq(n,d,nz),symm(eq));
+    let same_q = le_antisym(p,q,digit_bound(d,p,s,q,r,e,small),
+        digit_bound(d,q,r,p,s,symm(e),remainder_lt(n,d,nz)));
+    let sum: d*q+s == d*q+r = trans(cong(fn(x: Nat) => d*x+s,symm(same_q)),e);
+    let sr: Le(d*q+s,d*q+r) = rw(sum,le_refl(d*q+r));
+    let rs: Le(d*q+r,d*q+s) = rw(sum,le_refl(d*q+r));
+    pair(same_q,le_antisym(s,r,add_cancel(d*q,s,r,sr),add_cancel(d*q,r,s,rs)))
+}
+theorem div_exact(n: Nat, d: Nat, q: Nat, nz: Lt(0,d), eq: d*q == n)
+    -> quotient(n,d) == q {
+    fst(divmod_unique(n,d,q,0,nz,trans(add_zero(d*q),eq),nz))
+}
+theorem rem_exact(n: Nat, d: Nat, q: Nat, nz: Lt(0,d), eq: d*q == n)
+    -> remainder(n,d) == 0 {
+    snd(divmod_unique(n,d,q,0,nz,trans(add_zero(d*q),eq),nz))
+}

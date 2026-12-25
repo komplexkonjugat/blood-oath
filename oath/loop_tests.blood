@@ -1,0 +1,167 @@
+namespace oath
+
+const COUNTDOWN: str = "fn f(x: u8) -> u8 { let y = x; while y > 0 { y -= 1 }; y }"
+
+test "loop contract proves admission and exclusion with the original checked exit" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-loop")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let path = "${temp.path()}/count.proof"
+    let p = compile(std.sys.Fs.read_text("examples/countdown.blood")?,"demo.countdown")?
+    let key = p.key.hex()
+    let text = std.sys.Fs.read_text("examples/countdown.proof")?
+        .replace("entry_KEY","entry_${key[0..32]}").replace("live_KEY","live_${key[32..64]}")
+    let t = trace(p)?
+    let .Some(s) = t.cycle else { assert false; return }
+    assert (s.preheader,s.header,s.latch,s.required) == (1,2,4,1)
+    assert s.slots == [1u32] && t.step_start == 3 && t.states.len() == 2
+    let goals = template(p)?
+    for token in [LOOPS_SHA256,"// state[0] = slot 1 (u8)","Exact(lt(0,x),fn (r: Nat)",
+                  "branch(lt(0,x)","guard(le(1,s)","branch(same(s,0)","denied","fault","Live(lt(0,1)"] {
+        assert goals.contains(token)
+    }
+    assert t.observe([0])? is .Excluded
+    assert t.observe([0],true)? is .Fault { kind: .Some(.RequiresViolation), .. }
+    let _ = confirm_trap(p,t,[0],true)?
+    for i in 1..256 { assert normal_value(p,t,[i],"countdown")? == 0 }
+    for bad in [goals,text.replace("pair(2,pair","pair(0,pair"),text.replace("less))","le_refl(s)))"),
+                text.replace("guard(le(1,s),more(sub(s,1)))","more(sub(s,1))"),
+                text.replace("more(sub(s,1))","more(s)"),text.replace("denied","fault")] {
+        assert bad != text
+        std.sys.Fs.write_atomic(path,bad)?
+        assert (try generate(p,0,.Some(path.clone()))) is .Err
+    }
+    std.sys.Fs.write_atomic(path,text)?
+    let e = generate(p,0,.Some(path.clone()))?
+    std.sys.Fs.remove(path)?
+    p.base = "absent"
+    assert replay(p,e)? is .Proved { admitted: "255", excluded: "1", nodes: 15499, .. }
+    let spec = parse_spec(e.spec.view_of())?
+    let ps = proof_tables(spec,e.body.view_of())?
+    let usage = oath.core.replay_module(spec,e.body.view_of())?
+    assert usage.fuel == 297590 && usage.peak_nodes == 5268
+    assert dump(e.spec.view_of())?.contains("visits(Nat,")
+    for i in [ps.len()-2,ps.len()-1] {
+        let changed = ps.clone()
+        changed[i] = oath.core.Terms { nodes: [.Const(.Zero)] }
+        assert (try replay(p,Evidence { spec: e.spec.clone(), body: spec.certificate(changed)? })) is .Err
+    }
+}
+
+test "loop state includes branch-only and exit-only reads with ordered simultaneous updates" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let src = "fn f(n: u8, flag: bool) -> u8 { let k=n; let a=0u8; let b=flag; while k > 0 { if b { a += 1 }; b = !b; k -= 1 }; a }"
+    let p = compile(src,"f")?
+    let t = trace(p)?
+    let .Some(s) = t.cycle else { assert false; return }
+    assert s.slots == [2u32,3,4] && s.cells[2].width == 1
+    assert t.states.len() == 3 && t.states.all(|state| state.len() == 3)
+    let text = template(p)?
+    for token in ["state[2] = slot 4 (bool)","And(Nat,And(Nat,Bool))","branch(snd(snd(s))",
+                  "more(pair(sub(fst(s),1),pair(","neg(snd(snd(s)))","pair(n,pair(0,flag))"] {
+        assert text.contains(token)
+    }
+    for n in 0..256 {
+        for flag in 0..2 { assert normal_value(p,t,[n,flag],"toggle")? == (n+flag)/2 }
+    }
+    let q = compile("fn f(n: u8) -> u8 { let k=n; let a=0u8; while k > 0 { a = k; k -= 1 }; a }","f")?
+    let u = trace(q)?
+    assert u.cycle is .Some(plan) && plan.slots == [1u32,2]
+    assert template(q)?.contains("more(pair(sub(fst(s),1),fst(s)))")
+    assert normal_value(q,u,[0],"empty")? == 0 && normal_value(q,u,[7],"final")? == 1
+}
+
+test "loop preheaders, calls, short-circuit conditions and early exits preserve all alternatives" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let init = "fn init(x: u8) -> u8 requires x > 0 { x }\n"
+    let p = compile("${init}fn f(n: u8) -> u8 { let k=init(n); while k > 0 { k -= 1 }; k }","f")?
+    let t = trace(p)?
+    assert normal_value(p,t,[3],"preheader")? == 0
+    let (bad,_) = confirm_trap(p,t,[0],false)?
+    assert bad.requires_at is .Some && bad.at.expression == "init(n)"
+    assert template(p)?.contains("fault")
+    let q = compile("fn f(n: u8) -> u8 { let k=n; let a=0u8; while k>0 && a<16 { if k==1 { a+=2 } else { a+=1 }; k-=1 }; a }","f")?
+    let u = trace(q)?
+    let text = template(q)?
+    for token in ["branch(lt(0,fst(s))","branch(lt(snd(s),16)","branch(same(fst(s),1)",
+                  "guard(le(add(snd(s),2),capacity(8))","guard(le(add(snd(s),1),capacity(8))"] {
+        assert text.contains(token)
+    }
+    for n in 0..256 {
+        let expected = if n == 0 { 0u64 } else if n <= 16 { n+1 } else { 16u64 }
+        assert normal_value(q,u,[n],"short circuit")? == expected
+    }
+    let r = compile("fn f(n: u8) -> u8 { let k=n; while k>0 { if k==4 { return k }; k-=1 }; k }","f")?
+    let v = trace(r)?
+    assert v.events.len() == 7 && template(r)?.contains("branch(same(s,4)")
+    for n in [0u64,1,3,4,5,255] { assert normal_value(r,v,[n],"exit")? == (if n < 4 { 0u64 } else { 4u64 }) }
+}
+
+test "loop traps are ordered and neither a failed inferred guard nor fuel exhaustion is a refutation" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let p = compile("fn f(n: u8) -> u8 { let k=n; let a=254u8; while k>0 { a+=1; a+=1/k; k-=1 }; a }","f")?
+    let t = trace(p)?
+    assert normal_value(p,t,[0],"empty")? == 254
+    for i in [1u64,2,255] {
+        let (v,_) = confirm_trap(p,t,[i],false)?
+        assert v.trap == "integer_overflow"
+    }
+    assert refutation(p)?.trap == "integer_overflow"
+    let changed = false
+    for b in mut p.module.functions[0].function.blocks {
+        for inst in mut b.insts {
+            if inst.op is .Binary { dst, op: .IntAddChecked, lhs, rhs, operand_ty } {
+                inst.op = .Binary { dst, op: .IntAddNoWrap, lhs, rhs, operand_ty }
+                changed = true
+            }
+        }
+    }
+    assert changed
+    let invalid = trace(p)?
+    assert invalid.observe([1])? is .Fault { kind: .None, .. }
+    assert (try confirm_trap(p,invalid,[1],false)) is .Err
+    assert template(p)?.contains("guard(le(add(")
+    let spin = compile("fn f(n: u8) -> u8 { while n>0 { () }; n }","f")?
+    let s = trace(spin)?
+    assert s.cycle is .Some(plan) && plan.slots.len() == 0
+    assert template(spin)?.contains("more(0)")
+    assert normal_value(spin,s,[0],"zero")? == 0
+    let .Err(error) = try s.observe([1]) else { assert false; return }
+    assert error.why.contains("budget exhausted")
+    assert (try verified(spin)) is .Err
+    assert (try replay(spin,Evidence { body: encode(spin.key,move Claim.Violation([1])) })) is .Err
+}
+
+test "loop cuts reject side entries, stale temporaries, disappearing cells and extra cycles" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    for body in ["while k>0 { k-=1 }; while k<4 { k+=1 }",
+                 "while k>0 { let j=k; while j>0 { j-=1 }; k-=1 }"] {
+        let q = compile("fn f(n: u8) -> u8 { let k=n; $body; k }","f")?
+        assert (try trace(q)) is .Err(Problem { why: "multiple loop back edges" })
+    }
+    let p = compile(COUNTDOWN,"f")?
+    let bir = p.bir
+    repack(mut p)?
+    assert p.bir == bir
+    let .Some(s) = trace(p)?.cycle else { assert false; return }
+    assert (s.preheader,s.header,s.latch) == (0,1,3)
+    let .Branch { cond, then_bb, else_bb, weights } = p.module.functions[0].function.blocks[1].term
+        else { assert false; return }
+    for i in 0..8 {
+        let q = p.clone()
+        let blocks = q.module.functions[0].function.blocks.clone()
+        match i {
+            0 => blocks[0].term = .Branch { cond, then_bb, else_bb: s.header, weights }
+            1 => blocks[3].term = .Jump { target: 3 }
+            2 => blocks[3].term = .Branch { cond, then_bb: s.header, else_bb, weights }
+            3 => blocks[4].term = .Jump { target: std.u32.MAX }
+            4 => blocks[1].insts[1].op = .Copy { dst: 2, src: 0 }
+            5 => blocks[3].insts[3].op = .DropSlot { slot: 1 }
+            6 => blocks[0].insts[1].op = .DropSlot { slot: 1 }
+            _ => blocks[3].insts[0].op = .Copy { dst: 2, src: 2 }
+        }
+        q.module.functions[0].function.blocks = move blocks
+        assert (try trace(q)) is .Err
+    }
+    let side = compile("fn f(x: u8) -> u8 { if x==0 { return x }; let y=x; while y>0 { y-=1 }; y }","f")?
+    let .Some(loop_info) = trace(side)?.cycle else { assert false; return }
+    let .Branch { cond: check, else_bb: pre, weights: w, .. } = side.module.functions[0].function.blocks[0].term
+        else { assert false; return }
+    side.module.functions[0].function.blocks[0].term = .Branch { cond: check, then_bb: loop_info.latch, else_bb: pre, weights: w }
+    assert (try trace(side)) is .Err
+}

@@ -12,8 +12,11 @@ const MAX_DEPTH: u64 = 128
 struct Kernel {
     sig: Signature
     globals: Vec<Binding> = []
+    // At a checking boundary only check_graph installs this map.
+    relocation: Option<Vec<u32>> = .None
     context: Vec<u32> = []
     fuel: u64 = 250000
+    synthesis: u64 = 0
     peak_nodes: u64 = 0
 }
 
@@ -52,8 +55,11 @@ fn Kernel.load(mut k: Kernel, terms: Terms) -> u32 fails { Refusal } {
             }
             .Const(symbol) => .Const(symbol)
             .Global(slot) => {
-                if slot.to_u64() >= k.globals.len() { fail Refusal.Unbound }
-                .Global(slot)
+                let absolute = if k.relocation is .Some(slots) {
+                    slots.get_cloned(slot.to_u64()) ?? fail Refusal.Unbound
+                } else { slot }
+                if absolute.to_u64() >= k.globals.len() { fail Refusal.Unbound }
+                .Global(absolute)
             }
             .App { callee, argument } => {
                 if callee.to_u64() >= i || argument.to_u64() >= i { fail Refusal.Malformed }
@@ -89,6 +95,7 @@ fn Kernel.infer(mut k: Kernel, expr: u32, depth: u64) -> u32 fails { Refusal } {
 /// pending. All other judgments start with an independent, empty batch.
 priv fn Kernel.synth(mut k: Kernel, expr: u32, depth: u64, mut args: Vec<u32>, more: bool) -> u32 fails { Refusal } {
     k.tick(depth)?
+    k.synthesis += 1
     let term = k.at(expr)
     match term {
         .Const(symbol) => k.sig.types.get_cloned(symbol) ?? fail Refusal.Malformed

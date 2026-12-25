@@ -2,12 +2,26 @@
 /// A candidate fault still needs Blood's own evaluator to confirm it.
 namespace oath
 
+// Share the existing probe allowance across all visits and all candidate
+// inputs. Reaching it is inconclusive, never an executable fault.
+priv const OBSERVATION_WORK: u64 = 2000000
+
 @derive(Copy)
 enum Outcome {
     Normal(u64)
+    Descend { arg: u64, site: Site, resume: u64 }
+    Yield { first: u64, second: u64 }
     Continue(u64)
+    Repeat
     Excluded
     Fault { kind: Option<compiler.BirTrapKind>, site: Site, caller: Option<Site> = .None }
+}
+
+priv struct Activation {
+    arg: u64 = 0
+    caller: Option<Site> = .None
+    resume: u64 = 0
+    results: Vec<(u64,u64)> = []
 }
 
 priv fn flag(b: bool) -> u64 { if b { 1 } else { 0 } }
@@ -25,103 +39,225 @@ fn compute(op: compiler.BirBinOp, a: u64, b: u64, w: u64) -> (u64,bool) fails { 
             (a.wrapping_add(b) & mask,op is .IntAddWrap || a <= mask-b)
         .IntSubWrap | .IntSubChecked | .IntSubNoWrap =>
             (a.wrapping_sub(b) & mask,op is .IntSubWrap || a >= b)
+        .IntMulChecked | .IntMulNoWrap => (a.wrapping_mul(b) & mask,a == 0 || b <= mask/a)
         .IntDivChecked | .IntDivNonZero => (if b == 0 { 0u64 } else { a/b },b != 0)
         .IntRemChecked | .IntRemNonZero => (if b == 0 { 0u64 } else { a%b },b != 0)
         _ => fail Problem { why: "unsupported arithmetic observation" }
     }
 }
 
-fn Trace.observe(t: Trace, input: Vec<u64>) -> Outcome fails { Problem } {
-    t.bounded(input)? ?? fail Problem { why: "scan exceeded its visit bound" }
+fn Trace.observe(t: Trace, input: Vec<u64>, frozen: bool = false) -> Outcome fails { Problem } {
+    let work = OBSERVATION_WORK
+    t.bounded(input,mut work,frozen)? ?? fail Problem {
+        why: if t.recursion is .Some { "recursive observation budget exhausted" }
+            else if t.cycle is .Some { "loop observation budget exhausted" } else { "scan exceeded its visit bound" }
+    }
 }
 
 // A visit bound applies to this input alone. Keep malformed observations
 // distinct from inconclusive trials so search can continue after the latter.
-priv fn Trace.bounded(t: Trace, input: Vec<u64>) -> Option<Outcome> fails { Problem } {
+priv fn Trace.bounded(t: Trace, input: Vec<u64>, mut work: u64, frozen: bool = false) -> Option<Outcome> fails { Problem } {
     if input.len() != t.inputs { fail Problem { why: "wrong witness arity" } }
     for i in 0..t.inputs {
-        if input[i] > maximum(t.values[i].width) { fail Problem { why: "witness out of range" } }
+        if input[i] > t.values[i].maximum_value() { fail Problem { why: "witness out of range" } }
     }
     let cursor = 0u64
-    for _i in 0..(t.inputs+1) {
-        let outcome = t.visit(input,cursor)?
-        if outcome is .Continue(next) { cursor = next } else { return .Some(outcome) }
+    let state: Vec<u64> = if t.cycle is .Some(s) { Vec.filled(s.cells.len(),0u64) } else { [] }
+    let visits = if t.fueled() { REPLAY_STEPS } else { t.inputs+1 }
+    let current = Activation {}
+    let stack: Vec<Activation> = []
+    for _i in 0..visits {
+        if t.fueled() {
+            let cost = t.values.len()+t.events.len()+1
+            if work < cost { return .None }
+            work -= cost
+        }
+        let outcome = t.visit(input,cursor,frozen,current,mut state)?
+        match outcome {
+            .Continue(next) => cursor = next
+            .Repeat => current.resume = t.step_start
+            .Descend { arg, site, resume } => {
+                current.resume = resume
+                stack.push(move current)
+                current = Activation { arg, caller: .Some(site), resume: t.step_start }
+            }
+            .Yield { first, second } => {
+                current = stack.pop() ?? fail Problem { why: "missing recursive continuation" }
+                current.results.push((first,second))
+            }
+            _ => return .Some(outcome)
+        }
     }
     .None
 }
 
-priv fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64) -> Outcome fails { Problem } {
+priv fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64, frozen: bool, current: Activation, mut state: Vec<u64>)
+    -> Outcome fails { Problem } {
     let vs = input.clone()
     let ok = Vec.filled(t.inputs,true)
     for i in t.inputs..t.values.len() {
         let (v,valid) = match t.values[i].expr {
             .Input => fail Problem { why: "unexpected input" }
+            .Formal => (current.arg,true)
+            // Only executed events consume these values. The continuation
+            // is evaluated afresh each time a callee adds a binding.
+            .Bound(result) => {
+                let (a,b) = current.results.get_cloned(result.level) ?? (0u64,0u64)
+                (if result.high { b } else { a },true)
+            }
+            .Tuple { .. } => (0u64,true) // fields have their own expression IDs
+            .Carried(index) => (state[index],true)
             .Cursor => (cursor,true)
             .Read(i) => if vs[i] < input.len() { (input[vs[i]],true) } else { (0u64,false) }
             .Literal(n) => (n,true)
             .Extend(x) => (vs[x],true)
             .Not(x) => (1u64-vs[x],true)
-            .Binary { op, x, y } => compute(op,vs[x],vs[y],t.values[x].width)?
+            .Binary { op, x, y } => compute(op,vs[x],vs[y],if t.values[x].signed { 63u64 } else { t.values[x].width })?
         }
         vs.push(v)
         ok.push(valid)
     }
-    let at = 0u64
+    let at = current.resume
     while at < t.events.len() {
         let event = t.events[at]
         at += 1
         match event {
             .Guard { result, site, trap } => if !ok[result] { return .Fault { kind: trap, site } }
             .Branch { condition, other } => if vs[condition] == 0 { at = other }
-            .Return(value) => return .Normal(vs[value])
+            .Call { input: arg, site, level } => {
+                if level != current.results.len() { fail Problem { why: "invalid recursive binding" } }
+                return .Descend { arg: vs[arg], site, resume: at }
+            }
+            .Return(value) => {
+                if current.caller is .None { return .Normal(vs[value]) }
+                if t.values[value].expr is .Tuple { first, second } {
+                    return .Yield { first: vs[first], second: vs[second] }
+                }
+                return .Yield { first: vs[value], second: 0 }
+            }
             .Continue(next) => return .Continue(vs[next])
-            .Trap { kind: .RequiresViolation, caller: .None, .. } => return .Excluded
-            .Trap { kind, site, caller } => return .Fault { kind: .Some(kind), site, caller }
+            .Enter(i) | .Back(i) => {
+                // Every right hand side sees the same old state.
+                for j in 0..state.len() { state[j] = vs[t.states[i][j]] }
+                return .Repeat
+            }
+            // Only contract mode lets an entry precondition exclude an
+            // input. OnDomain requires a normal return everywhere D holds.
+            .Trap { kind: .RequiresViolation, caller: .None, .. } if !frozen && current.caller is .None => return .Excluded
+            .Trap { kind, site, caller } => return .Fault {
+                kind: .Some(kind), site, caller: if caller is .Some { caller } else { current.caller }
+            }
         }
     }
     fail Problem { why: "execution has no outcome" }
 }
 
-/// Probe corners and literal neighbors. Failure to find a counterexample
-/// never authorizes a positive result.
-fn examples(t: Trace, limit: u64) -> Option<Vec<u64>> fails { Problem } {
+priv struct Probes { choices: Vec<Vec<u64>>, total: u64, remaining: u64, work: u64 = OBSERVATION_WORK }
+
+priv fn probes(t: Trace, limit: u64, admission: bool) -> Probes {
+    let visits = if t.scan is .Some { t.inputs+1 } else { 1u64 }
+    let cap = OBSERVATION_WORK / ((t.values.len()+1)*visits)
+    let remaining = if limit > cap { cap } else { limit }
+    let small = admission && !t.compact()
     let choices: Vec<Vec<u64>> = []
     let total = 1u64
     for i in 0..t.inputs {
-        let hi = maximum(t.values[i].width)
+        let hi = t.values[i].maximum_value()
         let xs: Vec<u64> = [0]
         if hi > 0 { xs.push(1) }
         if hi > 1 {
-            for n in [2u64,3u64,hi-1,hi,hi/2,hi/2+1,hi/2+3] { xs.push(n) }
+            xs.push(2)
+            xs.push(3)
+            if !admission {
+                for n in [hi-1,hi,hi/2,hi/2+1,hi/2+3] { xs.push(n) }
+            }
             for v in t.values {
                 if xs.len() >= 64 { break }
-                if v.expr is .Literal(n) && n <= hi && !xs.contains(n) {
-                    xs.push(n)
-                    if n > 0 { xs.push(n-1) }
-                    if n < hi { xs.push(n+1) }
+                if v.expr is .Literal(n) && n <= hi && (!small || n <= 64) {
+                    if !xs.contains(n) { xs.push(n) }
+                    if n > 0 && !xs.contains(n-1) { xs.push(n-1) }
+                    if n < hi && (!small || n < 64) && !xs.contains(n+1) { xs.push(n+1) }
                 }
             }
+            // Prefer a small witness or a literal neighbor to a word
+            // maximum. Only the machine prefix can encode larger values.
+            if admission && !xs.contains(64) { xs.push(64) }
+            if admission && !small && xs.len() < 64 && !xs.contains(hi) { xs.push(hi) }
         }
         total *= xs.len()
-        if total > limit { total = limit }
+        if total > remaining { total = remaining }
         choices.push(move xs)
     }
-    let visits = if t.scan is .Some { t.inputs+1 } else { 1u64 }
-    let cap = 2000000u64 / ((t.values.len()+1)*visits)
-    let trials = if total > cap { cap } else { total }
+    Probes { choices, total, remaining }
+}
+
+priv fn Probes.input(p: Probes, k: u64) -> Vec<u64> {
+    let index = k
+    let args: Vec<u64> = []
+    for xs in p.choices {
+        args.push(xs[index % xs.len()])
+        index /= xs.len()
+    }
+    args
+}
+
+/// Failure to find a counterexample never authorizes a positive result.
+fn examples(t: Trace, limit: u64) -> Option<Vec<u64>> fails { Problem } {
+    let p = probes(t,limit,false)
     let gap: Option<Site> = .None
-    for k in 0..trials {
-        let index = k
-        let args: Vec<u64> = []
-        for xs in choices {
-            args.push(xs[index % xs.len()])
-            index /= xs.len()
-        }
-        if t.bounded(args)? is .Some(.Fault { kind, site, .. }) {
+    for k in 0..p.total {
+        let args = p.input(k)
+        if t.bounded(args,mut p.work)? is .Some(.Fault { kind, site, .. }) {
             if kind is .Some { return .Some(move args) }
             if gap is .None { gap = .Some(site) }
         }
+        if t.fueled() && p.work <= t.values.len()+t.events.len() { break }
     }
     if gap is .Some { fail Problem { why: "compiler-inferred guard is false", site: gap } }
     .None
+}
+
+priv fn Probes.returns(mut p: Probes, t: Trace, args: Vec<u64>) -> bool fails { Problem } {
+    if p.remaining == 0 || (t.fueled() && p.work <= t.values.len()+t.events.len()) {
+        fail Problem { why: "normal-return witness search exhausted" }
+    }
+    p.remaining -= 1
+    if t.fueled() { return t.bounded(args,mut p.work)? is .Some(.Normal) }
+    t.observe(args)? is .Normal
+}
+
+/// Consumer selection is independent of the producer's search budget.
+/// A truncated product can leave later coordinates at zero throughout
+/// the search, so try each unit vector and vary each word separately.
+fn witness(t: Trace) -> Vec<u64> fails { Problem } {
+    let p = probes(t,MAX_SEARCH,true)
+    let args = Vec.filled(t.inputs,0u64)
+    if p.returns(t,args)? { return args }
+    for i in 0..t.inputs {
+        if t.values[i].width == 0 { continue }
+        args[i] = 1
+        if p.returns(t,args)? { return args }
+        args[i] = 0
+    }
+    for i in 0..t.inputs { if t.values[i].width > 0 { args[i] = 1 } }
+    if p.returns(t,args)? { return args }
+    args = Vec.filled(t.inputs,0u64)
+    for i in 0..t.inputs {
+        for n in p.choices[i].clone() {
+            if n <= 1 { continue }
+            args[i] = n
+            if p.returns(t,args)? { return args }
+        }
+        args[i] = 0
+    }
+    for i in 0..t.inputs {
+        let w = t.values[i].width
+        args[i] = if w < 8 { maximum(w) } else { 64u64 }
+    }
+    if p.returns(t,args)? { return args }
+    for k in 0..p.total {
+        let xs = p.input(k)
+        if p.returns(t,xs)? { return xs }
+    }
+    fail Problem { why: "vacuous domain or no representable normal-return witness found" }
 }

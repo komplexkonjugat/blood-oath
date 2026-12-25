@@ -17,6 +17,9 @@ struct Elab {
     globals: Vec<str> = []
     operators: Map<u32, str> = Map.new<u32, str>()
     slots: Map<str, u32> = Map.new<str, u32>()
+    digits: Option<u32> = .None
+    machine_owner: Option<str> = .None
+    owner: str = ""
     current: str = ""
     at: Position = Position {}
     depth: u64 = 0
@@ -96,7 +99,10 @@ fn Elab.lookup(mut e: Elab, at: Position, name: str, goal: Option<u32>) -> Typed
         }
     }
     if primitive(name) is .Some(op) { return e.constant(op)? }
-    if e.slots.get_cloned(name) is .Some(slot) { return e.global(slot)? }
+    if e.slots.get_cloned(name) is .Some(slot) {
+        if slot == AMBIGUOUS { fail e.issue(at,"name","ambiguous `$name`; use module.name",goal,.None) }
+        return e.global(slot)?
+    }
     if name == e.current {
         fail e.issue(at, "recursion", "`${name}` cannot call itself; use induction and its recursive result", goal, .None)
     }
@@ -172,6 +178,7 @@ fn Elab.family(mut e: Elab, at: Position, ty: u32, op: oath.core.Primitive, arit
 /// copies. Neither hash iteration order nor conversion scratch enters a file.
 /// Only syntax is shared: inference still visits each occurrence in context.
 priv struct Export {
+    limit: u64
     table: oath.core.Terms = oath.core.Terms {}
     ids: Map<u32, u32> = Map.new<u32, u32>()
     interned: Map<oath.core.Node, u32> = Map.new<oath.core.Node, u32>()
@@ -200,7 +207,7 @@ priv fn Export.visit(mut out: Export, g: oath.core.Terms, id: u32, depth: u64) -
         out.ids.insert(id, slot)
         return slot
     }
-    if out.table.nodes.len() >= oath.core.MAX_SOURCE { fail oath.core.Refusal.Limit }
+    if out.table.nodes.len() >= out.limit { fail oath.core.Refusal.Limit }
     let here = out.table.add(translated)
     out.interned.insert(translated, here)
     out.ids.insert(id, here)
@@ -209,12 +216,14 @@ priv fn Export.visit(mut out: Export, g: oath.core.Terms, id: u32, depth: u64) -
 
 /// Share the same syntax compactor with other untrusted term producers.
 /// The returned terms still need a fresh kernel check.
-fn compact(g: oath.core.Terms, id: u32) -> oath.core.Terms fails { oath.core.Refusal } {
-    let out = Export {}
+pub fn compact(g: oath.core.Terms, id: u32, remaining: u64 = oath.core.MAX_SOURCE)
+    -> oath.core.Terms fails { oath.core.Refusal }
+{
+    let out = Export { limit: std.num.min(remaining,oath.core.MAX_SOURCE) }
     let _ = out.visit(g, id, 0)?
     move out.table
 }
 
-fn Elab.export(e: Elab, id: u32) -> oath.core.Terms fails { oath.core.Refusal } {
-    compact(e.k.sig.terms,id)?
+fn Elab.export(e: Elab, id: u32, remaining: u64) -> oath.core.Terms fails { oath.core.Refusal } {
+    compact(e.k.sig.terms,id,remaining)?
 }

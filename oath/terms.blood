@@ -29,6 +29,15 @@ fn Tree.app(mut g: Tree, f: u32, x: u32) -> u32 { g.node(.App { callee: f, argum
 
 fn Tree.num(mut g: Tree, n: u64) -> u32 {
     let x = g.prim(.Zero)
+    if n > 64 {
+        let v = n
+        let size = 0u64
+        while v > 0 { v /= 2; size += 1 }
+        for i in 0..size {
+            x = g.call(if (n >> (size-1-i)) & 1 == 0 { "bit0" } else { "bit1" },[x])
+        }
+        return x
+    }
     let s = g.prim(.Succ)
     for _i in 0..n { x = g.app(s,x) }
     x
@@ -38,6 +47,12 @@ fn Tree.call(mut g: Tree, name: str, args: Vec<u32>) -> u32 {
     // Unknown names produce an out-of-scope global, never an assumption.
     let slot = g.slots.get_cloned(name) ?? std.u32.MAX
     let f = g.node(.Global(slot))
+    for arg in args { f = g.app(f,arg) }
+    f
+}
+
+fn Tree.builtin(mut g: Tree, op: oath.core.Primitive, args: Vec<u32>) -> u32 {
+    let f = g.prim(op)
     for arg in args { f = g.app(f,arg) }
     f
 }

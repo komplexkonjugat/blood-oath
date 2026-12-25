@@ -1,0 +1,26 @@
+import spec
+import loops
+import induction
+
+theorem entry(x: Nat) ->
+  Terminates(D(x),fn(r: Nat) => r == S(x),fn(k: Nat) =>
+    guard(I64NatBool(x),
+      visits(And(Nat,Nat),fn(s: And(Nat,Nat), more: And(Nat,Nat) -> Run) =>
+        branch(lt(fst(s),x),
+          guard(I64NatBool(fst(s)+1),
+          guard(I64NatBool(snd(s)+2),more(pair(fst(s)+1,snd(s)+2)))),
+          returned(snd(s))),k,pair(0,0)))) {
+    finish(x)
+}
+
+theorem live ->
+  Live(D(3),fn(k: Nat) =>
+    guard(I64NatBool(3),
+      visits(And(Nat,Nat),fn(s: And(Nat,Nat), more: And(Nat,Nat) -> Run) =>
+        branch(lt(fst(s),3),
+          guard(I64NatBool(fst(s)+1),
+          guard(I64NatBool(snd(s)+2),more(pair(fst(s)+1,snd(s)+2)))),
+          returned(snd(s))),k,pair(0,0)))) {
+    loop_live(D(3),Answer(3),fn(k) => guard(I64NatBool(3),visits(State,step(3),k,pair(0,0))),
+        goal.entry(3),within(3,num_le(3,1000000)))
+}

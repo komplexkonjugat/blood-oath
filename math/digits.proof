@@ -1,0 +1,95 @@
+import product
+
+// Each lemma peels one binary digit. Keep the arguments of the previous
+// equation syntactically identical: conversion never evaluates a long sum.
+theorem sum00(a: Nat, b: Nat, c: Nat, h: a+b == c) -> bit0(a)+bit0(b) == bit0(c) {
+    trans(add_four(a,a,b,b),cong(bit0,h))
+}
+theorem sum10(a: Nat, b: Nat, c: Nat, h: a+b == c) -> bit1(a)+bit0(b) == bit1(c) {
+    cong(Succ,sum00(a,b,c,h))
+}
+theorem sum01(a: Nat, b: Nat, c: Nat, h: a+b == c) -> bit0(a)+bit1(b) == bit1(c) {
+    trans(add_succ(bit0(a),bit0(b)),sum10(a,b,c,h))
+}
+theorem bit0_next(x: Nat) -> bit0(Succ(x)) == Succ(bit1(x)) {
+    cong(Succ,add_succ(x,x))
+}
+theorem sum11(a: Nat, b: Nat, c: Nat, h: Succ(a+b) == c) -> bit1(a)+bit1(b) == bit0(c) {
+    trans(cong(Succ,sum01(a,b,a+b,refl)),symm(bit0_next(a+b)),cong(bit0,h))
+}
+theorem carry00(a: Nat, b: Nat, c: Nat, h: a+b == c) -> Succ(bit0(a)+bit0(b)) == bit1(c) {
+    sum10(a,b,c,h)
+}
+theorem carry01(a: Nat, b: Nat, c: Nat, h: Succ(a+b) == c) -> Succ(bit0(a)+bit1(b)) == bit0(c) {
+    sum11(a,b,c,h)
+}
+theorem carry10(a: Nat, b: Nat, c: Nat, h: Succ(a+b) == c) -> Succ(bit1(a)+bit0(b)) == bit0(c) {
+    trans(cong(Succ,sum10(a,b,a+b,refl)),symm(bit0_next(a+b)),cong(bit0,h))
+}
+theorem carry11(a: Nat, b: Nat, c: Nat, h: Succ(a+b) == c) -> Succ(bit1(a)+bit1(b)) == bit1(c) {
+    cong(Succ,sum11(a,b,c,h))
+}
+theorem inc0(a: Nat) -> Succ(bit0(a)) == bit1(a) { refl }
+theorem inc1(a: Nat, b: Nat, h: Succ(a) == b) -> Succ(bit1(a)) == bit0(b) {
+    trans(symm(bit0_next(a)),cong(bit0,h))
+}
+theorem carry_left(a: Nat, b: Nat, h: Succ(a) == b) -> Succ(0+a) == b { h }
+theorem carry_right(a: Nat, b: Nat, h: Succ(a) == b) -> Succ(a+0) == b {
+    trans(cong(Succ,add_zero(a)),h)
+}
+
+theorem product_top(b: Nat) -> bit1(0)*b == b { one_mul(b) }
+theorem product0(a: Nat, b: Nat, c: Nat, h: a*b == c) -> bit0(a)*b == bit0(c) {
+    trans(add_mul(a,a,b),cong(bit0,h))
+}
+theorem product1(a: Nat, b: Nat, c: Nat, d: Nat, h: a*b == c, e: b+bit0(c) == d) -> bit1(a)*b == d {
+    trans(cong(add(b),product0(a,b,c,h)),e)
+}
+theorem product_flip(a: Nat, b: Nat, c: Nat, h: a*b == c) -> b*a == c {
+    trans(mul_comm(b,a),h)
+}
+
+// A difference in a higher digit dominates either low digit.
+theorem lt01_same(a: Nat) -> Lt(bit0(a),bit1(a)) { le_refl(bit1(a)) }
+theorem lt10(a: Nat, b: Nat, h: Lt(a,b)) -> Lt(bit1(a),bit0(b)) {
+    rewrite(bit0_next(a),fn(x) => Le(x,bit0(b)),plus_mono(Succ(a),Succ(a),b,b,h,h))
+}
+theorem lt00(a: Nat, b: Nat, h: Lt(a,b)) -> Lt(bit0(a),bit0(b)) {
+    weaken(bit1(a),bit0(b),lt10(a,b,h))
+}
+theorem lt01(a: Nat, b: Nat, h: Lt(a,b)) -> Lt(bit0(a),bit1(b)) {
+    raise(Succ(bit0(a)),bit0(b),lt00(a,b,h))
+}
+theorem lt11(a: Nat, b: Nat, h: Lt(a,b)) -> Lt(bit1(a),bit1(b)) {
+    raise(Succ(bit1(a)),bit0(b),lt10(a,b,h))
+}
+theorem pos0(a: Nat, h: Lt(0,a)) -> Lt(0,bit0(a)) { lt00(0,a,h) }
+theorem pos1(a: Nat) -> Lt(0,bit1(a)) { refl }
+
+theorem pow2_succ_bit0(k: Nat) -> pow2(Succ(k)) == bit0(pow2(k)) { refl }
+theorem pow2_pos(k: Nat) -> Lt(0,pow2(k)) { rw(capacity_power(k),refl) }
+theorem bound0(k: Nat, a: Nat, h: Lt(a,pow2(k))) -> Lt(bit0(a),pow2(Succ(k))) {
+    rw(pow2_succ_bit0(k),lt00(a,pow2(k),h))
+}
+theorem bound1(k: Nat, a: Nat, h: Lt(a,pow2(k))) -> Lt(bit1(a),pow2(Succ(k))) {
+    rw(pow2_succ_bit0(k),lt10(a,pow2(k),h))
+}
+theorem bound_fits(k: Nat, a: Nat, h: Lt(a,pow2(k))) -> Fits(k,a) {
+    rewrite(capacity_power(k),Lt(a),h)
+}
+theorem below_next(k: Nat, a: Nat, h: Lt(a,pow2(k))) -> Lt(a,capacity(Succ(k))) {
+    le_trans(a,capacity(k),bit0(capacity(k)),bound_fits(k,a,h),le_add(capacity(k),capacity(k)))
+}
+
+// Use the original small numerals at the boundary. Only those conversions
+// compare a unary literal with a binary expansion, never the whole product.
+theorem digit_eq(f: Nat -> Nat -> Nat, a: Nat, b: Nat, c: Nat, x: Nat, y: Nat, z: Nat,
+                 ax: a == x, by: b == y, cz: c == z, eq: f(x,y) == z) -> f(a,b) == c {
+    rw(ax,by,cz,eq)
+}
+theorem digit_lt(a: Nat, b: Nat, x: Nat, y: Nat, ax: a == x, by: b == y, h: Lt(x,y)) -> Lt(a,b) {
+    rw(ax,by,h)
+}
+theorem digit_bound_at(a: Nat, x: Nat, k: Nat, ax: a == x, h: Lt(x,pow2(k))) -> Lt(a,pow2(k)) {
+    rw(ax,h)
+}

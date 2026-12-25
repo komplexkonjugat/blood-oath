@@ -2,9 +2,10 @@
 
 `oath_kernel` contains only `oath.core` and has no package dependencies or
 host capabilities. **The consumer supplies the goal.** `check` checks one
-closed term against a type. `check_module` repeats the same declaration
-rule in order, starting with the fixed signature and an empty prefix.
-All positive CLI verdicts require this module check, including cache hits.
+closed term against a type. `check_module` and `check_graph` repeat the
+same declaration rule in order, starting with the fixed signature and an
+empty prefix. All positive CLI verdicts require fresh checking, including
+cache hits.
 Decision diagram search lives in a separate package outside the verifier's
 dependencies. Its [optional compiler](../prover/README.md) emits candidate
 core terms. A diagram verdict, an old `OATH1` file or a checksum cannot
@@ -12,20 +13,22 @@ establish a judgment.
 
 ## What the consumer checks
 
-For mathematics, the consumer supplies a proof source or an OCS file.
-Source replay uses declarations and transparent definitions, skipping
-theorem bodies. A standalone replay establishes precisely those statements.
+For mathematics, the consumer supplies a proof source, a standalone OCS
+or a [module graph](#checked-imports) in OGS. Source replay uses declarations
+and transparent definitions, skipping theorem bodies. Raw replay establishes
+precisely the statements in the selected specification.
 
-For a Blood function, the consumer [links](../oath/link.blood) the selected
+For a Blood contract, the consumer [links](../oath/link.blood) the selected
 source closure again, decodes its BIR, and [rebuilds](../oath/bridge.blood)
 the required suffix. The prefix is pinned by the SHA-256 of its full OCS,
 including the definitions. Two declaration labels bind the complete subject
 digest. [Replay](../oath/replay.blood) compares the whole expected OCS byte
 for byte and checks every definition and proof, including the prefix.
-The [source and BIR translation](../oath/trace.blood) is a separate trust
-assumption: the core checks terms and does not interpret BIR.
+The core checks terms. Source lowering and [BIR translation](../oath/trace.blood)
+are separate assumptions of linked Blood replay. A separate [Lean check](#independent-certification)
+relates selected judgments to the scalar BIR machine.
 See the [linked goals](../docs/BRIDGE.md) for the precise subject fields,
-the scalar and iteration prefix digests, and the complete generated terms.
+the five prefix digests, and examples of the generated terms.
 
 For each assignment in range, the [run](../math/run.proof) must return
 normally exactly when the specified domain holds, and be excluded exactly
@@ -35,15 +38,59 @@ do neither. [Correct](../math/bridge.proof) also constrains the actual
 returned value on admitted inputs. A separate `Admitted` theorem and
 agreement with Blood's evaluator on that witness guard against vacuity.
 
-The bridge represents unsigned words by bounded naturals. Checked and
-inferred addition, subtraction, division and remainder impose the same
-path-specific guards. Unsigned wrapping addition and subtraction use
-`wrap_add` and `wrap_sub`; wrapping multiplication and signed arithmetic
-are unsupported. The bridge checks both successors, the order and sites
+For a [frozen specification](../docs/FROZEN.md), the consumer separately
+approves the typed domain and result function. It rejects every opaque
+dependency of these definitions, including dependencies in their types.
+The [frozen entry](../oath/frozen.blood) quantifies over naturals with
+input representation checks inside the run. `OnDomain(d,P,t)` requires
+normal return and `P(value(t))` wherever `d` holds. Here `P(r)` is
+`r == S(x)`. There is no obligation outside the domain. `Admitted` and
+evaluator agreement on a concrete normal return are still required.
+
+The verifier pins the 202-declaration [machine](../math/machine.proof)
+prefix by the digest of its complete OCS. It reconstructs the specification
+modules from consumer sources and requires the root to import the
+specification first. This fixes the global addresses used by the root
+statements. Private modules may follow the specification in the root's
+import order. [Linked replay](../oath/frozen_replay.blood) compares every
+prefix module's dependencies and declaration tables, plus the exact
+reconstructed root statements and labels. It checks all proofs, including
+those in the prefix and private modules, with `check_graph` from scratch.
+
+For a [scalar loop](../docs/BRIDGE.md#scalar-loops), the run takes a
+natural visit count. At zero visits the header faults. An admitted input
+requires some count giving a normal return and the requested result.
+Contract exclusion is checked at zero, before any visit. The admission
+theorem packages a count and `Admitted` for the chosen input. These
+are [definitions and theorems](../math/loops.proof) in the existing
+calculus. Contract replay pins 219 declarations. A frozen loop root
+imports `spec` first and the 17-declaration extension of `machine` second.
+
+For [direct recursion](../docs/BRIDGE.md#direct-recursion), the count
+bounds call depth. At zero a recursive call fails; at successor depth
+its body binds successive results using the same smaller depth for each
+sibling. The [library](../math/recursion.proof) uses ordinary induction
+and dependent pairs. The measure and decrease proof stay private.
+Contract replay pins 240 declarations. A recursive frozen root imports
+`spec`, `loops`, then the 21 additional declarations in `recursion`.
+
+An [equivalence graph](../docs/FROZEN.md#check-a-substitution) has an
+additional root. Linked replay reconstructs both pairs of `entry` and
+`live` declarations, the ordered imports and the equality statement
+before checking the graph. The equality quantifies over the approved
+domain, with independent visit or call-depth witnesses and both normality proofs.
+Both concrete admission points are replayed in the evaluator.
+
+The bridge represents unsigned words by bounded naturals. Frozen mode
+also admits `i64` in `0..2^63-1` and requires constant divisors.
+Checked and inferred addition, subtraction, multiplication, division and
+remainder impose the same [path-specific guards](../docs/BRIDGE.md#control-flow-and-arithmetic).
+Only contract mode permits unsigned wrapping addition and subtraction
+using `wrap_add` and `wrap_sub`. The bridge checks both successors, the order and sites
 of contract failures and coverage at returns. It trusts Blood's lowering
 of the source expressions. Acyclic jumps to lower block numbers are
-allowed. Active recursive calls and all cycles outside the scan rule
-below are refused.
+allowed. Mutual recursion, multiple recursive bodies and block cycles
+outside the scalar loop and scan rules are refused.
 
 The [scan rule](../oath/scan.blood) requires a straight-line preheader
 that builds one immutable Boolean array from one to eight arguments in
@@ -61,8 +108,8 @@ out is a fault. This is ordinary natural-number induction in the core.
 There are at most 64 input bits, 1,024 registers and slots per frame,
 32 active calls, 2,048 block visits and 65,536 scalar expressions.
 Reaching 128 pending alternatives at block entry exhausts the path budget.
-Unsigned literals greater than 64 are excluded from positive translation.
-The diagnostic evaluator can still check concrete failures on larger literals.
+Literals above 64 use [binary notation](../docs/PROOFS.md#large-naturals)
+in the machine prefix. The fixed signature and conversion rules are unchanged.
 
 `OCV1` is a [counterexample-only format](../oath/evidence.blood): four
 ASCII bytes, a 32-byte subject, a packed `Violation` with unsigned arguments
@@ -71,6 +118,36 @@ requires the exact trap kind, function and site in Blood's evaluator,
 including caller blame for failed preconditions. Evaluator gaps and the
 100,000-step limit leave either kind of witness unconfirmed. Refusing
 a proof never establishes a counterexample.
+
+### Frozen counterexamples
+
+The [OCV2 codec](../oath/counterexample.blood) accepts a single negative
+record, at most 4,194,304 bytes including framing. `L(x)` is the canonical
+unsigned varint length in bytes followed by exactly `x`:
+
+```text
+body = ASCII("OCV2") || L(header) || L(OGS1) || L(OGP1)
+file = body || SHA256(body)
+```
+
+`header` is at most 1,024 bytes. Its `bind.Pack` fields in order are
+the Claim and Implementation digests (64 hexadecimal characters each),
+the vector of one to eight typed inputs, the result word type, and an
+observation. A word type contains its bit width and signedness. An input
+contains the type followed by its natural value. A mismatch records the
+expected and observed values; a trap records its kind, function index
+and optional BIR origin. No trailing bytes are accepted. The embedded
+[graph](#graph-framing) retains all its own checks and limits.
+
+The consumer reconstructs `domain : Holds(D(x))` at the recorded input.
+A mismatch also requires `expected : S(x) == v`. Each root label appends
+the full Claim/Implementation binding in unpadded Base32. Only after
+checking the graph does the consumer compare the model's observation
+with Blood's evaluator and the entire reproduced header with the supplied
+one. A normal result must differ from the checked `v`. A trap must match
+in kind, function and origin. An entry precondition failure on a proved
+in-domain input violates `OnDomain`. An out-of-domain trap, an inferred
+guard failure or a value outside the representation proves no violation.
 
 ## Closed dependent terms
 
@@ -279,10 +356,118 @@ The encoder, decoder and checker charge proof tables against the space
 remaining **after** statements and definitions. At most 11 bytes per node
 (one tag and two five-byte `u32`s) gives conservative maxima of 396,294
 bytes for OCS and 361,542 for OCP, including framing. These bounds even
-allow out-of-range references, which the checker will reject. The signature
-plus a fully transparent prefix leaves over 24,576 arena nodes for scratch.
-One substitution into a shared term can nevertheless expand past that
-space. The arena limit then refuses conversion regardless of fuel.
+allow out-of-range references, which the checker will reject. In a standalone
+module, the signature plus a fully transparent prefix leaves over 24,576
+arena nodes for scratch. One substitution into a shared term can nevertheless
+expand past that space. The arena limit then refuses conversion regardless
+of fuel.
+
+### Checked imports
+
+[`check_graph`](core/graph.blood) takes a nonempty sequence of modules,
+each with an ordered list of direct dependencies and its own proof stream.
+The last module is the root. Visit direct dependencies from left to right,
+skip already visited modules and emit each module after its dependencies
+(depth-first postorder). This traversal from the root must reproduce the
+entire input sequence. Every edge must point strictly backwards. Duplicate
+edges from one module, duplicate modules, empty modules, cycles, unreachable
+modules and other topological orders are refused. Within the core a module
+is identified structurally by its ordered dependencies and local
+specification. Names must be unique within each module.
+
+Each module numbers globals from zero in **its own** postorder. Imported
+declarations come first, then local declarations in source order. The
+checker computes that postorder by concatenating its direct dependencies'
+postorders, keeping the first occurrence of each module, then appending
+the module itself. Let `start(M)` count the declarations before `M` in
+the root's postorder. A reference to declaration `j` of `M` relocates to
+`start(M) + j`. No relocation map comes from either file.
+
+For example, `B` and `C` import `A`, `D` imports `[B,C]`, `E` imports
+`[C,B]`, and the root imports `[D,E]`. With one declaration each before
+`E`, the physical order starts `A,B,C,D,E`. The imports of `E` are
+`A,C,B`, so their local indices `0,1,2` map to `0,2,1`. Its first local
+declaration maps to `4`. No index in `E` can select `D` at `3`.
+
+[Loading](core/check.blood) checks every `Global` in every statement,
+definition and proof, including unused nodes. The index must have a
+translation and the translated slot must already have been checked.
+This second test excludes the current and later local declarations.
+Local de Bruijn indices and table-relative child edges keep their meaning.
+The checker visits each module once, extending a single environment.
+Each module must supply exactly its own theorem witnesses.
+
+#### Graph framing
+
+The [graph codec](../proof/graph.blood) runs outside `oath.core`. Let
+`U(n)` be minimal unsigned LEB128, `L(x) = U(byte_length(x)) || x`, and
+`H(tag, context, frame) = SHA256(L(tag) || L(context) || L(frame))`.
+Tags are ASCII. All IDs and bare digests occupy 32 raw bytes. `deps` is
+the concatenation of the `k` direct dependency IDs in order.
+
+```text
+module_id = H("oath.module.v1", deps, OCS1)
+proof_id  = H("oath.proof.v1", module_id, OCP1)
+
+OGS1 = "OGS" || 0x01 || U(n)
+       || n records (module_id || U(k) || deps || L(OCS1))
+       || root_module_id
+OGP1 = "OGP" || 0x01 || SHA256(OGS1) || U(n)
+       || n records (module_id || L(OCP1) || proof_id)
+```
+
+The consumer reconstructs or pins the complete OGS, including its root.
+The decoder requires unique recomputed module IDs, earlier dependencies,
+the final module's ID as root and one matching OGP record per module in
+the same order. It verifies the graph digest, each proof ID, the local
+OCP checksum and its local OCS digest. Both files and every nested frame
+must end exactly. A local OCS/OCP pair uses the unchanged standalone
+encoding; interpreting its globals can require the surrounding graph.
+
+Changing a label, statement, transparent value or dependency order changes
+the module identity and hence the identities of its dependents. Paths
+and opaque witnesses are absent from OGS. Replacing an opaque proof
+changes its evidence while preserving the specification. **Opacity only
+restricts conversion.** A theorem of type `Nat` can have witness `0` or
+`1`. A transparent function returning that theorem can reduce to the
+opaque slot; neither numeral is exposed. The graph digest identifies all
+the chosen syntax, including auxiliary declarations. The consumer uses
+a [separate Claim digest](../docs/FROZEN.md#what-identifies-the-result)
+to authorize the domain and function independently of those auxiliaries.
+
+#### Graph limits
+
+| Resource | Per module | Whole graph |
+|---|---:|---:|
+| Modules, direct dependency edges, longest path including root | — | 32, 128, 16 |
+| Encoded bytes | 512 KiB per OCS or OCP | 4 MiB for OGS and OGP together |
+| Declarations | 512 | 4,096 |
+| Serialized nodes, including evidence | 32,768 | 262,144 |
+| Checking fuel | 2,000,000 | 16,000,000 |
+| Live Blood arena nodes | 65,536 | 65,536 shared |
+
+The 8,192-node table bound and traversal depth `< 128` still apply.
+The decoder bounds lengths before reading tables and passes the remaining
+declaration and node budgets to each local decoder. The checker recomputes
+the syntax counts.
+
+The byte limits protect the readers even on malformed inputs. The syntax
+limits imply a smaller maximum: allow 11 bytes per node, 72 overhead bytes
+per declaration including its proof table length, 179 per module for
+headers, lengths and IDs, 32 per edge and 74 for the two outer headers and
+root. This gives at most 3,188,394 bytes combined. The [boundary tests](../lean/Checks/Graph.lean)
+use padding to reach 512 KiB per frame and 4 MiB per pair. At the limit
+the decoder sees trailing bytes; one byte over, the size check refuses
+the input first.
+
+Each module receives `min(2,000,000, remaining fuel)`;
+only unused allowance returns to the graph balance. Repeated unfolding
+of a shared transparent definition still costs fuel. `conversion_fuel`
+counts all non-synthesis ticks, including substitution, head reduction
+and equality checks. The arena includes the signature, all retained
+types and transparent bodies, the current proof and checking scratch.
+Dropping scratch or an opaque body frees space without restoring fuel.
+The arena limit counts term nodes, not total process memory.
 
 ## Independent certification
 
@@ -291,11 +476,34 @@ and consistency for the empty environment and each valid extension. An
 opaque slot has a checked witness for the consistency proof and remains
 stuck in conversion. [`checkModule_sound`](../lean/Oath/Module.lean)
 establishes that acceptance of bounded tables implies the ordered
-derivation above. It gives no completeness result on refusal.
+derivation above. [`checkGraph_sound`](../lean/Oath/Graph.lean) establishes
+admissibility, local table validity and an ordinary derivation of the
+relocated declarations from the empty prefix. Neither theorem establishes
+completeness on refusal.
 
-The compiled Lean checker reads the same OCS and OCP independently.
+The compiled Lean checker reads both pairs of formats independently.
 [Kernel replay](../lean/KernelReplay.lean) also proves acceptance and
-derivability of ten concrete decoded modules by ordinary Lean kernel
-reduction. Byte decoding, the binding between those terms and the files,
-the Blood implementation, exact work accounting and BIR translation
-remain separate obligations.
+derivability of eleven concrete standalone modules, the six-module
+`unsigned` graph and the four-module `double` graph by ordinary Lean
+kernel reduction. [Loop replay](../lean/LoopReplay.lean) checks a twelfth
+module, `countdown`, and the `repeated` and `equiv` graphs.
+[CallContract](../lean/CallContract.lean) checks the thirteenth module,
+`recede`. [CallReplay](../lean/CallReplay.lean) and [PairReplay](../lean/PairReplay.lean)
+check the `bisect`, `split` and `bisect-split` graphs. Both
+[segmented table expansion](../lean/Oath/Segments.lean) and
+[segmented synthesis](../lean/Oath/Chunks.lean) recover the original
+checker result with its exact remaining fuel.
+
+For the [scalar BIR checks](../lean/README.md#scalar-bir-adequacy), Lean
+additionally reduces its own v31 decoder on literal envelopes. The
+ordered derivation supplies the meaning of the pinned definitions and
+the two checked theorems. Agreement with the independently reconstructed
+statements gives finite, unique machine executions for the selected
+inputs. For [substitution](../lean/Oath/BIR/Equiv.lean), the derivation
+also supplies two independent bounds, both admissions and the final
+equality. The [loop comparison](../lean/LoopSemantics.lean) counts header
+visits; the [recursive comparison](../lean/CallSemantics.lean) bounds
+call depth. These are consequences of the existing rules.
+Certificate byte decoding, file identification, source binding, agreement
+with Blood's implementation and exact work accounting remain separate
+obligations.

@@ -1,0 +1,10 @@
+namespace demo
+
+// The outer precondition excludes zero. Recursive calls must meet it.
+pub fn recede(x: u8) -> u8
+    requires x > 0
+    ensures { r => r == 1 }
+{
+    if x == 1 { return 1 }
+    recede(x - 1)
+}

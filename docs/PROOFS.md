@@ -12,8 +12,9 @@ blood-oath proof bench math/sorting.proof --json
 Each command checks a complete ordered collection of definitions and theorems.
 Proofs concern the pure functions defined in these files. The mathematical
 checker makes no claim about a similarly named Blood function or its compiled
-code. The [linked verifier](BRIDGE.md) derives statements from Blood code
-and uses the same calculus and OCS/OCP evidence format.
+code. The [linked verifier](BRIDGE.md) uses the same calculus. You can
+[attach derivations](#attaching-a-proof-to-a-blood-function) for an ordinary
+contract or supply a [frozen specification](FROZEN.md) and a proof graph.
 
 ## A first theorem
 
@@ -112,22 +113,278 @@ conversion work.
 ### Files and names
 
 An initial `import name` reads `name.proof` in the same directory. Imports
-are visited depth first, once per resolved path. The scope is a single
-ordered prefix with no forward references, cycles or duplicate global names.
+are visited depth first, once per resolved path. By default the checker
+collects the files into a single ordered module with no forward references,
+cycles or duplicate global names. Use [modular imports](#modular-imports)
+to give each file its own scope.
 Each file must contain complete declarations. `//` starts a line comment.
 Identifiers use ASCII letters, underscores and digits, start with a letter
 or underscore, and occupy at most 64 bytes. Local names can hide globals;
-diagnostics qualify hidden names with `global.`. Reusing an active local
-name is an error. `infix + = add` binds an operator to a previous
-declaration, with precedence `*`, then `+`/`-`, then `==`, then `->`.
-Numbers up to 64 abbreviate iterated `Succ`; the mathematical type has no
-such upper bound.
+diagnostics in the default mode qualify hidden names with `global.`.
+Reusing an active local name is an error. `infix + = add` binds an
+operator to a previous declaration, with precedence `*`, then `+`/`-`,
+then `==`, then `->`.
+Numbers up to 64 abbreviate iterated `Succ`. This is the literal limit
+in standalone files. Modular sources can use [binary notation](#large-naturals)
+for larger numbers. The mathematical type `Nat` is unbounded.
 
 Each import closure has limits of 32 files, 256 KiB of UTF-8 input and
 32,768 tokens. Expression nesting and local contexts are limited to 48.
 Line and column numbers start at one; columns and zero-based offsets count
-bytes. The [module limits](../kernel/RULES.md#ordered-modules) apply to
-all imported declarations together.
+bytes. In the default mode the [module limits](../kernel/RULES.md#ordered-modules)
+apply to all imported declarations together.
+
+### Modular imports
+
+Add `--dag` to a `proof` command to check each file as a separate module.
+For example, [combined.proof](../math/combined.proof) imports `examples`
+and `bridge`. Both libraries use arithmetic. They also give different
+meanings to `Run`, `Fits` and `done`. This declaration takes a sorted run
+and constructs an execution result containing its length:
+
+```text
+import examples
+import bridge
+
+def count_rows(r: mergesort.Run(Record,field)) -> run.Run {
+    returned(length(Record,fst(r)))
+}
+```
+
+In this scope, bare `Run` is ambiguous. Use the defining file's stem to
+qualify a name, including a transitive import. The rest of the example
+uses `unsigned.Fits` and `midpoint.Fits` for two different bounds, and
+`bridge.done` and `binary.done` for a correctness proof and an empty
+search result. A bare global is available only when exactly one visible
+declaration has that name. A later declaration in the importing file
+cannot break a tie. Local binders still have priority over bare globals.
+
+Every file must be named `name.proof` and contain at least one declaration.
+Its scope consists of its direct and transitive imports and earlier local
+declarations. Importing two siblings in a root gives neither sibling
+access to the other. Put each direct import on its own line, once, in
+the desired order. Shared dependencies are checked once. Conflicting
+imported infix bindings are rejected. The source limits above still
+apply to the whole closure. Each file has its own module limits and
+the closure also has [graph limits](../kernel/RULES.md#graph-limits).
+
+```sh
+blood-oath proof check math/combined.proof --dag
+blood-oath proof export math/combined.proof --dag --out build/combined.ogs
+blood-oath proof certify math/combined.proof --dag --out build/combined.ogp
+blood-oath proof replay math/combined.proof build/combined.ogp --dag
+blood-oath proof replay build/combined.ogs build/combined.ogp --dag --json
+blood-oath proof bench math/combined.proof --dag --json
+```
+
+Source replay reconstructs all dependencies, statements and transparent
+definitions. It skips balanced theorem bodies in **every** file; you can
+also write `;` in their place. Raw replay needs the independently selected
+`.ogs` and the matching `.ogp`. Both routes check the entire graph from
+scratch. The default `.ocs`/`.ocp` mode and `--dag` are explicit choices;
+there is no retry in another mode. Ordinary contract attachments use the
+exact ordered suffix described below. Frozen attachments can import
+[private modules](FROZEN.md#writing-an-attachment).
+
+In the JSON report, `subject` is the digest of the complete `.ogs`,
+`graph.root` is the root module ID, and theorem names start with the
+zero-based module index in dependency postorder. The graph contains no
+file names. The example checks **365 declarations in 27 modules** with
+33,502 serialized nodes, exceeding the single-module limit of 32,768.
+See the [wire format](../kernel/RULES.md#graph-framing) and
+[independent replay costs](../lean/README.md#graph-replay).
+
+### Large naturals
+
+Run this example with `--dag`:
+
+```sh
+blood-oath proof bench math/compute.proof --dag --json
+blood-oath proof export math/compute.proof --dag --out build/compute.ogs
+blood-oath proof certify math/compute.proof --dag --out build/compute.ogp
+blood-oath proof replay build/compute.ogs build/compute.ogp --dag
+```
+
+The [computation](../math/compute.proof) proves that the sum of the first
+million squares is `333333833333500000`. Expanding a million recursive
+calls would exhaust the checker. Instead, [squares.proof](../math/squares.proof)
+defines the sum by recursion and proves `6*squares(n) == n*(n+1)*(2*n+1)`
+by induction. [Machine bounds](../math/machine_bounds.proof) evaluates
+each factor and product at the endpoint and proves the numerator is
+strictly below `capacity(63)`. Cancellation identifies the answer.
+
+To try the arithmetic notation, save this as `math/large.proof` and run
+`blood-oath proof check math/large.proof --dag`:
+
+```text
+import digits
+import polynomial
+
+theorem next -> 1000000+1 == 1000001 { num_add(1000000,1) }
+theorem product_at_max -> 1000000*1000001 == 1000001000000 {
+    num_mul(1000000,1000001)
+}
+theorem fits -> Lt(1000001000000,pow2(63)) { num_bound(1000001000000,63) }
+theorem step(n: Nat) -> n*(n+1)+2*Succ(n) == Succ(n)*(Succ(n)+1) {
+    by_poly
+}
+```
+
+The [literal elaborator](../proof/numerals.blood) resolves the exact
+module identity of [bits.proof](../math/bits.proof) in the import closure.
+Renaming a different pair of definitions to `bit0` and `bit1` cannot
+select it. For decimal literals from 65 through `18446744073709551615`,
+start at zero and read the bits most significant first. Each digit applies
+`bit0(x) = x+x` or `bit1(x) = Succ(bit0(x))`. The linked machine library
+provides the same notation through its own pinned prefix.
+
+| Proof expression | Statement produced |
+|---|---|
+| `num_add(a,b)` | `a+b == c`, where `c` is the literal sum |
+| `num_mul(a,b)` | `a*b == c`, where `c` is the literal product |
+| `num_lt(a,b)`, `num_le(a,b)` | `Lt(a,b)`, `Le(a,b)` |
+| `num_bound(a,k)` | `Lt(a,pow2(k))` for `k ≤ 64` |
+| `by_poly` | The expected equality of small natural-number polynomials |
+
+The `num_` forms take two literals and build applications of the
+[digit lemmas](../math/digits.proof). A false comparison or a result
+outside the literal range is refused. The [polynomial normalizer](../proof/polynomial.blood)
+distributes products, sorts factors and summands and uses repeated summands
+for small coefficients. Large binary literals stay atomic. Use the digit
+lemmas for closed arithmetic, then `rw` to substitute the results.
+All these producers emit ordinary proof terms subject to the same bounds
+and fresh checking as a handwritten derivation.
+
+For a large division, prove `d*q+r == n`, `Lt(0,d)` and `Lt(r,d)` and
+apply [divmod_unique](../math/euclidean.proof). It gives both
+`quotient(n,d) == q` and `remainder(n,d) == r`. For a known exact
+multiple, `div_exact` and `rem_exact` use just positivity and `d*q == n`.
+This keeps the quotient and remainder symbolic throughout checking.
+
+## Attaching a proof to a Blood function
+
+This section covers ordinary contracts. For a proof against a separately
+approved function and domain, see [frozen attachments](FROZEN.md#writing-an-attachment).
+
+For a named function, `--dump-obligations` prints the statements before
+proof search. The output is a `.proof` template with a `?` for each body.
+Exit 0 here means the complete template was printed. To see the goals
+after a successful check, use `--dump` on `prove` or `replay`.
+
+For example, save this as `build/id.blood`:
+
+```rust
+fn id(x: u8) -> u8 ensures { r => r == x } { x }
+```
+
+Run `blood-oath prove build/id.blood id --dump-obligations > build/id.proof`.
+In the `entry_` body, replace `?` with:
+
+```text
+let P = fn(v: Nat) => Holds(same(v,x));
+let eq = same_refl(x);
+take_yes(True,P,same(x,x),returned(x),fault,eq,done(True,P,x,refl,eq))
+```
+
+`eq` establishes both the BIR branch condition and the written promise at
+the returned `x`. In the `live_` body, use `pair(refl,refl)`: at zero the
+domain and the normal-return test both reduce to `True`. Check the result
+with `blood-oath prove build/id.blood id --proof build/id.proof --budget 0`.
+
+### A compound precondition
+
+```sh
+blood-oath prove examples/remaining.blood demo.remaining --dump-obligations
+```
+
+The [Blood source](../examples/remaining.blood) subtracts two bytes from
+60. The `entry_` theorem covers all pairs satisfying their width bounds.
+On the `x + y ≤ 60` branch, show `x ≤ 60` and `y ≤ 60 - x`, then restore
+both subtractions to prove `(result + x) + y = 60`. The other branch must
+exclude the pair safely. The `live_` theorem uses the entry proof at
+`(0,0)`. The [restricted version](../examples/restricted.blood) requires
+`x ≥ 5` first; its witness is `(5,0)`.
+
+For a new function, save the template, replace each `?` with a derivation
+and pass the file to `--proof`. Four worked derivations
+([original](../examples/remaining.proof), [restricted](../examples/restricted.proof),
+[countdown](../examples/countdown.proof), [recede](../examples/recede.proof))
+already contain the bodies. Their `entry_KEY` and `live_KEY` placeholders
+stand for the two subject-specific names. Run this from the repository
+root to copy the names from your build and check all four proofs:
+
+```sh
+(
+  set -eu
+  for stem in remaining restricted countdown recede; do
+    target=demo.$stem
+    if [ "$stem" = restricted ]; then target=restricted.remaining; fi
+    src=examples/$stem.blood
+    out=build/$stem
+    blood-oath prove "$src" "$target" --dump-obligations > "$out.goals"
+    entry=$(sed -n 's/^theorem \(entry_[0-9a-f]*\).*/\1/p' "$out.goals")
+    live=$(sed -n 's/^theorem \(live_[0-9a-f]*\).*/\1/p' "$out.goals")
+    sed "s/entry_KEY/$entry/g; s/live_KEY/$live/g" "examples/$stem.proof" > "$out.proof"
+    blood-oath prove "$src" "$target" --proof "$out.proof" --budget 0 \
+      --out "$out.ocp" --cache build/cache
+    blood-oath replay "$src" "$target" "$out.ocp"
+    blood-oath prove "$src" "$target" --cache build/cache --budget 0
+  done
+)
+```
+
+`--proof` takes one UTF-8 `.proof` file for one named `prove` target. It
+bypasses cache reads and automatic proof and counterexample search. A missing,
+unfinished or mismatched proof gives `UNKNOWN`. Only successful replay
+can populate the cache. `--proof` with `replay`, a marked batch or
+`--dump-obligations` is a usage error (exit 2).
+
+The [attachment elaborator](../proof/module.blood) starts with the
+[pinned library](BRIDGE.md#what-replay-establishes) and any generated
+definitions. Standalone `proof check` lacks this environment. A scan
+template shows `visit` in a comment and asks for `progress`. A published
+midpoint template asks for `all_widths`.
+When the [machine prefix](../math/machine.proof) or its
+[loop](../math/loops.proof) or [recursion](../math/recursion.proof) extension is selected, the
+attachment also supports compact literals and arithmetic proof expressions.
+
+For a [scalar loop](BRIDGE.md#scalar-loops), the comments identify
+the header and the live slots. `entry` has an `Exact` goal; `live` asks
+for an admission proof at some finite number of visits. In `countdown`,
+the state is one natural, the invariant is `Unit` and the decreasing
+measure is the state itself. A witness of 2 visits suffices at input 1:
+one subtraction, then an exit test. The step must also satisfy the
+linked `ensures` branch on exit. The separate [frozen loop example](FROZEN.md#prove-a-loop)
+uses a two-cell state and an imported proof of progress.
+
+For [direct recursion](BRIDGE.md#direct-recursion), see
+[recede](../examples/recede.proof) for a contract attachment and
+[two frozen implementations](FROZEN.md#prove-a-recursive-function) for
+modular proofs. Two optional libraries support divide-and-conquer proofs:
+[parity](../math/parity.proof) proves strict decrease for `n/2` when
+`n > 0` and reconstructs the even and odd indices using `n%2`.
+[Recurrence](../math/recurrence.proof) proves monotonicity and both
+doubling identities for any `f` satisfying `Series(f)`. Its even proof
+first moves the subtracted square to the other side of the identity,
+then proves the subtraction is defined and cancels the square.
+
+Keep every theorem in order with the exact name and statement. Binder
+names can change. Matching compares de Bruijn syntax after sharing identical
+subterms, without unfolding definitions. Use local `let` bindings for helper
+proofs and explicit calls such as `add(x,y)`. Imports, infix declarations,
+extra globals and holes are refused. The usual [source limits](#files-and-names)
+apply. The printer checks that the template signatures round-trip and
+refuses goals that cannot be printed in full.
+
+Only the proof tables are taken from the attachment. The consumer builds
+the entire `.ocs` and checks every proof in the `.ocp` from scratch, then
+confirms the witness in Blood's evaluator. Keep the two files together for
+source replay. The `entry_` and `live_` labels each bind half the subject
+digest, which covers the compiler image. Regenerate the template after
+rebuilding or changing the program and review any statement changes before
+reusing a derivation. For the switch to Blood 0.0.23, use the commands
+above to instantiate `entry_KEY` and `live_KEY` again. The distribution
+already includes attachments with the labels for its bundled executable.
 
 ## Checking separate evidence
 
