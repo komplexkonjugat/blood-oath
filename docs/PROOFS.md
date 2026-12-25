@@ -346,7 +346,7 @@ definitions. Standalone `proof check` lacks this environment. A scan
 template shows `visit` in a comment and asks for `progress`. A published
 midpoint template asks for `all_widths`.
 When the [machine prefix](../math/machine.proof) or its
-[loop extension](../math/loops.proof) is selected, the
+[loop](../math/loops.proof) or [recursion](../math/recursion.proof) extension is selected, the
 attachment also supports compact literals and arithmetic proof expressions.
 
 For a [scalar loop](BRIDGE.md#scalar-loops), the comments identify
@@ -357,6 +357,17 @@ measure is the state itself. A witness of 2 visits suffices at input 1:
 one subtraction, then an exit test. The step must also satisfy the
 linked `ensures` branch on exit. The separate [frozen loop example](FROZEN.md#prove-a-loop)
 uses a two-cell state and an imported proof of progress.
+
+For [direct recursion](BRIDGE.md#direct-recursion), see
+[recede](../examples/recede.proof) for a contract attachment and
+[two frozen implementations](FROZEN.md#prove-a-recursive-function) for
+modular proofs. Two optional libraries support divide-and-conquer proofs:
+[parity](../math/parity.proof) proves strict decrease for `n/2` when
+`n > 0` and reconstructs the even and odd indices using `n%2`.
+[Recurrence](../math/recurrence.proof) proves monotonicity and both
+doubling identities for any `f` satisfying `Series(f)`. Its even proof
+first moves the subtracted square to the other side of the identity,
+then proves the subtraction is defined and cancels the square.
 
 Keep every theorem in order with the exact name and statement. Binder
 names can change. Matching compares de Bruijn syntax after sharing identical

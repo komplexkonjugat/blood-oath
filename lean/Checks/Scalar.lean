@@ -85,7 +85,7 @@ private def doubleTests (r : Runner) (dir : System.FilePath) : IO Unit := do
     ("ownership tag",74,1), ("ownership destination",75,2), ("slot index in load",83,1),
     ("origin option",102,2), ("unsupported instruction",104,255), ("duplicate def",105,1),
     ("destination out of range",105,3), ("wrong operand type",106,0),
-    ("wrapping",107,5), ("unsupported signed subtraction",107,1),
+    ("wrapping",107,5), ("unsupported binary instruction",107,255),
     ("undefined register",108,2), ("operand out of range",109,3),
     ("unknown terminator",112,255), ("return register",113,3),
     ("wrong return effect",148,1), ("wrong edge count",149,2), ("bad name index",153,1)]
@@ -98,6 +98,9 @@ private def doubleTests (r : Runner) (dir : System.FilePath) : IO Unit := do
     (runSteps p .frozen 0 1 ((start p (inputs 0 0)).goto 1) == some .stuck)
   let inferred := bytes.set (f+107) 27
   let q ← machine inferred
+  let sub ← machine (bytes.set (f+107) 1)
+  require "signed difference" (run sub (2^63-1) 0 .frozen == some (.normal 0) &&
+    (reconstruct sub .frozen).isSome)
   for n in [0,5,1000000,2^62-1] do
     require "signed addition" (run p n 0 .frozen == some (.normal (n+n)))
   require "checked overflow" (run p (2^62) 0 .frozen == some (.trap .overflow (some 0)))
@@ -115,11 +118,11 @@ private def doubleTests (r : Runner) (dir : System.FilePath) : IO Unit := do
   require "both product opcodes require the same guard"
     ((reconstruct square .frozen).isSome &&
       reconstruct square .frozen == reconstruct inferredSquare .frozen)
-  for code in [3,30] do
+  for code in [3,4,30,31] do
     let byInput ← machine (bytes.set (f+107) code)
-    require "division by a register" ((reconstruct byInput .frozen).isNone &&
-      run byInput 5 0 .frozen == some (.normal 1) &&
-      run byInput 0 0 .frozen == some (if code == 3 then .trap .divisionByZero (some 0)
+    require "division or remainder by a register" ((reconstruct byInput .frozen).isNone &&
+      run byInput 5 0 .frozen == some (.normal (if code == 3 || code == 30 then 1 else 0)) &&
+      run byInput 0 0 .frozen == some (if code < 27 then .trap .divisionByZero (some 0)
         else .proofGap (some 0)))
   let (s,e) ← Oath.Frame.graphFiles (dir / "double.ogs") (dir / "double.ogp")
   let .ok g := Oath.Frame.decodeGraph s e | throw (IO.userError "double graph")

@@ -1,18 +1,20 @@
 namespace integration
 
 @timeout(secs: 120)
-test "loop attachments, envelopes and both replay paths work in a standalone consumer project" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+test "loop and recursive attachments, envelopes and both replay paths work in a standalone consumer project" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
     let temp = std.r#test.TempDir.with_prefix("oath-loops")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
     std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"consumer\" }\n")?
-    for file in ["spec.proof","bounds.proof","induction.proof","repeated.oath"] {
+    for file in ["spec.proof","bounds.proof","induction.proof","repeated.oath","divide.proof","parts.proof","split.oath"] {
         std.sys.Fs.write_atomic("$dir/$file",std.sys.Fs.read_text("examples/frozen/$file")?)?
     }
     // A colliding filename cannot supply the visit semantics.
     std.sys.Fs.write_atomic("$dir/loops.proof","not the library")?
-    for (name,stem,ext) in [("countdown","examples/countdown","ocp"),("repeated","examples/frozen/repeated","ogp")] {
+    std.sys.Fs.write_atomic("$dir/recursion.proof","not the library")?
+    for (name,stem,ext) in [("countdown","examples/countdown","ocp"),("repeated","examples/frozen/repeated","ogp"),
+                            ("recede","examples/recede","ocp"),("split","examples/frozen/split","ogp")] {
         let file = "$name.blood"
         let target = "demo.$name"
         let path = "$name.$ext"
@@ -21,8 +23,8 @@ test "loop attachments, envelopes and both replay paths work in a standalone con
         let _ = invoke("blood",dir,["check","."],0)?
         let prove: Vec<str> = ["prove",file.clone(),target.clone()]
         let replay: Vec<str> = ["replay",file.clone(),target.clone(),path.clone()]
-        if name == "repeated" {
-            let policy: Vec<str> = ["--frozen","repeated.oath","--expect-claim",APPROVED_DOUBLE]
+        if ext == "ogp" {
+            let policy: Vec<str> = ["--frozen","$name.oath","--expect-claim",APPROVED_DOUBLE]
             prove.append_move(policy.clone())
             replay.append_move(move policy)
         }
@@ -31,7 +33,11 @@ test "loop attachments, envelopes and both replay paths work in a standalone con
         let template = report(exe,dir,move args,0)?
         let text = template.get("goals")?.as_str() ?? ""
         assert template.get("verdict")?.as_str() == .Some("OBLIGATIONS")
-        assert text.contains("// state[0] = slot 1") && text.contains("visits(") && text.contains("more(")
+        if name == "recede" || name == "split" {
+            assert text.contains("with_depth(") && text.contains("bind(") && text.contains("invoke(")
+        } else {
+            assert text.contains("// state[0] = slot 1") && text.contains("visits(") && text.contains("more(")
+        }
         let key = template.get("subject")?.as_str() ?? ""
         assert key.len == 64
         let proof = std.sys.Fs.read_text("$stem.proof")?
@@ -56,6 +62,7 @@ test "loop attachments, envelopes and both replay paths work in a standalone con
             assert fresh.get(field)? == hit.get(field)? && fresh.get(field)? == cold.get(field)?
         }
         let altered = source.replace("y -= 1","y -= 2").replace("total += 2","total += 3")
+            .replace("recede(x - 1)","recede(x - 2)").replace("x + x","x + 1")
         assert altered != source
         std.sys.Fs.write_atomic("$dir/$file",altered)?
         for request in [prove,replay] {

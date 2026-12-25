@@ -7,7 +7,7 @@ test "graph CLI checks independent diamonds and replays exact statements without
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
     for (name,count) in [("unsigned",6u64),("mergesort",8),("index",22),("examples",23),("combined",27),("compute",14),
-                         ("transfer",16)] {
+                         ("transfer",16),("recursion",16),("recurrence",15),("parity",15)] {
         let path = std.sys.Fs.resolve("math/$name.proof")?
         let bench = report(exe,dir,["proof","bench",path.clone(),"--dag"],0)?
         let graph = bench.get("graph")?
@@ -24,6 +24,13 @@ test "graph CLI checks independent diamonds and replays exact statements without
             assert graph.get("fuel")?.as_u64() == .Some(299053)
             assert graph.get("peak_nodes")?.as_u64() == .Some(5265)
             assert bench.get("benchmark")?.get("elaborate_fuel")?.as_u64() == .Some(243010)
+        }
+        for (file,nodes,fuel,peak) in [("recursion",16407u64,300943u64,5807u64),
+                                       ("recurrence",15900,319106,5001),("parity",14588,277997,4514)] {
+            if name != file { continue }
+            assert graph.get("nodes")?.as_u64() == .Some(nodes)
+            assert graph.get("fuel")?.as_u64() == .Some(fuel)
+            assert graph.get("peak_nodes")?.as_u64() == .Some(peak)
         }
         for (command,suffix) in [("export","ogs"),("certify","ogp")] {
             let r = report(exe,dir,["proof",command.clone(),"--dag",path.clone(),"--out","$name.$suffix"],0)?
@@ -48,6 +55,26 @@ test "graph CLI checks independent diamonds and replays exact statements without
     assert flat.stdout.contains("duplicate declaration")
     let _ = invoke(exe,dir,["proof","certify",combined,"--out","wrong.ocp","--dag"],2)?
     assert !std.sys.Fs.exists("$dir/wrong.ocp")?
+}
+
+test "recursion needs a strict decrease and doubling needs the correct component" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-induction")?
+    let dir = temp.path()
+    defer std.r#test.TempDir.close_quiet(move temp)
+    for file in ["addition","logic","order","capacity","halves","unsigned","run","bridge",
+                 "bits","product","digits","euclidean","polynomial","machine","loops"] {
+        std.sys.Fs.write_atomic("$dir/$file.proof",std.sys.Fs.read_text("math/$file.proof")?)?
+    }
+    for (name,old,bad,lemma) in [("recursion","Lt(V(m),V(n))","Le(V(m),V(n))","rec_bound"),
+                                  ("parity","Lt(half(n),n)","Lt(half(n),half(n))","half_smaller"),
+                                  ("recurrence","f(Succ(n))*f(Succ(n)) ==","f(n)*f(Succ(n)) ==","double_odd")] {
+        let text = std.sys.Fs.read_text("math/$name.proof")?
+        assert text.contains(old)
+        std.sys.Fs.write_atomic("$dir/negative.proof",text.replace(old,bad))?
+        let r = invoke(exe,dir,["proof","check","negative.proof","--dag"],1)?
+        assert r.stdout.contains("in $lemma [type]")
+    }
 }
 
 test "graph source replay skips only proof bodies and refuses sibling imports or rebound roots" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {

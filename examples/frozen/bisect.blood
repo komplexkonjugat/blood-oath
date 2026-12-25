@@ -1,0 +1,13 @@
+namespace demo
+
+// Two sibling calls; the left result is live across the right call.
+priv fn count(n: i64) -> i64 {
+    if n < 2 { return n }
+    let m = n / 2
+    count(m) + count(n - m)
+}
+
+pub fn bisect(n: i64) -> i64 {
+    let x = count(n)
+    x + x
+}

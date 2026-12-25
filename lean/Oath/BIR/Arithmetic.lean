@@ -207,6 +207,12 @@ theorem quotient (a : Denotes D x n) (b : Denotes D y d) (nz : 0 < d) :
     ((two (L .divmod) (numeral n) (numeral d)).conv.trans (L.division d nz n))
   exact (two (L .quotient) x y).conv.trans ((Conv.arg _ pair).trans (.root .fst))
 
+theorem remainder (a : Denotes D x n) (b : Denotes D y d) (nz : 0 < d) :
+    Denotes D (glob 79 ⋆ x ⋆ y) (n%d) := by
+  have pair := ((Conv.arg (glob 77) a).app b).trans
+    ((two (L .divmod) (numeral n) (numeral d)).conv.trans (L.division d nz n))
+  exact (two (L .remainder) x y).conv.trans ((Conv.arg _ pair).trans (.root .snd))
+
 theorem fits (a : Denotes D x n) (w : Denotes D width bits) :
     Truth D (lessEq x (glob 45 ⋆ width)) (decide (n < 2 ^ bits)) := by
   have e : (n ≤ 2 ^ bits - 1) = (n < 2 ^ bits) := by

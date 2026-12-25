@@ -2,7 +2,7 @@ import Checks.Framing
 import Checks.Conversion
 import Checks.Computation
 import Checks.Graph
-import Checks.Loops
+import Checks.Calls
 import Oath.Examples
 
 /- Run standalone, or give the release proofs directory and optionally
@@ -130,7 +130,7 @@ private def forgeries : List (String × List String) := [
 private def corpus (r : Runner) (dir : System.FilePath) : IO Unit := do
   for name in ["paths","foundations","sorting","search","index","access","ties","probes",
       "examples","counter_sorts","counter_search","counter_index","flags","halves",
-      "unsigned","execution","bridge","midpoint","midpoint_u32","remaining","iteration","first","countdown"] do
+      "unsigned","execution","bridge","midpoint","midpoint_u32","remaining","iteration","first","countdown","recede"] do
     let s ← Frame.readFile (dir / s!"{name}.ocs")
     let p ← Frame.readFile (dir / s!"{name}.ocp")
     r.check name true (s,p)
@@ -176,6 +176,12 @@ private def corpus (r : Runner) (dir : System.FilePath) : IO Unit := do
         r.raw s!"loop: invalid proof {i}" false m (ps.set i [.con .zero]) false
           "term does not inhabit the declared type"
       r.raw "loop: missing witness" false m ps.dropLast
+    if name == "recede" then
+      require name (m.length == 242 && ps.length == 166 && cost == 567732)
+      for i in [158,163,164,165] do
+        r.raw s!"recursion: invalid proof {i}" false m (ps.set i [.con .zero]) false
+          "term does not inhabit the declared type"
+      r.raw "recursion: missing witness" false m ps.dropLast
     for (root,claims) in forgeries do
       if root != name then continue
       for claim in claims do
@@ -214,6 +220,7 @@ def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
     graphCorpus r path
     scalarTests r path
     loopTests r path
+    callTests r path
   let count ← r.count.get
   if r.executables.isSome then IO.println s!"Lean and Blood CLI verdicts agree on {count} pairs"
   else IO.println s!"Lean checked {count} pairs"

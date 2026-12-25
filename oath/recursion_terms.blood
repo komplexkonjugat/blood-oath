@@ -1,0 +1,52 @@
+/// At level d bind fuel, then either (formal, more) in the body or
+/// (start) in the entry. Each successful call binds one more payload.
+namespace oath
+
+@derive(Copy)
+struct RecTerms {
+    depth: u64
+    result: u32
+    zero: u32
+    pair: bool
+}
+
+fn Tree.tuple(mut g: Tree, first: u32, second: u32) -> u32 {
+    let nat = g.prim(.Nat)
+    let family = g.bind_all([nat],nat,false)
+    g.builtin(.Pair,[nat,family,first,second])
+}
+
+priv fn rec_terms(mut g: Tree, t: Trace, depth: u64) -> RecTerms {
+    let pair = t.recursion is .Some(Recursion { pair: true, .. })
+    let nat = g.prim(.Nat)
+    let z = g.num(0)
+    let result = if pair { g.call("And",[nat,nat]) } else { nat }
+    let zero = if pair { g.tuple(z,z) } else { z }
+    RecTerms { depth, result, zero, pair }
+}
+
+fn RecTerms.bound(v: RecTerms, mut g: Tree, result: Payload) -> u32 {
+    let r = g.var(v.depth+result.level+(if result.inner { 3u64 } else { 2u64 }))
+    if !v.pair { return r }
+    let nat = g.prim(.Nat)
+    let family = g.bind_all([nat],nat,false)
+    g.builtin(if result.high { .Second } else { .First },[nat,family,r])
+}
+
+fn RecTerms.call(v: RecTerms, mut g: Tree, inner: bool, x: u32, next: u32) -> u32 {
+    let f = g.var(v.depth+(if inner { 2u64 } else { 1u64 }))
+    let outcome = g.app(f,x)
+    let cont = g.bind_all([v.result],next,false)
+    if inner { g.call("bind",[v.result,v.zero,outcome,cont]) }
+    else { g.call("invoke",[v.result,outcome,cont]) }
+}
+
+fn RecTerms.enter(v: RecTerms, mut g: Tree, body: u32, entry: u32) -> u32 {
+    let nat = g.prim(.Nat)
+    let outcome = g.call("Outcome",[v.result])
+    let f = g.bind_all([nat],outcome,true)
+    let step = g.bind_all([nat,f],body,false)
+    let start = g.bind_all([f],entry,false)
+    let k = g.var(v.depth)
+    g.call("with_depth",[v.result,v.zero,step,k,start])
+}

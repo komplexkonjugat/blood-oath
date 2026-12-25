@@ -1,5 +1,5 @@
 /// An equivalence is one checked graph. Its last segment imports the
-/// approved specification, the loop library and the two implementation
+/// approved specification, the execution libraries and the two implementation
 /// roots in order. All three theorem statements are reconstructed here.
 namespace oath
 
@@ -10,10 +10,13 @@ fn equiv_key(claim: str, left: str, right: str) -> [u8;32] {
 
 struct Side { approved: Approved, trace: Trace, roots: Roots }
 
-priv fn side(p: Program, move a: Approved, extra: oath.core.Segment) -> Side fails { Problem } {
-    let t = trace(p)?
+priv fn side(p: Program, move t: Trace, move a: Approved, extra: oath.core.Segment,
+             recursion: Option<oath.core.Segment>) -> Side fails { Problem } {
     require_interface(a.manifest,p,t)?
-    if t.cycle is .Some { a.add_loops(extra.clone())? }
+    if t.fueled() { a.add_loops(extra.clone())? }
+    if t.recursion is .Some {
+        a.add_recursion(recursion.clone() ?? fail Problem { why: "missing recursion library" })?
+    }
     let roots = frozen_roots(a,t,binding(a.claim,implementation(p)))?
     Side { approved: move a, trace: move t, roots }
 }
@@ -25,7 +28,7 @@ priv struct Family { run: u32, scalar: Option<u32> = .None }
 
 priv fn family(mut g: Tree, t: Trace, xs: Vec<u32>) -> Family fails { Problem } {
     let raw = frozen_run(mut g,t,xs,xs.len()+1)?
-    if t.cycle is .Some { return Family { run: raw } }
+    if t.fueled() { return Family { run: raw } }
     let nat = g.prim(.Nat)
     Family { run: g.bind_all([nat],raw,false), scalar: .Some(raw) }
 }
@@ -44,6 +47,9 @@ struct Equation {
 priv fn equation(a: Side, b: Side, extra: oath.core.Segment, key: [u8;32]) -> Equation fails { Problem } {
     let g = a.approved.tree()
     if a.approved.loops is .None { for d in extra.spec.entries { g.register(d.name) } }
+    if a.approved.recursion is .None && b.approved.recursion is .Some(rec) {
+        for d in rec.spec.entries { g.register(d.name) }
+    }
     let nat = g.prim(.Nat)
     let xs = [g.var(i) for i in 0..a.trace.inputs]
     let domains = Vec.filled(xs.len(),nat)
@@ -63,6 +69,7 @@ struct Comparison {
     left: Side
     right: Side
     extra: oath.core.Segment
+    recursion: Option<oath.core.Segment>
     equality: Equation
 }
 
@@ -89,28 +96,43 @@ fn comparison(p: Program, q: Program, opt: EquivOptions, graph: Vec<oath.core.Se
     // EqualRuns and substitute are pinned even for two scalar programs.
     require_loops(machine,extra)?
     let key = equiv_key(a.claim,implementation(p),implementation(q))
-    let left = side(p,move a,extra)?
-    let right = side(q,move b,extra)?
+    let u = trace(p)?
+    let v = trace(q)?
+    let recursion = if u.recursion is .Some || v.recursion is .Some {
+        if graph.len() == 0 { Option.Some(recursion_library(p.base,n)?) }
+        else { graph.get_cloned(n+1) }
+    } else { Option<oath.core.Segment>.None }
+    let left = side(p,move u,move a,extra,recursion)?
+    let right = side(q,move v,move b,extra,recursion)?
     let equality = equation(left,right,extra,key)?
-    Comparison { left, right, extra, equality }
+    Comparison { left, right, extra, recursion, equality }
 }
 
-priv fn equal_deps(n: u64, i: u64, j: u64) -> Vec<u64> {
-    if i == j { [n-1,n,i] } else { [n-1,n,i,j] }
+priv fn Comparison.imports(c: Comparison) -> Vec<u64> {
+    let n = c.left.approved.prefix.len()
+    if c.recursion is .Some { [n-1,n,n+1] } else { [n-1,n] }
+}
+
+priv fn Comparison.equal_deps(c: Comparison, i: u64, j: u64) -> Vec<u64> {
+    let deps = c.imports()
+    deps.push(i)
+    if i != j { deps.push(j) }
+    deps
 }
 
 /// Reconstruct both local environments. Each entry/live pair sees the
-/// spec first and (for a loop) loops second. Other imports cannot change
-/// the meaning of any global in those statements. The final DFS order
+/// spec first, then loops for a fueled run and recursion for calls.
+/// Further imports cannot change those meanings. The final DFS order
 /// and all local-to-global relocations are independently checked in core.
 fn Comparison.check(c: Comparison, graph: Vec<oath.core.Segment>) -> oath.core.GraphUsage fails { Problem } {
     let n = c.left.approved.prefix.len()
     let bad = Problem { why: "expected the ordered implementation roots and reconstructed equality" }
     if graph.len() < n+3 { fail bad }
     let last = graph[graph.len()-1]
-    let i = last.deps.get_cloned(2) ?? fail bad
-    let j = last.deps.get_cloned(3) ?? i
-    if last.deps != equal_deps(n,i,j) || last.spec != c.equality.spec ||
+    let start = c.imports().len()
+    let i = last.deps.get_cloned(start) ?? fail bad
+    let j = last.deps.get_cloned(start+1) ?? i
+    if last.deps != c.equal_deps(i,j) || last.spec != c.equality.spec ||
        graph[n].spec != c.extra.spec || graph[n].deps != c.extra.deps { fail bad }
     require_roots_at(c.left.approved,c.left.roots,graph,i)?
     require_roots_at(c.right.approved,c.right.roots,graph,j)?
@@ -143,7 +165,7 @@ priv fn Comparison.prove(c: Comparison, graph: Vec<oath.core.Segment>, i: u64, j
     let b = e.right.prove(mut g,e.inputs,post,graph,j)
     let result = g.call("substitute",[answer,e.left.run,e.right.run,a,b])
     let proof = g.bind_all(e.domains,result,false)
-    oath.core.Segment { deps: equal_deps(c.left.approved.prefix.len(),i,j),
+    oath.core.Segment { deps: c.equal_deps(i,j),
                         spec: e.spec.clone(), proofs: [g.close(proof)?] }
 }
 
@@ -159,6 +181,7 @@ priv fn Side.evidence(s: Side, path: str) -> Vec<oath.core.Segment> needs { std.
 fn Comparison.compose(c: Comparison, left: str, right: str) -> Artifact needs { std.sys.Fs } fails { Problem } {
     let prefix = c.left.approved.prefix.clone()
     prefix.push(c.extra.clone())
+    if c.recursion is .Some(extra) { prefix.push(extra.clone()) }
     let a = c.left.evidence(left)?
     let b = c.right.evidence(right)?
     try {

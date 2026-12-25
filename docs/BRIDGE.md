@@ -50,7 +50,7 @@ with the published dumps for both midpoints and `first`. The
    [translate ordinary entry clauses](../oath/contract.blood) and
    [construct the statements](../oath/bridge.blood). In contract mode the `oath.subject.v2`
    binding covers the Oath and Blood versions, Blood revision, compiler
-   image, model `oath-bir-v4`, checker, all four library pins, standard store,
+   image, model `oath-bir-v4`, checker, all five library pins, standard store,
    empty axiom list, selected target, linked definition identities and text,
    and digest of the linked envelope. The goal includes the instructions'
    actual operands, branch conditions, failure edges and returned value.
@@ -99,6 +99,7 @@ decoder rejects v29 and v30 tags at byte offset 4.
 | [iteration](../math/iteration.proof) | 146 | `613e28947be352f768c29c728a5c022299f3f38fb87a6fe18a2875f12978839a` |
 | [machine](../math/machine.proof) | 202 | `b4aae79a14126aacb79384417efaf79e2f90089a75e91ce09fb76200903c1c13` |
 | [loops](../math/loops.proof) | 219 | `2ff93deb03e9477514379a3786d21b27491ca851f0f997ad2173a9d9b8367649` |
+| [recursion](../math/recursion.proof) | 240 | `4476708d642e34f64b396752845eb537086350bf29b8dd6d33a7f43ad44306d0` |
 
 `machine` extends `bridge` with binary digits, multiplication, Euclidean
 division lemmas, polynomial identities and frozen correctness. The
@@ -107,7 +108,9 @@ for unsigned scalar contracts that need a product or compact numerals,
 including an admission witness just above 64. A scalar loop contract uses
 the entire `loops` prefix. A frozen loop or [substitution](FROZEN.md#check-a-substitution)
 shares `machine` and imports the 17 additional declarations as a separate
-module. Scans keep `iteration`.
+module. A recursive contract uses the full `recursion` prefix. Frozen
+recursive graphs add the last 21 declarations as a module importing
+`loops`. Scans keep `iteration`.
 
 `proof replay SPEC.ocs CERT.ocp` and the [independent Lean
 replayer](../lean/README.md) check the supplied statement alone. They can
@@ -134,9 +137,9 @@ proved cache hits. A refusal or refutation writes no new envelope. Use
 fresh paths: an earlier file can still exist after an unsuccessful command.
 Source replay always reconstructs the program itself.
 
-The distribution includes five envelopes in `proofs/LINKED.sha256`.
+The distribution includes eight envelopes in `proofs/LINKED.sha256`.
 The [Lean verification run](../lean/README.md#reproduce-the-full-comparison)
-checks all five against their packaged proofs and separately selected
+checks each against its packaged proof and separately selected
 [contract or frozen specification](../lean/Checks/Claims.lean):
 
 | Envelope | Blocks | Result in the Lean machine | Admission |
@@ -146,6 +149,9 @@ checks all five against their packaged proofs and separately selected
 | `double.bir` | 1 | On `0 ≤ x ≤ 1000000`, return `2*x` as a nonnegative `i64`. | `5 → 10` |
 | `countdown.bir` | 11 | On positive bytes, finish with `0`; deny the zero input. | `1 → 0` |
 | `repeated.bir` | 6 | On `0 ≤ x ≤ 1000000`, finish with `2*x` by repeated addition. | `3 → 6` |
+| `recede.bir` | 10 | On positive bytes, finish with `1`; deny zero. | `1 → 1` |
+| `bisect.bir` | 1 + 5 | On `0 ≤ x ≤ 1000000`, finish with `2*x` using sibling calls. | `5 → 10` |
+| `split.bir` | 2 + 6 + 1 | On `0 ≤ x ≤ 1000000`, finish with `2*x` using a returned pair. | `5 → 10` |
 
 Lean [decodes the octets](../lean/Oath/BIR/Decode.lean), follows both
 successors of every branch and reconstructs arithmetic guards even for
@@ -158,8 +164,9 @@ The [loop proofs](../lean/README.md#structured-loops-and-substitution)
 recover the cut and live state from the decoded instructions. They use
 a visit count extracted from the checked mathematics to prove termination.
 The `equiv` graph together with `repeated.bir` and `double.bir` proves
-equal normal returns and both admissions. The [scan](#one-bounded-loop)
-and calls have no independent execution theorem here. Source lowering,
+equal normal returns and both admissions. The [call proofs](../lean/README.md#direct-calls-and-recursion)
+do the same for `bisect-split` using a call-depth witness on each side.
+The [scan](#one-bounded-loop) has no independent execution theorem here. Source lowering,
 matching trap origins to written clauses, file and subject identity,
 agreement of the model with Blood's implementation, and code generation
 remain separate obligations.
@@ -168,9 +175,10 @@ remain separate obligations.
 
 The [native controls](../oath/translation_tests.blood) deliberately
 change the translation and regenerate the proofs and integrity fields.
-`oath.core` accepts all four mathematical judgments. Linked replay
+`oath.core` accepts all six mathematical judgments. Linked replay
 refuses them. Lean independently checks the [original two controls](../lean/ScalarReplay.lean)
-and [two in-domain disagreements](../lean/FaultReplay.lean):
+and four in-domain disagreements involving [arithmetic and loops](../lean/FaultReplay.lean)
+and [recursive calls](../lean/CallFaults.lean):
 
 - Remove only the `x+x` guard from both `double` goals. Keep the input
   representation guard, value expression, specification and witness.
@@ -195,8 +203,13 @@ and [two in-domain disagreements](../lean/FaultReplay.lean):
   of `total+2` on the back edge. A proof for the test specification
   `D(x) = (x = 1)`, `S(x) = 0` now passes raw checking. At the admitted
   input the real loop returns 2, while the stale transfer gives 0.
+- Omit the addition guard **after** the recursive return in `rise`.
+  The faulty run gives `2^63` at `2^63-1`. The machine traps on
+  overflow at origin 8.
+- Read the first component of `field`'s recursive result in place of
+  the second. At 5 the proof predicts 1. The machine returns 2.
 
-For the last two controls Lean also proves that no raw-accepted graph
+For the last four controls Lean also proves that no raw-accepted graph
 can validate for the actual envelope and the selected test specification.
 
 ## Control flow and arithmetic
@@ -226,7 +239,8 @@ nested return assigns its value to that caller's destination. Only an
 outermost return ends the run. Each path tracks active blocks in each
 frame, and each call checks the active functions. A join can jump to a
 lower-numbered block. Only the [scalar loop](#scalar-loops) and
-[scan](#one-bounded-loop) rules accept a back edge. Recursion is refused.
+[scan](#one-bounded-loop) rules accept a block back edge. A direct
+self-call uses the separate [recursion rule](#direct-recursion).
 
 The compiler lowers contracts to branches and traps. Matching the set of
 trap locations alone would miss a jump around an `ensures`. For each such
@@ -488,6 +502,49 @@ concrete witness, or the proof checker's fuel. The
 2,000,000-unit work allowance. Exhausting either diagnostic limit is
 inconclusive.
 
+## Direct recursion
+
+The [translator](../oath/recursion.blood) recognizes one function calling
+itself on a single integer. The result is an integer or, in the frozen
+signed profile, `(i64,i64)`. The external interface stays scalar. Tuple
+construction checks the two elements; projection checks the slot, field
+number, field type and the matching ownership copy. Other direct calls
+are inlined. A cycle through another function, a second recursive body,
+or a mixture with a loop is refused.
+
+The consumer walks the entry and the recursive body separately. Each
+call to the recursive function binds its result for the rest of that
+path. For example, in [bisect](../examples/frozen/bisect.blood) both
+`count(n/2)` and `count(n-n/2)` must succeed before the addition. The
+second continuation still sees the first result. The
+[quoted body](../oath/recursion_terms.blood) takes the formal argument
+and a function `more` representing calls with one less level available.
+`Outcome(R)` pairs a success bit with a payload. `bind` propagates
+failure; `invoke` converts a call in the entry into a `Run`. A failed
+payload never supplies a successful result.
+
+```text
+recur(body, 0,   x) = abort
+recur(body, k+1, x) = body(x, recur(body, k))
+```
+
+The depth limits nesting. Siblings use the same smaller allowance. A
+positive `entry` must supply a successful depth for **each** admitted
+input, and `live` supplies one for the admission witness. In contract
+mode, a failed outer `requires` must deny the input at depth allowance
+zero. A violation inside a call always traps, as does any violation in
+frozen mode. See [recede](../examples/recede.blood), where passing zero
+to a recursive activation would invalidate the proof.
+
+The [library](../math/recursion.proof) proves `rec_total` by ordinary
+natural-number induction. Its user supplies a private invariant, result
+relation and one natural measure, proving strict decrease at every
+recursive call. Only the execution and existential depth occur in the
+obligations. There is no measure in the manifest or BIR. The concrete
+[observer](../oath/observe.blood) keeps an activation stack and charges
+all visits to the existing probe budget. Exhaustion is inconclusive.
+The witness and any reported trap still need evaluator confirmation.
+
 ## One bounded loop
 
 [`example.first`](../examples/first.blood) builds an immutable local array
@@ -556,7 +613,7 @@ outside the approved domain cannot refute `OnDomain`.
 
 The core judgment concerns the reconstructed terms. The Blood CLI trusts
 source lowering, identity, contract parsing and translation, BIR path
-coverage, the scalar loop cut and live state, the word representation
+coverage, the scalar loop cut and live state, recursive call bindings, the word representation
 and arithmetic rules, and the scan's
 preheader, immutable frame and index guards. The [independent scalar
 check](#independent-scalar-validation) proves coverage and agreement with

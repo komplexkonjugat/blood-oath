@@ -1,5 +1,5 @@
 /// The consumer reads the specification before opening any attachment.
-/// Supplied modules are the pinned machine and its typed loop extension.
+/// Supplied modules are the pinned machine and its typed extensions.
 namespace oath
 
 struct Approved {
@@ -8,6 +8,7 @@ struct Approved {
     prefix: Vec<oath.core.Segment>
     claim: str
     loops: Option<oath.core.Segment> = .None
+    recursion: Option<oath.core.Segment> = .None
 }
 
 fn machine_library(base: str) -> oath.core.Segment needs { std.sys.Fs } fails { Problem } {
@@ -22,16 +23,25 @@ fn machine_library(base: str) -> oath.core.Segment needs { std.sys.Fs } fails { 
 // dependency. Their local addresses are precisely those of the flattened
 // contract library. Sharing machine leaves old scalar roots unchanged.
 fn loop_library(base: str) -> oath.core.Segment needs { std.sys.Fs } fails { Problem } {
-    let bytes = load("$base-loops.ocs")?
+    extension("$base-loops",MACHINE_SIZE,LOOPS_SIZE,LOOPS_SHA256,0)?
+}
+
+fn recursion_library(base: str, loops: u64) -> oath.core.Segment needs { std.sys.Fs } fails { Problem } {
+    extension("$base-recursion",LOOPS_SIZE,RECURSION_SIZE,RECURSION_SHA256,loops)?
+}
+
+priv fn extension(path: str, start: u64, size: u64, digest: str, dep: u64) -> oath.core.Segment
+    needs { std.sys.Fs } fails { Problem } {
+    let bytes = load("$path.ocs")?
     let m = parse_spec(bytes.view_of())?
-    require_pin(m,LOOPS_SIZE,LOOPS_SHA256)?
-    let lib = load("$base-loops.ocp")?
+    require_pin(m,size,digest)?
+    let lib = load("$path.ocp")?
     let ps = proof_tables(m,lib.view_of())?
     let skip = 0u64
-    for i in 0..MACHINE_SIZE { if m.entries[i].definition is .None { skip += 1 } }
-    if skip > ps.len() { fail Problem { why: "incomplete loop library" } }
-    let spec = oath.core.Module { entries: [m.entries[i].clone() for i in MACHINE_SIZE..LOOPS_SIZE] }
-    oath.core.Segment { deps: [0], spec, proofs: [ps[i].clone() for i in skip..ps.len()] }
+    for i in 0..start { if m.entries[i].definition is .None { skip += 1 } }
+    if skip > ps.len() { fail Problem { why: "incomplete execution library" } }
+    let spec = oath.core.Module { entries: [m.entries[i].clone() for i in start..size] }
+    oath.core.Segment { deps: [dep], spec, proofs: [ps[i].clone() for i in skip..ps.len()] }
 }
 
 fn require_loops(machine: oath.core.Segment, extra: oath.core.Segment) fails { Problem } {
@@ -57,16 +67,36 @@ fn Approved.add_loops(mut a: Approved, move extra: oath.core.Segment) fails { Pr
     a.loops = .Some(move extra)
 }
 
+fn Approved.add_recursion(mut a: Approved, move extra: oath.core.Segment) fails { Problem } {
+    let n = a.prefix.len()
+    let bad = Problem { why: "expected the pinned recursion extension of loops" }
+    let loops = a.loops ?? fail bad
+    if extra.deps != [n] || extra.spec.entries.len() != RECURSION_SIZE-LOOPS_SIZE { fail bad }
+    let combined = a.prefix[0].spec.clone()
+    combined.entries.append_move(loops.spec.entries.clone())
+    combined.entries.append_move(extra.spec.entries.clone())
+    require_pin(combined,RECURSION_SIZE,RECURSION_SHA256)?
+    if a.sources.edges == 0 || a.sources.imports.len() >= oath.proof.MAX_FILES ||
+       a.sources.imports.any(|i| i.name == "recursion") {
+        fail Problem { why: "cannot import the reserved recursion library" }
+    }
+    a.sources.edges -= 1
+    a.sources.fixed.insert("recursion",n+1)
+    a.sources.imports.push(oath.proof.Imports { name: "recursion", deps: [n] })
+    a.sources.texts.push("")
+    a.recursion = .Some(move extra)
+}
+
 fn source_problem(d: oath.proof.Diagnostic) -> Problem {
     let detail = if d.expected == "" && d.inferred == "" { "" } else { "; expected ${d.expected}, inferred ${d.inferred}" }
     Problem { why: "${d.file}:${d.at.line}:${d.at.column} ${d.declaration}: ${d.message}$detail" }
 }
 
 fn compile_graph(s: oath.math.Sources, machine: oath.core.Segment, template: bool = false,
-                 loops: Option<oath.core.Segment> = .None)
+                 loops: Option<oath.core.Segment> = .None, recursion: Option<oath.core.Segment> = .None)
     -> Vec<oath.core.Segment> fails { Problem }
 {
-    let c = match (try oath.proof.elaborate_graph(s.imports,s.texts,template,.Some(machine.clone()),loops)) {
+    let c = match (try oath.proof.elaborate_graph(s.imports,s.texts,template,.Some(machine.clone()),loops,recursion)) {
         .Ok(result) => result
         .Err(d) => {
             s.locate(mut d)
@@ -107,8 +137,8 @@ fn require_interface(m: Manifest, p: Program, t: Trace) fails { Problem } {
             fail Problem { why: "wrapping operations are unsupported in frozen mode" }
         }
         if v.expr is .Binary { op: .IntDivChecked | .IntDivNonZero | .IntRemChecked | .IntRemNonZero, y, .. } &&
-           !(t.values[y].expr is .Literal) {
-            fail Problem { why: "frozen division and remainder require constant divisors" }
+           !(t.values[y].expr is .Literal(d) && d > 0) {
+            fail Problem { why: "frozen division and remainder require constant divisors greater than zero" }
         }
     }
 }
@@ -125,6 +155,7 @@ fn Approved.tree(a: Approved) -> Tree {
         }
     }
     if a.loops is .Some(extra) { for d in extra.spec.entries { g.register(d.name) } }
+    if a.recursion is .Some(extra) { for d in extra.spec.entries { g.register(d.name) } }
     g
 }
 
@@ -153,7 +184,7 @@ priv fn frozen_run(mut g: Tree, t: Trace, xs: Vec<u32>, depth: u64) -> u32 fails
         }
         run = g.call("guard",[c,run])
     }
-    if t.cycle is .Some {
+    if t.fueled() {
         let nat = g.prim(.Nat)
         return g.bind_all([nat],run,false)
     }
@@ -176,11 +207,11 @@ fn frozen_roots(a: Approved, t: Trace, key: str) -> Roots fails { Problem } {
     let eq = g.builtin(.Id,[nat,r,answer])
     let post = g.bind_all([nat],eq,false)
     let run = frozen_run(mut g,t,xs,t.inputs)?
-    let claim = g.call(if t.cycle is .Some { "Terminates" } else { "OnDomain" },[domain,post,run])
+    let claim = g.call(if t.fueled() { "Terminates" } else { "OnDomain" },[domain,post,run])
     let entry = g.bind_all(Vec.filled(t.inputs,nat),claim,true)
     let admitted = g.call("spec.${m.domain}",args)
     let concrete = frozen_run(mut g,t,args,0)?
-    let live = g.call(if t.cycle is .Some { "Live" } else { "Admitted" },[admitted,concrete])
+    let live = g.call(if t.fueled() { "Live" } else { "Admitted" },[admitted,concrete])
     let roots = Roots {}
     roots.add(g,"entry",key[0..32],entry)?
     roots.add(g,"live",key[32..64],live)?
@@ -203,6 +234,10 @@ fn require_roots_at(a: Approved, roots: Roots, graph: Vec<oath.core.Segment>, in
     if a.loops is .Some(extra) {
         if index <= n || root.deps.get_cloned(1) != .Some(n) ||
            graph[n].deps != extra.deps || graph[n].spec != extra.spec { fail bad }
+    }
+    if a.recursion is .Some(extra) {
+        if index <= n+1 || root.deps.get_cloned(2) != .Some(n+1) ||
+           graph[n+1].deps != extra.deps || graph[n+1].spec != extra.spec { fail bad }
     }
 }
 
@@ -230,7 +265,7 @@ fn seal_roles(roots: Roots, mut part: oath.core.Segment) fails { Problem } {
 fn attachment_graph(a: Approved, roots: Roots, path: str) -> oath.proof.GraphFrames needs { std.sys.Fs } fails { Problem } {
     let sources = a.sources.clone()
     if (try sources.attach(path)) is .Err(d) { fail source_problem(d) }
-    let graph = compile_graph(sources,a.prefix[0],false,a.loops)?
+    let graph = compile_graph(sources,a.prefix[0],false,a.loops,a.recursion)?
     let last = graph.len()-1
     seal_roles(roots,mut graph[last])?
     require_roots(a,roots,graph)?

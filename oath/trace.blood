@@ -1,6 +1,7 @@
 /// Symbolic execution of the strictly decoded linked module. Values refer
 /// to earlier expressions. Events are in depth-first order: a successful
-/// guard or a true edge continues at the next event. Calls are inlined.
+/// guard or a true edge continues at the next event. Calls to the
+/// recursive body bind a typed result; other direct calls are inlined.
 /// A false edge points forward to the start of the other subtree.
 namespace oath
 
@@ -8,8 +9,14 @@ namespace oath
 struct Site { function: u32, origin: Option<u32> }
 
 @derive(Copy)
+struct Payload { level: u64, inner: bool, high: bool }
+
+@derive(Copy)
 enum Expression {
     Input
+    Formal
+    Bound(Payload)
+    Tuple { first: u64, second: u64 }
     Carried(u64)
     Cursor
     Read(u64)
@@ -27,6 +34,7 @@ enum Event {
     Guard { result: u64, site: Site, trap: Option<compiler.BirTrapKind> }
     Branch { condition: u64, other: u64 }
     Return(u64)
+    Call { input: u64, site: Site, level: u64 }
     Continue(u64)
     Enter(u64)
     Back(u64)
@@ -43,11 +51,12 @@ struct Trace {
     events: Vec<Event> = []
     scan: Option<Scan> = .None
     cycle: Option<Loop> = .None
+    recursion: Option<Recursion> = .None
     step_start: u64 = 0
     states: Vec<Vec<u64>> = []
 }
 
-priv struct Frame {
+struct Frame {
     function: u32
     block: u32 = 0
     offset: u64 = 0
@@ -68,7 +77,8 @@ priv fn is_signed(m: compiler.BirModule, ty: u32) -> bool {
     ty.to_u64() < m.types.len() && m.types[ty.to_u64()] is .Scalar { scalar: .I64 }
 }
 
-priv fn Scalar.has_type(v: Scalar, m: compiler.BirModule, ty: u32) -> bool fails { Problem } {
+fn Scalar.has_type(v: Scalar, m: compiler.BirModule, ty: u32) -> bool fails { Problem } {
+    if v.expr is .Tuple { return pair_type(m,ty) }
     v.width == width(m,ty)? && v.signed == is_signed(m,ty)
 }
 
@@ -95,9 +105,9 @@ priv fn validate_subset(m: compiler.BirModule, f: compiler.BirFunction, array: O
         if p.convention is .Inout { fail Problem { why: "mutable parameters are unsupported" } }
         let _ = width(m,p.ty)?
     }
-    for slot in f.slots { if array != .Some(slot.ty) { let _ = width(m,slot.ty)? } }
-    for ty in f.reg_types { if array != .Some(ty) { let _ = width(m,ty)? } }
-    let _ = width(m,f.return_type)?
+    for slot in f.slots { if array != .Some(slot.ty) && !pair_type(m,slot.ty) { let _ = width(m,slot.ty)? } }
+    for ty in f.reg_types { if array != .Some(ty) && !pair_type(m,ty) { let _ = width(m,ty)? } }
+    if !pair_type(m,f.return_type) { let _ = width(m,f.return_type)? }
 }
 
 priv fn enter(m: compiler.BirModule, t: Trace, index: u32, args: Vec<u64>, caller: Option<Site>, dst: u32)
@@ -164,7 +174,7 @@ priv fn Trace.operation(mut t: Trace, m: compiler.BirModule, ty: u32, op: compil
     Scalar { width: size, signed, expr }
 }
 
-priv fn Frame.assign(mut frame: Frame, m: compiler.BirModule, t: Trace, dst: u32, id: u64) fails { Problem } {
+fn Frame.assign(mut frame: Frame, m: compiler.BirModule, t: Trace, dst: u32, id: u64) fails { Problem } {
     let ty = m.functions[frame.function.to_u64()].function.reg_types.get_cloned(dst.to_u64())
         ?? fail Problem { why: "invalid destination register" }
     if !t.values[id].has_type(m,ty)? { fail Problem { why: "instruction result type mismatch" } }
@@ -194,6 +204,18 @@ fn Trace.instruction(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst
         .Copy { dst, src } => {
             let id = read(frame.regs,src)?
             return frame.assign(m,t,dst,id)?
+        }
+        .MakeTuple { dst, ty, elems } => {
+            let bad = Problem { why: "expected two i64 tuple elements" }
+            if !pair_type(m,ty) || elems.len() != 2 || inst.ownership is .Some { fail bad }
+            let first = read(frame.regs,elems[0])?
+            let second = read(frame.regs,elems[1])?
+            if !t.values[first].signed || !t.values[second].signed { fail bad }
+            (dst,Scalar { width: 0, expr: .Tuple { first, second } })
+        }
+        .LoadPlace { dst, place } if place.projections.len() != 0 && t.scan is .None => {
+            let v = t.project(m,frame,inst,dst,place)?
+            return frame.assign(m,t,dst,v)?
         }
         .LoadPlace { dst, place } if place.projections.len() != 0 => (dst,t.indexed(frame,place,site)?)
         .LoadPlace { dst, place } | .LendPlace { dst, place } => {
@@ -288,8 +310,13 @@ fn trace(p: Program) -> Trace fails { Problem } {
     let frame = enter(m,t,0,[i for i in 0..t.inputs],.None,0)?
     if array is .Some(ty) { t.start_scan(p,mut frame,ty)? }
     else { t.cycle = scalar_loop(p)? }
+    t.recursion = direct_recursion(m)?
+    if t.recursion is .Some && (t.cycle is .Some || t.scan is .Some) {
+        fail Problem { why: "mixed loops and recursive calls are unsupported" }
+    }
     let stack: Vec<Frame> = []
-    let pending: Vec<(u64,Frame,Vec<Frame>)> = []
+    let pending: Vec<(u64,Frame,Vec<Frame>,u64)> = []
+    let level = 0u64
     let visits = 0u64
     loop {
         let f = m.functions[frame.function.to_u64()].function
@@ -312,6 +339,15 @@ fn trace(p: Program) -> Trace fails { Problem } {
                 let id = for i in 0..m.functions.len() {
                     if m.functions[i].def == callee { break i.to_u32() }
                 } else { fail Problem { why: "direct call has no linked body", site: .Some(site) } }
+                if t.recursion is .Some(rec) && rec.function == id {
+                    if frame.function != id && stack.any(|a| a.function == id) {
+                        fail Problem { why: "mutual recursion is unsupported", site: .Some(site) }
+                    }
+                    t.call(m,rec,mut frame,dst,args,site,level)?
+                    if t.values.len() > 65536 { fail Problem { why: "symbolic expression budget exhausted" } }
+                    level += 1
+                    continue
+                }
                 if frame.function == id || stack.any(|a| a.function == id) {
                     fail Problem { why: "recursive calls are unsupported", site: .Some(site) }
                 }
@@ -351,7 +387,7 @@ fn trace(p: Program) -> Trace fails { Problem } {
                     frame.rejecting = true
                 }
                 frame.block = else_bb
-                pending.push((t.events.len(),frame.clone(),stack.clone()))
+                pending.push((t.events.len(),frame.clone(),stack.clone(),level))
                 if frame.rejecting { frame.checked += 1; frame.rejecting = false }
                 t.events.push(.Branch { condition, other: 0 })
                 frame.block = then_bb
@@ -377,7 +413,15 @@ fn trace(p: Program) -> Trace fails { Problem } {
             }
             _ => fail Problem { why: "unsupported BIR terminator" }
         }
-        let .Ok((at,other,parents)) = try pending.pop() else {
+        let .Ok((at,other,parents,bindings)) = try pending.pop() else {
+            if t.recursion is .Some(rec) && t.step_start == 0 {
+                if !t.events.any(|e| e is .Call) { fail Problem { why: "missing call to recursive function" } }
+                t.step_start = t.events.len()
+                stack.truncate(0)
+                level = 0
+                frame = t.formal(m,rec)?
+                continue
+            }
             if t.cycle is .Some {
                 if t.step_start == 0 {
                     // The last preheader alternative can terminate inside
@@ -397,5 +441,6 @@ fn trace(p: Program) -> Trace fails { Problem } {
         t.events[at] = .Branch { condition, other: t.events.len() }
         frame = move other
         stack = move parents
+        level = bindings
     }
 }

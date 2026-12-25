@@ -120,6 +120,7 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.path_bit
 #print axioms Oath.BIR.library_of_checked
 #print axioms Oath.BIR.Library.product
+#print axioms Oath.BIR.Library.remainder
 #print axioms Oath.BIR.Library.quotient
 #print axioms Oath.BIR.Library.expr
 #print axioms Oath.BIR.Library.test
@@ -145,6 +146,16 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Loop.Body.denotes
 #print axioms Oath.BIR.Loop.normal_execution
 #print axioms Oath.BIR.Loop.denied_execution
+#print axioms Oath.BIR.Calls.walk_sound
+#print axioms Oath.BIR.Calls.recur_sound
+#print axioms Oath.BIR.Calls.recover_sound
+#print axioms Oath.BIR.Calls.pins_of_checked
+#print axioms Oath.BIR.Calls.Path.sub_render
+#print axioms Oath.BIR.Calls.Body.sub_family
+#print axioms Oath.BIR.Calls.Path.denotes
+#print axioms Oath.BIR.Calls.Body.denotes
+#print axioms Oath.BIR.Calls.normal_execution
+#print axioms Oath.BIR.Calls.denied_execution
 #print axioms Oath.BIR.Computation.family_denotes
 #print axioms Oath.BIR.Computation.admitted
 #print axioms Oath.BIR.Computation.correct

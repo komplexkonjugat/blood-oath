@@ -99,7 +99,9 @@ to its own model. Counts for a frozen domain are reported as `unavailable`.
 
 Start the specification with `import machine` and the attachment with
 `import spec`. The verifier supplies both names. For a [loop](#prove-a-loop),
-also import `loops` immediately after `spec`. The attachment can then
+also import `loops` immediately after `spec`. For
+[recursion](#prove-a-recursive-function), import `spec`, `loops` and
+`recursion` in that order. The attachment can then
 import ordinary sibling modules. The example uses
 [bounds.proof](../examples/frozen/bounds.proof) for the intermediate
 bounds and the equality `x+x == 2*x`. In the
@@ -170,6 +172,49 @@ It proves termination and the result `2*x` for every `x ≤ 1000000`,
 including `3 → 6`. Lean checks all private lemmas in the graph. The
 execution theorem requires no separate invariant or decreasing measure.
 
+## Prove a recursive function
+
+The [bisect](../examples/frozen/bisect.blood) implementation divides
+`n` into `m = n/2` and `n-m`. For `n ≥ 2`, both parts are smaller than
+`n`. Its helper adds the two recursive results and the entry doubles
+the sum. The [split](../examples/frozen/split.blood) implementation
+recursively computes `(m,2*m)`, uses the second component and `n%2`
+to recover `n`, and calls another helper to double it. The entry
+selects the second field. Both use the same Claim and witness `5`.
+
+```bash
+f=examples/frozen
+approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
+for name in bisect split; do
+  target=("$f/$name.blood" "demo.$name")
+  policy=(--frozen "$f/$name.oath" --expect-claim "$approved")
+  blood-oath prove "${target[@]}" "${policy[@]}" --dump-obligations
+  blood-oath prove "${target[@]}" "${policy[@]}" --proof "$f/$name.proof" \
+    --budget 0 --out "build/$name.ogp" --emit-bir
+  blood-oath replay "${target[@]}" "build/$name.ogp" "${policy[@]}"
+done
+compare=(equiv "$f/bisect.blood" demo.bisect "$f/split.blood" demo.split
+         --frozen "$f/bisect.oath" --right-frozen "$f/split.oath" --expect-claim "$approved")
+blood-oath "${compare[@]}" --left-proof build/bisect.ogp --right-proof build/split.ogp \
+  --budget 0 --out build/bisect-split.ogp
+blood-oath "${compare[@]}" --replay build/bisect-split.ogp
+```
+
+In the [reconstructed obligations](BRIDGE.md#direct-recursion), `k`
+bounds recursive call depth. Prove a relation between the argument
+and each successful result, using `rec_total` from the pinned
+[recursion library](../math/recursion.proof). See the
+[scalar proof](../examples/frozen/bisection.proof) for two uses of
+the induction hypothesis and the [pair proof](../examples/frozen/parts.proof)
+for an ordered result. Both derivations choose `n` as the measure.
+Neither the measure nor intermediate lemmas appear in the manifest.
+
+The combined graph has 11 modules. Its final imports `[1,2,3,7,9]`
+select the specification, loop and recursion libraries, and the two
+ordered roots. [Lean](../lean/CallSemantics.lean) checks this graph
+against both linked envelopes and proves the common result on the
+whole domain.
+
 ## Check a substitution
 
 `equiv` proves agreement on the entire approved domain. Here the left
@@ -221,7 +266,7 @@ EqualRuns(l, r) =
 
 The [proof](../math/loops.proof) takes the two entry proofs at `x` and
 uses equality to the same `S(x)` to derive equality to each other.
-Each side supplies its own visit witness. A straight-line run ignores
+Each side supplies its own visit or depth witness. A straight-line run ignores
 the count and uses zero. This argument needs a functional specification:
 two results satisfying the same inequality need not be equal.
 

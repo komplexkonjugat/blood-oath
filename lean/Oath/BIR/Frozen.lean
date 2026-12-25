@@ -38,16 +38,17 @@ def live (t : Computation) :=
   (t.check representation).live 204 .signed (arguments w Z) (glob 202 ⋆ w)
 
 -- Use the global offsets of the checked relocation. The two public
--- definitions and optional loop library precede all private imports.
-def libraries (g : Graph) (loops : Bool) :=
+-- definitions and optional execution libraries precede all private imports.
+def libraries (g : Graph) (loops recursive : Bool) :=
   g[0]?.any (fun b => b.deps.isEmpty && b.spec.length == 202) &&
   g[1]?.any (fun b => b.deps == [0] && b.spec.length == 2) &&
-  (!loops || g[2]?.any (fun b => b.deps == [0] && b.spec.length == 17))
+  (!loops || g[2]?.any (fun b => b.deps == [0] && b.spec.length == 17)) &&
+  (!recursive || g[3]?.any (fun b => b.deps == [2] && b.spec.length == 21))
 
 def rootsAt (g : Graph) (m : Module) (i : Nat) (p : Program) (t : Computation) :=
   let j := Graph.start g i
   g[i]?.any (fun b => b.spec.length == 2 && b.deps.head? == some 1 &&
-    (!t.isLoop || b.deps[1]? == some 2)) &&
+    (!t.fueled || b.deps[1]? == some 2) && (!t.recursive || b.deps[2]? == some 3)) &&
   decide (c.witness ≤ 64 ∧ c.shape p ∧ definitionAt m 202 = some c.domain ∧
     definitionAt m 203 = some c.function ∧ theoremAt m j = some (entry t) ∧
     theoremAt m (j+1) = some (c.live t))
@@ -55,8 +56,7 @@ def rootsAt (g : Graph) (m : Module) (i : Nat) (p : Program) (t : Computation) :
 def validate (bytes : List Nat) (g : Graph) :=
   let m := Graph.statements g
   (linkRun .frozen bytes).any fun (p,t) =>
-    libraries g t.isLoop && pinned m && signedPins m &&
-    decide (t.isLoop = true → Loop.pinned m 204 = true) &&
+    libraries g t.fueled t.recursive && pinned m && signedPins m && t.extensions m 204 &&
     c.rootsAt g m (g.length-1) p t
 
 def Returns (p : Program) (value : Nat → Nat) (a : Nat) :=
@@ -80,15 +80,17 @@ theorem normal {t : Computation} (recovers : Computation.Matches p .frozen t)
     a < 2^63 ∧ Completes p .frozen (inputs a 0)
       (.normal ((t.check representation).run (inputs a 0) k).value) := by
   refine ⟨?_,Computation.normal recovers h⟩
-  have eq : (t.check representation).run (inputs a 0) k =
-      if decide (a < 2^63) then t.run (inputs a 0) k else .fault := by cases t <;> rfl
+  by_cases outside : a < 2^63
+  · exact outside
+  have deny (r : Result) : (if decide (a < 2^63) then r else Result.fault) = .fault :=
+    ite_eq_right (fun test => outside (of_decide_eq_true test))
+  have eq : (t.check representation).run (inputs a 0) k = .fault := by
+    cases t <;> exact deny _
   rw [eq] at h
-  split at h
-  · exact of_decide_eq_true ‹_›
-  · contradiction
+  contradiction
 
 theorem sound {t : Computation} (l : Signed D) (spec : c.Interprets dom value)
-    (pins : t.isLoop → Loop.Pins D 204)
+    (pins : Computation.Pins D 204 t)
     (d : Red D (glob 202) c.domain) (s : Red D (glob 203) c.function)
     (shape : c.shape p) (recovers : Computation.Matches p .frozen t)
     (general : Has D f (entry t)) (witness : Has D g (c.live t)) :
@@ -96,10 +98,9 @@ theorem sound {t : Computation} (l : Signed D) (spec : c.Interprets dom value)
   have domain (a : Nat) : Truth D (glob 202 ⋆ numeral a) (dom a) :=
     (d.conv.fn _).trans (spec l a).1
   have u := Computation.well_formed recovers representation
-  have loopPins : (t.check representation).isLoop → Loop.Pins D 204 := by
-    rw [Computation.check_isLoop]; exact pins
+  have checked := pins.check representation
   have point (a : Nat) (h : dom a = true) : Returns p value a := by
-    have ok := Computation.correct l.base loopPins (fun _ => l.onDomain) l.supported
+    have ok := Computation.correct l.base checked (fun _ => l.onDomain) l.supported
       (arguments_denote D a 0) u (instance_goal general a) (domain a)
     obtain ⟨k,yes,_,res⟩ := ok.1 h
     let r := ((t.check representation).run (inputs a 0) k).value
@@ -109,13 +110,13 @@ theorem sound {t : Computation} (l : Signed D) (spec : c.Interprets dom value)
     have result : r = value a := path_number eq (.refl _) ((s.conv.fn _).trans (spec l a).2)
     rw [Returns,← result]
     exact normal recovers yes
-  have liveProof := Computation.admitted l.base loopPins l.supported
+  have liveProof := Computation.admitted l.base checked l.supported
     (arguments_denote D c.witness 0) u witness (domain c.witness)
   exact ⟨shape,point,liveProof.1,point c.witness liveProof.1⟩
 
 theorem rootsAt_sound {t : Computation} (spec : c.Interprets dom value)
     (h : Derives [] m ps E) (l : Signed (interpretation E))
-    (pins : t.isLoop → Loop.Pins (interpretation E) 204)
+    (pins : Computation.Pins (interpretation E) 204 t)
     (r : Computation.Matches p .frozen t) (ok : c.rootsAt g m i p t = true) :
     Red (interpretation E) (glob 202) c.domain ∧ c.Adequate dom value p := by
   obtain ⟨_,sig,d,s,entryProof,liveProof⟩ := of_decide_eq_true (Bool.and_eq_true_iff.mp ok).2
@@ -127,10 +128,10 @@ theorem checkGraph_adequate (spec : c.Interprets dom value) (ok : checkGraph fue
     ∃ p, decode bytes = some p ∧ c.Adequate dom value p := by
   obtain ⟨_,_,E,_,h⟩ := checkGraph_sound _ _ ok
   obtain ⟨p,t,a,r,good⟩ := linked_run accept
-  simp only [Bool.and_eq_true,decide_eq_true_eq] at good
+  simp only [Bool.and_eq_true] at good
   obtain ⟨⟨⟨⟨_,lib⟩,signed⟩,pins⟩,roots⟩ := good
   have l := signed_of_checked h (library_of_checked h lib) signed
-  exact ⟨p,a,(c.rootsAt_sound spec h l (fun e => Loop.pins_of_checked h (pins e)) r roots).2⟩
+  exact ⟨p,a,(c.rootsAt_sound spec h l (Computation.pins_of_checked h pins) r roots).2⟩
 
 /-- A disagreeing execution on the approved domain rules out *every*
     checked graph for this specification and envelope. -/

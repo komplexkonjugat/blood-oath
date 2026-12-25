@@ -17,11 +17,11 @@ const ROOTS: [str; 18] = [
     "examples", "counter_sorts", "counter_search", "counter_index",
     "halves", "unsigned", "execution", "bridge", "flags", "iteration"
 ]
-const LIBRARY: [str; 29] = [
+const LIBRARY: [str; 32] = [
     "addition", "binary", "boundary", "capacity", "carry", "height", "insertion", "linear", "logic", "merge",
     "mergesort", "midpoint", "order", "permutation", "run", "sequences", "slice", "unique",
     "bits", "product", "digits", "polynomial", "euclidean", "squares", "machine_bounds", "compute", "machine",
-    "loops", "transfer"
+    "loops", "transfer", "recursion", "parity", "recurrence"
 ]
 const LINKED: [str; 3] = ["midpoint", "midpoint_u32", "first"]
 const GRAPHS: [str; 7] = ["unsigned", "mergesort", "index", "examples", "combined", "compute", "transfer"]
@@ -147,10 +147,10 @@ priv fn proof_sums(root: str, names: [str], dag: bool = false) -> str needs { st
 
 priv fn linked_sums(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let contract = proof_sums(root,LINKED)?
-    let attached = proof_sums(root,["remaining","countdown"])?
-    let frozen = proof_sums(root,["double","repeated","equiv"],true)?
+    let attached = proof_sums(root,["remaining","countdown","recede"])?
+    let frozen = proof_sums(root,["double","repeated","equiv","bisect","split","bisect-split"],true)?
     let sums = "$contract$attached$frozen"
-    for name in ["remaining","double","midpoint_u32","countdown","repeated"] {
+    for name in ["remaining","double","midpoint_u32","countdown","repeated","recede","bisect","split"] {
         let path = "proofs/$name.bir"
         let bytes = std.sys.Fs.read_regular_bounded("$root/$path",524288)?
         let hash = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
@@ -188,13 +188,14 @@ fn frozen_report(root: str, name: str, replay: bool) -> str needs { std.sys.Fs, 
     checked(bundled_command(root,move args)?)?
 }
 
-fn equiv_report(root: str, replay: bool) -> str needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
-    let args: Vec<str> = ["equiv","examples/frozen/repeated.blood","demo.repeated","examples/frozen/double.blood","demo.double",
-                          "--frozen","examples/frozen/repeated.oath","--right-frozen","examples/frozen/double.oath",
+fn equiv_report(root: str, replay: bool, name: str = "equiv") -> str needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
+    let (a,b) = if name == "equiv" { ("repeated","double") } else { ("bisect","split") }
+    let args: Vec<str> = ["equiv","examples/frozen/$a.blood","demo.$a","examples/frozen/$b.blood","demo.$b",
+                          "--frozen","examples/frozen/$a.oath","--right-frozen","examples/frozen/$b.oath",
                           "--expect-claim",DOUBLE_CLAIM,"--json"]
-    if replay { args.append_move(["--replay","proofs/equiv.ogp"]) } else {
-        args.append_move(["--left-proof","proofs/repeated.ogp","--right-proof","proofs/double.ogp",
-                          "--out","proofs/equiv.ogp","--budget","0"])
+    if replay { args.append_move(["--replay","proofs/$name.ogp"]) } else {
+        args.append_move(["--left-proof","proofs/$a.ogp","--right-proof","proofs/$b.ogp",
+                          "--out","proofs/$name.ogp","--budget","0"])
     }
     checked(bundled_command(root,move args)?)?
 }
@@ -271,7 +272,9 @@ fn bundle(stage: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error
     let root = "$stage/blood-oath"
     std.sys.Fs.make_dir_all("$root/examples/frozen")?
     for file in ["package.blood", "midpoint.blood", "midpoint_tests.blood", "first.blood", "remaining.blood", "countdown.blood",
-                 "frozen/repeated.blood", "frozen/repeated.oath", "frozen/repeated.proof", "frozen/induction.proof",
+                 "recede.blood", "frozen/repeated.blood", "frozen/repeated.oath", "frozen/repeated.proof", "frozen/induction.proof",
+                 "frozen/bisect.blood", "frozen/bisect.oath", "frozen/bisect.proof", "frozen/bisection.proof",
+                 "frozen/split.blood", "frozen/split.oath", "frozen/split.proof", "frozen/parts.proof", "frozen/divide.proof",
                  "frozen/double.blood", "frozen/double.oath", "frozen/spec.proof",
                  "frozen/bounds.proof", "frozen/double.proof", "frozen/five.proof"] {
         std.sys.Fs.write("$root/examples/$file", std.sys.Fs.read("examples/$file")?)?
@@ -288,11 +291,13 @@ fn bundle(stage: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error
         name = move archive
         std.sys.Fs.write_atomic("$root/$t.json", report)?
     }
-    for name in ["double","repeated"] {
+    for name in ["double","repeated","bisect","split"] {
         std.sys.Fs.write_atomic("$root/$name.json",frozen_report(root,name,false)?)?
     }
-    std.sys.Fs.write_atomic("$root/equiv.json",equiv_report(root,false)?)?
-    for name in ["remaining","countdown"] {
+    for name in ["equiv","bisect-split"] {
+        std.sys.Fs.write_atomic("$root/$name.json",equiv_report(root,false,name)?)?
+    }
+    for name in ["remaining","countdown","recede"] {
         std.sys.Fs.write_atomic("$root/$name.json",contract_report(root,name,false)?)?
     }
     // Linked subjects bind this exact compiler image and library. Keep their
@@ -309,12 +314,12 @@ fn bundle(stage: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error
     if linked_sums(unpacked)? != linked || !std.bytes.eq(sums.view_of(),linked) {
         fail Error { message: "unpacked linked proof files differ from original" }
     }
-    for t in ["double","repeated","equiv","remaining","countdown"] {
+    for t in ["double","repeated","equiv","remaining","countdown","recede","bisect","split","bisect-split"] {
         let report = std.sys.Fs.read_regular_bounded("$root/$t.json",65536)?
         let archived = std.sys.Fs.read_regular_bounded("$unpacked/$t.json",65536)?
         let again = match t {
-            "double" | "repeated" => frozen_report(unpacked,t,true)?
-            "equiv" => equiv_report(unpacked,true)?
+            "double" | "repeated" | "bisect" | "split" => frozen_report(unpacked,t,true)?
+            "equiv" | "bisect-split" => equiv_report(unpacked,true,t)?
             _ => contract_report(unpacked,t,true)?
         }
         if !std.bytes.eq(archived.view_of(),report.view_of()) || !std.bytes.eq(report.view_of(),again) {
@@ -369,7 +374,7 @@ fn build(profile: str, dist: bool) needs { std.sys.Fs, std.sys.Process, std.sys.
     // Install the untrusted library proofs beside the compiler. Replay of
     // linked pairs needs only the base digest compiled into the consumer.
     for (source,file) in [("bridge","bridge"),("iteration","bridge-scan"),("machine","bridge-machine"),
-                          ("loops","bridge-loops")] {
+                          ("loops","bridge-loops"),("recursion","bridge-recursion")] {
         let _ = run(exe, ["proof", "export", "math/$source.proof", "--out", "$dest/$file.ocs"])?
         let _ = run(exe, ["proof", "certify", "math/$source.proof", "--out", "$dest/$file.ocp"])?
     }

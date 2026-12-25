@@ -33,7 +33,7 @@ private def cuts : IO Unit := do
     (CFG.validate mixed [.u8,.bool,.u8,.u8] 1 [(2,1)] ==
       some (some ⟨0,1,2,[],[(0,false),(1,true),(2,false)]⟩))
   -- Both forward edges agree. The back-edge alone empties slot 0.
-  let os := List.replicate 4 (Wire.Ownership.mk [true] [])
+  let os := List.replicate 4 (Wire.Ownership.mk [some true] [])
   let walk := fun take => Wire.walk [pre,[load 0,.branch 0 2 3],
     [.copy (.reg 1) (.slot 0) take,.jump 1],stop] os 256 [⟨0,[],[.slot 0]⟩] [] []
   require "back-edge ownership" (walk false == some [(2,1)] && (walk true).isNone)
@@ -48,7 +48,7 @@ private def transfers : IO Unit := do
   let swap : List Instr := [.copy (.reg 4) (.slot 0) true,.copy (.reg 5) (.slot 2) true,
     .const 6 .bool 0,.copy (.slot 0) (.reg 5) false,.copy (.slot 1) (.reg 6) false,
     .copy (.slot 2) (.reg 4) false,.jump 1]
-  let p : Program := ⟨[],[.u8],.u8,[enter,header,swap,[.copy (.reg 7) (.slot 2) false,.ret 7]],some plan⟩
+  let p : Program := ⟨[],[.u8],.u8,[enter,header,swap,[.copy (.reg 7) (.slot 2) false,.ret 7]],some plan,[],none⟩
   let some b := Loop.recover p .contract | throw (IO.userError "swap reconstruction")
   let x := inputs 0 0
   require "simultaneous mixed transfer" (b.fields == fields && b.run x 0 == .fault &&
@@ -123,7 +123,8 @@ private def repeated (bytes : List Nat) (g : Graph) : IO Unit := do
   -- arithmetic origin without running an enormous number of iterations.
   let maxI := 2^63-1
   let visit := fun q i a => runSteps q .frozen 0 20
-    ⟨1,0,fun | .slot 0 => some maxI | .slot 1 => some i | .slot 2 => some a | _ => none⟩
+    (.top ⟨1,0,fun | .slot 0 => some (.word maxI) | .slot 1 => some (.word i)
+                   | .slot 2 => some (.word a) | _ => none⟩)
   let inferred ← machine (bytes.set (f+470) 27)
   let plusTwo ← machine (bytes.set (f+395) 2)
   let checked ← machine ((bytes.set (f+395) 2).set (f+418) 0)
@@ -132,7 +133,7 @@ private def repeated (bytes : List Nat) (g : Graph) : IO Unit := do
   require "counter overflow origin" (visit plusTwo (maxI-1) 0 == some (.proofGap (some 13)) &&
     visit checked (maxI-1) 0 == some (.trap .overflow (some 13)))
 
-private def graph (dir : System.FilePath) (name : String) : IO Graph := do
+def graph (dir : System.FilePath) (name : String) : IO Graph := do
   let (s,p) ← Oath.Frame.graphFiles (dir / s!"{name}.ogs") (dir / s!"{name}.ogp")
   let .ok g := Oath.Frame.decodeGraph s p | throw (IO.userError name)
   return g

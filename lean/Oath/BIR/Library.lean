@@ -81,14 +81,14 @@ def productBody := lam N (lam N (inductionN N Z (lam N (lam N (plus ♯2 ♯0)))
 
 inductive Symbol where
   | add | and | holds | choose | both | le | lt | leType | ltType | same
-  | capacity | halves | half | fits | twice | remove | sub | advance | divmod | quotient | neg
+  | capacity | halves | half | fits | twice | remove | sub | advance | divmod | quotient | remainder | neg
   | run | normal | excluded | value | returned | denied | fault | branch
   | guard | total | admitted | correct | mean
   deriving DecidableEq
 
 def Symbol.all : List Symbol :=
   [.add,.and,.holds,.choose,.both,.le,.lt,.leType,.ltType,.same,
-   .capacity,.halves,.half,.fits,.twice,.remove,.sub,.advance,.divmod,.quotient,.neg,
+   .capacity,.halves,.half,.fits,.twice,.remove,.sub,.advance,.divmod,.quotient,.remainder,.neg,
    .run,.normal,.excluded,.value,.returned,.denied,.fault,.branch,
    .guard,.total,.admitted,.correct,.mean]
 
@@ -114,6 +114,7 @@ def Symbol.entry : Symbol → Nat × Term
   | .advance => (76,advanceBody)
   | .divmod => (77,divideBody)
   | .quotient => (78,lam N (lam N (proj .first N N (glob 77 ⋆ ♯1 ⋆ ♯0))))
+  | .remainder => (79,lam N (lam N (proj .second N N (glob 77 ⋆ ♯1 ⋆ ♯0))))
   | .neg => (82,lam B (glob 11 ⋆ B ⋆ ♯0 ⋆ F ⋆ Y))
   | .run => (91,andT B (andT B N))
   | .normal => (92,lam (glob 91) (proj .first B (andT B N) ♯0))

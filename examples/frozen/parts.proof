@@ -1,0 +1,55 @@
+import spec
+import loops
+import recursion
+import divide
+
+def R -> Type { And(Nat,Nat) }
+def z -> R { pair(0,0) }
+def parts(n: Nat) -> R { pair(n,n+n) }
+def result(n: Nat, v: R) -> Type { v == parts(n) }
+def checked(x: Nat) -> Outcome(R) {
+    require(R,z,I64NatBool(x),require(R,z,I64NatBool(x+x),yield_value(R,parts(x))))
+}
+def resume(n: Nat, v: R) -> Outcome(R) {
+    require(R,z,lt(0,2),checked(snd(v)+remainder(n,2)))
+}
+def step(n: Nat, more: Nat -> Outcome(And(Nat,Nat))) -> Outcome(R) {
+    select(And(Nat,Nat),same(n,0),yield_value(And(Nat,Nat),pair(0,0)),
+        require(And(Nat,Nat),pair(0,0),lt(0,2),
+            bind(And(Nat,Nat),pair(0,0),more(quotient(n,2)),fn(v) =>
+              let x = snd(v)+remainder(n,2);
+              require(And(Nat,Nat),pair(0,0),lt(0,2),
+              require(And(Nat,Nat),pair(0,0),I64NatBool(x),
+              require(And(Nat,Nat),pair(0,0),I64NatBool(x+x),
+                yield_value(And(Nat,Nat),pair(x,x+x))))))))
+}
+theorem rebuild(n: Nat, h: small(n)) -> Delivers(R,result(n),resume(n,parts(q(n)))) {
+    let ok = require_ok(R,z,result(n),I64NatBool(n),
+        require(R,z,I64NatBool(n+n),yield_value(R,parts(n))),input_ok(n,h),
+        require_ok(R,z,result(n),I64NatBool(n+n),yield_value(R,parts(n)),sum_ok(n,h),pair(refl,refl)));
+    rewrite(symm(join(n)),fn(x) => Delivers(R,result(n),checked(x)),ok)
+}
+theorem descent -> Descends(R,small,size,result,step) {
+    fn(n,more,h,ih) =>
+    select_ok(R,result(n),same(n,0),yield_value(R,z),
+        require(R,z,lt(0,2),bind(R,z,more(q(n)),resume(n))),
+        fn(zero) => rw(same_eq(n,0,zero),pair(refl,refl)),
+        fn(no) =>
+            let pos: Lt(0,n) = cases le(n,0) {
+                True(e) => void(Lt(0,n),clash(same(n,0),both_intro(le(n,0),le(0,n),e,refl),no))
+                False(p) => not_le(n,0,p)
+            };
+            let call = ih(q(n),inside(n,h,q(n),quotient_le(n,2)),smaller(n,pos));
+            bind_value(R,z,result(n),more(q(n)),resume(n),parts(q(n)),call,rebuild(n,h)))
+}
+def finish(v: R) -> Run { returned(snd(v)) }
+def run(n: Nat, k: Nat) -> Run {
+    guard(I64NatBool(n),with_depth(And(Nat,Nat),pair(0,0),step,k,
+        fn(f) => invoke(And(Nat,Nat),f(n),fn(v) => returned(snd(v)))))
+}
+theorem total(n: Nat) -> Terminates(D(n),answer(n),run(n)) {
+    fn(h) =>
+    let ok = rec_total(R,z,small,size,result,step,descent,n,h);
+    pair(fst(ok),visit_guard(answer(n),I64NatBool(n),invoke(R,recur(R,z,step,fst(ok),n),finish),input_ok(n,h),
+        invoke_value(R,answer(n),recur(R,z,step,fst(ok),n),finish,parts(n),snd(ok),pair(refl,twice_value(n)))))
+}

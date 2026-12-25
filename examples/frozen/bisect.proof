@@ -1,0 +1,33 @@
+import spec
+import loops
+import recursion
+import bisection
+
+theorem entry(n: Nat) ->
+  Terminates(D(n),fn(r: Nat) => r == S(n),fn(k: Nat) =>
+    guard(I64NatBool(n),with_depth(Nat,0,
+      fn(s: Nat, more: Nat -> Outcome(Nat)) =>
+        select(Nat,lt(s,2),yield_value(Nat,s),
+          require(Nat,0,lt(0,2),
+            bind(Nat,0,more(quotient(s,2)),fn(a) =>
+              require(Nat,0,both(le(quotient(s,2),s),I64NatBool(sub(s,quotient(s,2)))),
+                bind(Nat,0,more(sub(s,quotient(s,2))),fn(b) =>
+                  require(Nat,0,I64NatBool(a+b),yield_value(Nat,a+b))))))),
+      k,fn(f: Nat -> Outcome(Nat)) =>
+        invoke(Nat,f(n),fn(x) => guard(I64NatBool(x+x),returned(x+x)))))) {
+    total(n)
+}
+theorem live ->
+  Live(D(5),fn(k: Nat) =>
+    guard(I64NatBool(5),with_depth(Nat,0,
+      fn(s: Nat, more: Nat -> Outcome(Nat)) =>
+        select(Nat,lt(s,2),yield_value(Nat,s),
+          require(Nat,0,lt(0,2),
+            bind(Nat,0,more(quotient(s,2)),fn(a) =>
+              require(Nat,0,both(le(quotient(s,2),s),I64NatBool(sub(s,quotient(s,2)))),
+                bind(Nat,0,more(sub(s,quotient(s,2))),fn(b) =>
+                  require(Nat,0,I64NatBool(a+b),yield_value(Nat,a+b))))))),
+      k,fn(f: Nat -> Outcome(Nat)) =>
+        invoke(Nat,f(5),fn(x) => guard(I64NatBool(x+x),returned(x+x)))))) {
+    loop_live(D(5),answer(5),run(5),total(5),within(5,num_le(5,1000000)))
+}

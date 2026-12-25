@@ -14,6 +14,7 @@ bin/blood-oath replay examples example.midpoint_u32 proofs/midpoint_u32.ocp --du
 bin/blood-oath replay examples example.first proofs/first.ocp --dump
 bin/blood-oath replay examples/remaining.blood demo.remaining proofs/remaining.ocp --dump
 bin/blood-oath replay examples/countdown.blood demo.countdown proofs/countdown.ocp --dump
+bin/blood-oath replay examples/recede.blood demo.recede proofs/recede.ocp --dump
 approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
 bin/blood-oath replay examples/frozen/double.blood demo.double proofs/double.ogp \
   --frozen examples/frozen/double.oath --expect-claim "$approved" --dump
@@ -22,6 +23,13 @@ bin/blood-oath replay examples/frozen/repeated.blood demo.repeated proofs/repeat
 bin/blood-oath equiv examples/frozen/repeated.blood demo.repeated examples/frozen/double.blood demo.double \
   --frozen examples/frozen/repeated.oath --right-frozen examples/frozen/double.oath \
   --expect-claim "$approved" --replay proofs/equiv.ogp --dump
+for name in bisect split; do
+  bin/blood-oath replay "examples/frozen/$name.blood" "demo.$name" "proofs/$name.ogp" \
+    --frozen "examples/frozen/$name.oath" --expect-claim "$approved" --dump
+done
+bin/blood-oath equiv examples/frozen/bisect.blood demo.bisect examples/frozen/split.blood demo.split \
+  --frozen examples/frozen/bisect.oath --right-frozen examples/frozen/split.oath \
+  --expect-claim "$approved" --replay proofs/bisect-split.ogp --dump
 bin/blood-oath proof check math/foundations.proof
 bin/blood-oath proof replay math/index.proof proofs/index.ocp
 bin/blood-oath proof replay proofs/index.ocs proofs/index.ocp --json
@@ -32,28 +40,30 @@ bin/blood-oath proof replay proofs/transfer.ogs proofs/transfer.ogp --dag
 bin/blood-oath proof replay proofs/equiv.ogs proofs/equiv.ogp --dag
 ```
 
-The first five replays link the functions again and reconstruct their
+The first six replays link the functions again and reconstruct their
 statements. Both midpoints admit exactly `lo < hi` and return the floor
 average in `[lo, hi)`. The `u32` claim classifies all 2⁶⁴ input pairs.
 `first` returns the first true position, or 8 if all flags are false.
 `remaining` admits exactly the byte pairs with `x + y ≤ 60` and returns
 `60 - x - y`. `countdown` returns zero for every positive byte and excludes
-zero. Both attachments already have the labels for this build.
+zero. The recursive `recede` returns one for every positive byte and
+excludes zero. Contract attachments already have the labels for this build.
 The dumps show all linked obligations after the indicated library prefix.
 Use `--json` without `--dump` to reproduce the reports in `midpoint.json`,
 `midpoint_u32.json`, `first.json`, `remaining.json`, `countdown.json`,
-`double.json`, `repeated.json` and `equiv.json`.
+`recede.json`, `double.json`, `repeated.json`, `equiv.json`,
+`bisect.json`, `split.json` and `bisect-split.json`.
 
-The next two replays check the frozen specification in `examples/frozen/spec.proof`:
-for each natural `x ≤ 1000000`, both `demo.double(x)` and the loop
-`demo.repeated(x)` must return `2*x` normally using nonnegative `i64`
-values. Admission is checked at 5 and 3 respectively. Behavior outside
+The frozen replays check `examples/frozen/spec.proof`: for each natural
+`x ≤ 1000000`, `double`, `repeated`, `bisect` and `split` must return
+`2*x` normally using nonnegative `i64` values. Admission is checked
+at 3 for `repeated` and at 5 for the other three. Behavior outside
 the domain is unconstrained. `equiv --replay` relinks both functions,
 checks both admissions and checks the equality proof in a single graph.
 Only the combined pair is needed for this command. Review the specification and manifests before
 relying on a digest. `bin/blood-oath claim examples/frozen/double.oath --json`
 computes a candidate; keep the approved digest independently. To rebuild
-all five certificates with BIR companions and compose the two frozen pairs:
+all eight certificates with BIR companions and compose both comparisons:
 
 ```sh
 bin/blood-oath prove examples example.midpoint_u32 --out midpoint_u32.ocp --emit-bir
@@ -61,6 +71,8 @@ bin/blood-oath prove examples/remaining.blood demo.remaining \
   --proof examples/remaining.proof --budget 0 --out remaining.ocp --emit-bir
 bin/blood-oath prove examples/countdown.blood demo.countdown \
   --proof examples/countdown.proof --budget 0 --out countdown.ocp --emit-bir
+bin/blood-oath prove examples/recede.blood demo.recede \
+  --proof examples/recede.proof --budget 0 --out recede.ocp --emit-bir
 approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
 bin/blood-oath prove examples/frozen/double.blood demo.double \
   --frozen examples/frozen/double.oath --expect-claim "$approved" \
@@ -72,8 +84,19 @@ bin/blood-oath equiv examples/frozen/repeated.blood demo.repeated examples/froze
   --frozen examples/frozen/repeated.oath --right-frozen examples/frozen/double.oath \
   --expect-claim "$approved" --left-proof repeated.ogp --right-proof double.ogp \
   --budget 0 --out equiv.ogp
+for name in bisect split; do
+  bin/blood-oath prove "examples/frozen/$name.blood" "demo.$name" \
+    --frozen "examples/frozen/$name.oath" --expect-claim "$approved" \
+    --proof "examples/frozen/$name.proof" --budget 0 --out "$name.ogp" --emit-bir
+done
+bin/blood-oath equiv examples/frozen/bisect.blood demo.bisect examples/frozen/split.blood demo.split \
+  --frozen examples/frozen/bisect.oath --right-frozen examples/frozen/split.oath \
+  --expect-claim "$approved" --left-proof bisect.ogp --right-proof split.ogp \
+  --budget 0 --out bisect-split.ogp
 for f in midpoint_u32.ocs midpoint_u32.ocp midpoint_u32.bir \
          remaining.ocs remaining.ocp remaining.bir countdown.ocs countdown.ocp countdown.bir \
+         recede.ocs recede.ocp recede.bir bisect.ogs bisect.ogp bisect.bir \
+         split.ogs split.ogp split.bir bisect-split.ogs bisect-split.ogp \
          double.ogs double.ogp double.bir repeated.ogs repeated.ogp repeated.bir equiv.ogs equiv.ogp; do
   cmp "$f" "proofs/$f" || exit 1
 done
@@ -82,11 +105,13 @@ done
 `--emit-bir` writes the exact linked v31 envelope hashed for the JSON
 `bir` field beside a proved `.ocp` or `.ogp`. The verifier relinks the
 source on replay; it never takes the companion as authority. The separate
-Lean project in the source checkout checks all five envelopes against
+Lean project in the source checkout checks all eight envelopes against
 their certificates and independently selected specifications. It also
 uses `equiv.ogs` and `equiv.ogp` to [prove that `repeated` and `double`
 agree](../lean/README.md#structured-loops-and-substitution) on the
-approved domain. With the pinned Lean toolchain, run this from the
+approved domain, and `bisect-split.ogs` and `bisect-split.ogp` for the
+[recursive substitution](../lean/README.md#direct-calls-and-recursion).
+With the pinned Lean toolchain, run this from the
 checkout's `lean/` directory:
 
 ```sh
@@ -119,8 +144,8 @@ bin/blood-oath proof bench math/index.proof
 evidence (`.ocp`) pairs, including the arithmetic and iteration libraries.
 The three `counter_*` modules prove that specific defective implementations
 fail their specifications. `math/rejected/append_length.proof` should
-fail checking with exit 1. `proofs/LINKED.sha256` covers five contract
-pairs, three linked graphs and five `.bir` files. The linked proofs
+fail checking with exit 1. `proofs/LINKED.sha256` covers six contract
+pairs, six linked graphs and eight `.bir` files. The linked proofs
 bind this compiler image, store, sources and linked intermediate code.
 
 `proofs/GRAPHS.sha256` covers seven mathematical graph pairs (`.ogs`, `.ogp`):

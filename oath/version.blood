@@ -23,6 +23,7 @@ priv struct Version {
     iteration_base: str = SCAN_SHA256
     machine_base: str = MACHINE_SHA256
     loops_base: str = LOOPS_SHA256
+    recursion_base: str = RECURSION_SHA256
     bir_version: u8 = compiler.WIRE_VERSION
 }
 

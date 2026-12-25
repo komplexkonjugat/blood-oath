@@ -1,0 +1,64 @@
+import spec
+import loops
+import recursion
+import divide
+
+def count(n: Nat, r: Nat) -> Type { r == n }
+def rest(n: Nat) -> Nat { sub(n,q(n)) }
+def checked(n: Nat) -> Outcome(Nat) {
+    require(Nat,0,I64NatBool(n),yield_value(Nat,n))
+}
+def second_call(n: Nat, more: Nat -> Outcome(Nat), a: Nat) -> Outcome(Nat) {
+    require(Nat,0,both(le(q(n),n),I64NatBool(rest(n))),
+        bind(Nat,0,more(rest(n)),fn(b) => checked(a+b)))
+}
+def step(n: Nat, more: Nat -> Outcome(Nat)) -> Outcome(Nat) {
+    select(Nat,lt(n,2),yield_value(Nat,n),
+        require(Nat,0,lt(0,2),bind(Nat,0,more(quotient(n,2)),fn(a) =>
+            require(Nat,0,both(le(quotient(n,2),n),I64NatBool(sub(n,quotient(n,2)))),
+                bind(Nat,0,more(sub(n,quotient(n,2))),fn(b) =>
+                    require(Nat,0,I64NatBool(a+b),yield_value(Nat,a+b)))))))
+}
+theorem positive(n: Nat, h: Le(2,n)) -> Lt(0,q(n)) {
+    cases le(q(n),0) {
+        True(z) =>
+            let e = le_antisym(q(n),0,z,refl);
+            let bad: Lt(n,2) = rewrite(join(n),fn(x) => Lt(x,2),rw(e,remainder_lt(n,2,refl)));
+            void(Lt(0,q(n)),impossible(n,2,bad,h))
+        False(p) => not_le(q(n),0,p)
+    }
+}
+theorem descent -> Descends(Nat,small,size,count,step) {
+    fn(n,more,h,ih) =>
+    select_ok(Nat,count(n),lt(n,2),yield_value(Nat,n),
+        require(Nat,0,lt(0,2),bind(Nat,0,more(q(n)),second_call(n,more))),
+        fn(_) => pair(refl,refl),
+        fn(no) =>
+            let big = not_lt(n,2,no);
+            let p = positive(n,big);
+            let a = q(n);
+            let b = rest(n);
+            let ab: a+b == n = restore(a,n,quotient_le(n,2));
+            let down: Lt(b,n) = rewrite(ab,Lt(b),plus_mono(1,b,a,b,p,le_refl(b)));
+            let first = ih(a,inside(n,h,a,quotient_le(n,2)),smaller(n,le_trans(1,2,n,refl,big)));
+            let subdomain = inside(n,h,b,weaken(b,n,down));
+            let safe = both_intro(le(a,n),I64NatBool(b),quotient_le(n,2),input_ok(b,subdomain));
+            let end: Delivers(Nat,count(n),checked(a+b)) = rw(ab,
+                require_ok(Nat,0,count(n),I64NatBool(n),yield_value(Nat,n),input_ok(n,h),pair(refl,refl)));
+            bind_value(Nat,0,count(n),more(a),second_call(n,more),a,first,
+                require_ok(Nat,0,count(n),both(le(a,n),I64NatBool(b)),
+                    bind(Nat,0,more(b),fn(y) => checked(a+y)),safe,
+                    bind_value(Nat,0,count(n),more(b),fn(y) => checked(a+y),b,ih(b,subdomain,down),end))))
+}
+def finish(r: Nat) -> Run { guard(I64NatBool(r+r),returned(r+r)) }
+def run(n: Nat, k: Nat) -> Run {
+    guard(I64NatBool(n),with_depth(Nat,0,step,k,fn(f) =>
+        invoke(Nat,f(n),fn(x) => guard(I64NatBool(x+x),returned(x+x)))))
+}
+theorem total(n: Nat) -> Terminates(D(n),answer(n),run(n)) {
+    fn(h) =>
+    let ok = rec_total(Nat,0,small,size,count,step,descent,n,h);
+    let end = visit_guard(answer(n),I64NatBool(n+n),returned(n+n),sum_ok(n,h),pair(refl,twice_value(n)));
+    pair(fst(ok),visit_guard(answer(n),I64NatBool(n),invoke(Nat,recur(Nat,0,step,fst(ok),n),finish),input_ok(n,h),
+        invoke_value(Nat,answer(n),recur(Nat,0,step,fst(ok),n),finish,n,snd(ok),end)))
+}

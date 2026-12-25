@@ -9,7 +9,7 @@
 | `prove`, `replay` with `--frozen` | A Blood function, [manifest and specification](docs/FROZEN.md), and an independently approved Claim digest | The consumer reconstructs the specification and linked obligations. `oath.core` checks the whole graph. Success requires normal return with the specified value on the approved domain and a concrete admission witness. |
 | `equiv` | Two Blood functions, their manifests and a single approved Claim digest | The consumer checks both implementations, both admissions and a [pointwise equality theorem](docs/FROZEN.md#check-a-substitution) in one graph. |
 
-The [Lean project](lean/README.md) certifies the calculus and a separate checking algorithm. For five [scalar programs](lean/README.md#scalar-bir-adequacy) it also derives execution properties directly from serialized BIR and the checked certificates, including substitution of a loop by a straight-line expression. Source lowering and compiled native code remain outside those proofs.
+The [Lean project](lean/README.md) certifies the calculus and a separate checking algorithm. For eight [programs](lean/README.md#scalar-bir-adequacy) it also derives execution properties directly from serialized BIR and the checked certificates, including substitution of a loop by a straight-line expression and agreement between two recursive implementations. Source lowering and compiled native code remain outside those proofs.
 
 ## Extending Blood
 
@@ -57,7 +57,7 @@ When an agent revises a function, the verification report should separate change
 
 An agent or automated prover can submit a proof certificate containing evidence for the obligations. A deterministic checker must validate it without repeating proof search or calling an AI model. A counterexample must replay against the same program and contract.
 
-Each linked result [identifies](oath/link.blood) the selected program, contract and referenced definitions, compiler image and library, verification model and assumptions. `--version --json` exposes the four pinned OCS digests and checker. OCS contains the claims and transparent definitions; OCP carries the opaque proofs. OGS and OGP group these records into graphs. A concrete violation uses a separate negative-only OCV file.
+Each linked result [identifies](oath/link.blood) the selected program, contract and referenced definitions, compiler image and library, verification model and assumptions. `--version --json` exposes the five pinned OCS digests and checker. OCS contains the claims and transparent definitions; OCP carries the opaque proofs. OGS and OGP group these records into graphs. A concrete violation uses a separate negative-only OCV file.
 
 Those inputs key a content-addressed proof cache. An unrelated edit can leave reusable evidence intact. A changed callee, imported predicate or arithmetic model invalidates dependent results. [Fresh, cached and explicitly replayed proofs](oath/main.blood) all pass through the same checks for their mode. The verifier compares the [whole contract OCS](oath/replay.blood) or [frozen prefix and root](oath/frozen_replay.blood) and checks every proof from scratch. No checked prefix or positive Boolean verdict can be supplied by a producer.
 
@@ -192,7 +192,7 @@ A cleanup proof must distinguish normal returns, declared failures, and traps. B
 
 ## Checking Blood contracts
 
-The [linked fragment](docs/BRIDGE.md) covers pure scalar programs with at most 64 total input bits, acyclic direct calls, a single structured scalar loop or a restricted first-true scan. Compiler-inferred `NoWrap`, `NonZero` and `.Proved` bounds facts produce obligations in the execution model. Each guard must hold on the paths reaching it. The model includes explicit rules for unsigned wrapping addition and subtraction. Unsupported operations are refused.
+The [linked fragment](docs/BRIDGE.md) covers pure scalar programs with at most 64 total input bits and acyclic direct calls. A program may also use one structured scalar loop, a restricted first-true scan or [one directly recursive function](docs/BRIDGE.md#direct-recursion). The recursive function can return an integer or an ordered pair of nonnegative `i64` values. Compiler-inferred `NoWrap`, `NonZero` and `.Proved` bounds facts produce obligations in the execution model. Each guard must hold on the paths reaching it. The model includes explicit rules for unsigned wrapping addition and subtraction. Unsupported operations are refused.
 
 Extract the contract and Blood intermediate representation (BIR) from the same compiler build. Generate obligations for **total correctness**:
 
@@ -334,7 +334,7 @@ The same calculus supports both a fixed-width midpoint and proofs about families
 - [x] Check [stable sorting, binary search and indexed lookup](docs/PROOFS.md#following-the-sorting-proof) over arbitrary finite lists.
 - [x] Combine independently numbered libraries using [checked imports](kernel/RULES.md#checked-imports) with shared dependencies and scoped global references.
 - [x] Certify the calculus and positive checking algorithm in Lean and test independent replay of every packaged pair.
-- [x] Derive [execution theorems](lean/README.md#scalar-bir-adequacy) from five serialized scalar BIR programs and their checked proofs.
+- [x] Derive [execution theorems](lean/README.md#scalar-bir-adequacy) from eight serialized BIR programs and their checked proofs.
 - [x] Check [a scalar loop and a straight-line replacement](docs/FROZEN.md#check-a-substitution) against the same frozen function and replay the equality proof.
 
 ### Midpoint verification

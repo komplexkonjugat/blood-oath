@@ -50,13 +50,14 @@ priv fn Library.open_imports(lib: Library, imports: Vec<Imports>, order: Vec<u64
     e.k.relocation = .None
 }
 
-/// A linked consumer can supply its machine library and an optional
-/// extension of just that library in place of empty sources. The graph
+/// A linked consumer can supply its machine library and its optional
+/// loops and recursion extensions in place of empty sources. The graph
 /// still carries every declaration and proof. The caller pins statements;
 /// the kernel checks the resulting graph independently of this elaborator.
 pub fn elaborate_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: bool = false,
                        machine: Option<oath.core.Segment> = .None,
-                       extension: Option<oath.core.Segment> = .None)
+                       extension: Option<oath.core.Segment> = .None,
+                       recursion: Option<oath.core.Segment> = .None)
     -> GraphCandidate fails { Diagnostic }
 {
     let origin = Position {}
@@ -86,12 +87,13 @@ pub fn elaborate_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: 
                 if s.order[j] != j { fail problem(origin,"import","expected root DFS postorder") }
             }
         }
-        if (i == 0 && machine is .Some) || (texts[i] == "" && entry.name == "loops" && extension is .Some) {
-            let part = if i == 0 { machine ?? fail problem(origin,"import","missing machine module") }
-                else { extension ?? fail problem(origin,"import","missing extension") }
-            if texts[i] != "" || part.deps != entry.deps || (if i == 0 {
-                entry.name != "machine" || part.deps.len() != 0
-            } else { machine is .None || part.deps != [0u64] }) {
+        let supplied = if i == 0 { machine } else if entry.name == "loops" { extension }
+            else if entry.name == "recursion" { recursion } else { Option<oath.core.Segment>.None }
+        if supplied is .Some(part) {
+            let valid = if i == 0 { entry.name == "machine" && part.deps.len() == 0 }
+                else if entry.name == "loops" { part.deps == [0u64] }
+                else { extension is .Some && imports[i-1].name == "loops" && part.deps == [i-1] }
+            if machine is .None || texts[i] != "" || part.deps != entry.deps || !valid {
                 fail problem(origin,"import","unexpected supplied imports")
             }
             let size = part.spec.size() ?? fail problem(origin,"limit","invalid supplied module")
