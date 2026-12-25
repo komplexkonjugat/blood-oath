@@ -170,7 +170,8 @@ The [build script](integration/build.blood) verifies the pinned Blood 0.0.22 sou
 - **[`singleton`](docs/goals/singleton.txt):** Single-element ranges where returning `lo` is exact (255 admitted pairs).
 - **[`first`](docs/goals/first.txt):** A [bounded scan loop](examples/first.blood) over a local 8-element Boolean array with a proof of progress, termination, and first-true index.
 - **[`remaining`](examples/remaining.blood):** Under `x + y ≤ 60`, both byte subtractions in `(60 - x) - y` are safe and the result plus `x` and `y` is exactly 60. A [second version](examples/restricted.blood) also requires `x ≥ 5`.
-- **[`double`](examples/frozen/double.blood):** A stock `i64` function adds its argument to itself. An [external specification](examples/frozen/spec.proof) requires the product `2*x` for every `x` from 0 through 1,000,000.
+- **[`countdown`](examples/countdown.blood):** A [scalar loop](docs/BRIDGE.md#scalar-loops) decrements a byte to zero. Its [proof](examples/countdown.proof) covers all 255 positive inputs and exclusion at zero.
+- **[`repeated`](examples/frozen/repeated.blood) and [`double`](examples/frozen/double.blood):** One implementation adds 2 in a loop; the other returns `x + x`. A [single proof graph](docs/FROZEN.md#check-a-substitution) establishes that both return normally and agree for every `x` from 0 through 1,000,000.
 - **[`naive`](examples/midpoint.blood#L12-L17):** Evaluator-confirmed refutation pinpointing `integer_overflow` on `(2, 254)`.
 
 To write your own proof, start with the obligations for one named function:
@@ -179,7 +180,7 @@ To write your own proof, start with the obligations for one named function:
 blood-oath prove examples/remaining.blood demo.remaining --dump-obligations
 ```
 
-This prints a `.proof` template with holes. It makes no verification claim. The [attachment guide](docs/PROOFS.md#attaching-a-proof-to-a-blood-function) shows how to fill the holes, pass `--proof FILE.proof` and replay both examples with search disabled. The verifier derives the statements from the [written contract and linked execution](docs/BRIDGE.md#domain-safety-and-result).
+This prints a `.proof` template with holes. It makes no verification claim. The [attachment guide](docs/PROOFS.md#attaching-a-proof-to-a-blood-function) shows how to fill the holes, pass `--proof FILE.proof` and replay the examples with search disabled. The verifier derives the statements from the [written contract and linked execution](docs/BRIDGE.md#domain-safety-and-result).
 
 ### Freeze a specification independently of the code
 
@@ -196,6 +197,23 @@ blood-oath replay examples/frozen/double.blood demo.double build/double.ogp \
 ```
 
 The verifier checks all four modules, including the [private lemmas](examples/frozen/bounds.proof), and confirms a normal return at 5. The [walkthrough](docs/FROZEN.md) also changes the implementation to `x + 1` and proves the mismatch at 5: **expected 10, observed 6**.
+
+### Check an algorithm substitution
+
+Use the same approved specification, `S(x) = 2*x`, for a loop and its replacement:
+
+```sh
+approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
+f=examples/frozen
+blood-oath equiv "$f/repeated.blood" demo.repeated "$f/double.blood" demo.double \
+  --frozen "$f/repeated.oath" --right-frozen "$f/double.oath" --expect-claim "$approved" \
+  --left-proof "$f/repeated.proof" --right-proof "$f/double.proof" --out build/equiv.ogp
+blood-oath equiv "$f/repeated.blood" demo.repeated "$f/double.blood" demo.double \
+  --frozen "$f/repeated.oath" --right-frozen "$f/double.oath" --expect-claim "$approved" \
+  --replay build/equiv.ogp --dump
+```
+
+Keep `equiv.ogs` and `equiv.ogp` together. Replay relinks both functions, reconstructs the obligations and checks all eight modules, including a proof of equality for every admitted input. It also checks the two admission witnesses, 3 and 5, in Blood's evaluator. Only the [loop proof](examples/frozen/induction.proof) chooses an invariant and a decreasing measure. See [how `equiv` works](docs/FROZEN.md#check-a-substitution) for cache replay and composing previously verified pairs.
 
 ### Pure mathematics (`math/`)
 
@@ -226,7 +244,7 @@ For offline graph replay, export the specification as `.ogs`. The consumer selec
 
 The [Lean 4.37.1 development](lean/README.md) uses only the standard library. It proves confluence, typed preservation, consistency under valid transparent and opaque extensions, and soundness (`checkModule_sound`, `checkGraph_sound`). The [relocation proofs](lean/README.md#checked-imports-and-relocation) cover dependencies numbered in different orders by different modules.
 
-The compiled Lean checker replays all 22 standalone and [seven modular pairs](lean/README.md#graph-replay). Lean's kernel also checks eleven literal modules, the `unsigned` and frozen `double` graphs, and a small reversed diamond. The independent `nanoda` check permits only `propext`, `Classical.choice`, and `Quot.sound`.
+The compiled Lean checker replays all 23 standalone and [ten modular pairs](lean/README.md#graph-replay). Lean's kernel also checks eleven literal modules, the `unsigned` and frozen `double` graphs, and a small reversed diamond. The independent `nanoda` check permits only `propext`, `Classical.choice`, and `Quot.sound`.
 
 For three [serialized BIR v31 programs](lean/ScalarReplay.lean), Lean reconstructs the obligations independently and derives finite, unique executions with the stated results. Two [fault controls](docs/BRIDGE.md#translator-faults) show why this matters: dropping an overflow guard or reading a branch backwards can produce valid mathematical certificates for the wrong computation. Both fail the independent check.
 
@@ -272,16 +290,16 @@ If the trusted base holds, you can rely on a `PROVED` result **without reading t
 | **Unknown** | `2` | Neither proof nor refutation was established (unsupported fragment, budget limit, or bad proof). |
 
 **Current scope and what remains trusted:**
-- **Supported linked fragment:** Pure scalar programs over `()`, `bool`, `u8`–`u64` (up to 64 input bits), branches, acyclic direct calls, guarded arithmetic including multiplication, unsigned widening, and [one bounded loop](docs/BRIDGE.md#one-bounded-loop) over an immutable local Boolean array. Contract mode also supports explicit unsigned wrapping add/sub. Recursion and general loops return `UNKNOWN`.
+- **Supported linked fragment:** Pure scalar programs over `()`, `bool`, `u8`–`u64` (up to 64 input bits), branches, acyclic direct calls, guarded arithmetic including multiplication and unsigned widening. An entry can have [one structured scalar loop](docs/BRIDGE.md#scalar-loops) or a [bounded scan](docs/BRIDGE.md#one-bounded-loop) over an immutable local Boolean array. Contract mode also supports explicit unsigned wrapping add/sub. Recursion, nested loops and multiple back edges return `UNKNOWN`.
 - **Frozen mode:** Scalar word interfaces include nonnegative `i64`. The verifier checks representability and normal return with the specified result on the approved domain. Division and remainder require constant divisors. Wrapping, negative signed values and unsafe casts are outside the fragment.
 - **Entry contracts:** [Supported clauses](docs/BRIDGE.md#written-clauses) include ordered `requires` and `ensures`, comparisons, Boolean short-circuiting and checked arithmetic. Ordinary calls inside clauses are unsupported. Proof search and witness selection are bounded. A proof can establish exact admission and exclusion even when their counts are unavailable.
 - **Proved in Lean:** Calculus metatheory, consistency, soundness of the formalized checkers, scoped relocation and [scalar BIR adequacy](lean/README.md#scalar-bir-adequacy). The three execution theorems establish normal return on the selected domain and concrete admission. Both contracts also establish exact denial outside the domain.
-- **Tested:** Agreement between the Blood and Lean checkers (1,634 differential cases), forged-certificate and subject-mutation rejection, all 65,536 `remaining` inputs in the Lean machine, and native execution vs. evaluator checks (589,824 exhaustive `u8` midpoint executions + native runs).
+- **Tested:** Agreement between the Blood and Lean checkers (1,662 differential cases), forged-certificate and subject-mutation rejection, all 65,536 `remaining` inputs in the Lean machine, and native execution vs. evaluator checks (589,824 exhaustive `u8` midpoint executions + native runs).
 - **Still trusted:** The Blood CLI relies on `oath.core`, certificate decoding, specification selection and elaboration, source lowering, contract matching, BIR translation and Blood's evaluator/runtime. The separate Lean scalar proofs remove the Blood translator assumption for those judgments. They rely on the checking kernels, identification of the inputs and fidelity of the v31 model. LLVM/native code generation remains outside the proofs. See [trust boundaries](DESIGN.md#trust-boundaries).
 
 ## Roadmap and open questions
 
-1. **Verified substitution:** Check a loop and an optimized implementation against the same [frozen Claim](DESIGN.md#scaling-proof-checking) and carry that guarantee into a caller.
+1. **Verified calls:** Use a checked [substitution](docs/FROZEN.md#check-a-substitution) inside a caller and check that every call meets the replacement's preconditions.
 2. **Independent BIR semantic validation:** Extend the scalar execution proofs to loops, calls and richer data structures.
 3. **Proof-directed optimization:** Use checked proofs to justify eliminating redundant runtime bounds and overflow checks in BIR.
 4. **Richer programs, ownership, and effects:** Extend loops to slices and mutable data (targeting Blood's [UTF-8 validator](#why-oath)), and formalize Blood's typed services and linear resources ([DESIGN.md](DESIGN.md#computation-ownership-and-effects)).

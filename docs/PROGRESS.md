@@ -155,7 +155,7 @@ from local runs of the [Blood](../.github/workflows/verify.yml) and
   explicit pin to match exactly. We populated a cache, then tested package
   and workspace pins of 0.0.19, 0.0.20, 0.0.21 and 0.0.23. Both explicit
   replay and `--budget 0` cache lookup returned `UNKNOWN` in every case.
-  [Restoring 0.0.22](../oath/compiler_tests.blood#L212-L243) restored a hit
+  [Restoring 0.0.22](../oath/compiler_tests.blood#L204-L235) restored a hit
   for the original subject. A version query alone cannot test the pin:
   Blood can [report its own version](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/drive_core/toolchain/dispatch.blood#L249-L274)
   when the requested installation is unavailable.
