@@ -136,7 +136,7 @@ Source replay always reconstructs the program itself.
 
 The distribution includes five envelopes in `proofs/LINKED.sha256`.
 The [Lean verification run](../lean/README.md#reproduce-the-full-comparison)
-checks the three below against their packaged proofs and separately selected
+checks all five against their packaged proofs and separately selected
 [contract or frozen specification](../lean/Checks/Claims.lean):
 
 | Envelope | Blocks | Result in the Lean machine | Admission |
@@ -144,6 +144,8 @@ checks the three below against their packaged proofs and separately selected
 | `remaining.bir` | 6 | On byte pairs with `x+y ≤ 60`, return `60-x-y`; deny every other pair. | `(0,0) → 60` |
 | `midpoint_u32.bir` | 14 | On `lo < hi`, return `⌊(lo+hi)/2⌋` satisfying `Mean`; deny every other `u32` pair. | `(0,1) → 0` |
 | `double.bir` | 1 | On `0 ≤ x ≤ 1000000`, return `2*x` as a nonnegative `i64`. | `5 → 10` |
+| `countdown.bir` | 11 | On positive bytes, finish with `0`; deny the zero input. | `1 → 0` |
+| `repeated.bir` | 6 | On `0 ≤ x ≤ 1000000`, finish with `2*x` by repeated addition. | `3 → 6` |
 
 Lean [decodes the octets](../lean/Oath/BIR/Decode.lean), follows both
 successors of every branch and reconstructs arithmetic guards even for
@@ -152,20 +154,23 @@ two theorem statements after relocation. The [adequacy proofs](../lean/README.md
 derive finite, unique executions with those results. They use no trace,
 obligation dump or verdict from the Blood translator.
 
-This additional check covers an acyclic, single-function scalar subset.
-The other two envelopes, `countdown.bir` and `repeated.bir`, exercise
-[scalar loops](#scalar-loops). Their certificates pass compiled Lean
-replay. Loops, the [scan](#one-bounded-loop) and calls have no independent
-execution theorem here. Source lowering, matching trap origins to
-written clauses, file and subject identity, agreement of the model with
-Blood's implementation, and code generation remain separate obligations.
+The [loop proofs](../lean/README.md#structured-loops-and-substitution)
+recover the cut and live state from the decoded instructions. They use
+a visit count extracted from the checked mathematics to prove termination.
+The `equiv` graph together with `repeated.bir` and `double.bir` proves
+equal normal returns and both admissions. The [scan](#one-bounded-loop)
+and calls have no independent execution theorem here. Source lowering,
+matching trap origins to written clauses, file and subject identity,
+agreement of the model with Blood's implementation, and code generation
+remain separate obligations.
 
 ### Translator faults
 
 The [native controls](../oath/translation_tests.blood) deliberately
 change the translation and regenerate the proofs and integrity fields.
-`oath.core` accepts both mathematical judgments. Linked replay refuses
-them, and [Lean independently proves the refusals](../lean/ScalarReplay.lean):
+`oath.core` accepts all four mathematical judgments. Linked replay
+refuses them. Lean independently checks the [original two controls](../lean/ScalarReplay.lean)
+and [two in-domain disagreements](../lean/FaultReplay.lean):
 
 - Remove only the `x+x` guard from both `double` goals. Keep the input
   representation guard, value expression, specification and witness.
@@ -180,6 +185,19 @@ them, and [Lean independently proves the refusals](../lean/ScalarReplay.lean):
   the new subject. The machine now denies `(0,1)`. Lean proves that every
   module accepted by its raw checker fails validation for this envelope
   and witness, regardless of the declaration labels.
+- Change the `double` envelope's single checked addition to checked
+  multiplication. The test specification requires `x*x` throughout the
+  nonnegative `i64` range. Omit only the product guard. Admission at 5
+  still works. At `2^32` the faulty mathematical run returns `2^64`
+  and the masked diagnostic trace reports `0`. Blood's evaluator and
+  the Lean machine report overflow. Lean retains origin 0.
+- Keep both arithmetic guards in `repeated`, but pass `total` in place
+  of `total+2` on the back edge. A proof for the test specification
+  `D(x) = (x = 1)`, `S(x) = 0` now passes raw checking. At the admitted
+  input the real loop returns 2, while the stale transfer gives 0.
+
+For the last two controls Lean also proves that no raw-accepted graph
+can validate for the actual envelope and the selected test specification.
 
 ## Control flow and arithmetic
 

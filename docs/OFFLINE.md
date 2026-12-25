@@ -82,11 +82,12 @@ done
 `--emit-bir` writes the exact linked v31 envelope hashed for the JSON
 `bir` field beside a proved `.ocp` or `.ogp`. The verifier relinks the
 source on replay; it never takes the companion as authority. The separate
-Lean project in the source checkout checks the `midpoint_u32`, `remaining`
-and `double` envelopes against their certificates and independently selected
-specifications. For `countdown`, `repeated` and `equiv` the Lean executable
-checks the certificate tables; the BIR translation still relies on Blood Oath. With the
-pinned Lean toolchain, run this from the checkout's `lean/` directory:
+Lean project in the source checkout checks all five envelopes against
+their certificates and independently selected specifications. It also
+uses `equiv.ogs` and `equiv.ogp` to [prove that `repeated` and `double`
+agree](../lean/README.md#structured-loops-and-substitution) on the
+approved domain. With the pinned Lean toolchain, run this from the
+checkout's `lean/` directory:
 
 ```sh
 lean --run Verify.lean --external /path/to/blood-oath/proofs
