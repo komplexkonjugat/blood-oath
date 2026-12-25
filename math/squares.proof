@@ -1,0 +1,25 @@
+import polynomial
+import euclidean
+
+// The recursive specification is independent of the closed form.
+def squares(n: Nat) -> Nat {
+    induction n { Zero => 0 Succ(k,s) => s + Succ(k)*Succ(k) }
+}
+theorem squares_next(n: Nat) -> squares(Succ(n)) == squares(n)+Succ(n)*Succ(n) { refl }
+
+theorem cubic_step(n: Nat) ->
+    n*(n+1)*(2*n+1)+6*(Succ(n)*Succ(n)) == Succ(n)*(Succ(n)+1)*(2*Succ(n)+1) {
+    by_poly
+}
+theorem six_squares(n: Nat) -> 6*squares(n) == n*(n+1)*(2*n+1) {
+    induction n {
+        Zero => refl
+        Succ(k,ih) => rw(squares_next(k),mul_add(6,squares(k),Succ(k)*Succ(k)),ih,cubic_step(k))
+    }
+}
+theorem squares_quotient(n: Nat) -> quotient(n*(n+1)*(2*n+1),6) == squares(n) {
+    div_exact(n*(n+1)*(2*n+1),6,squares(n),refl,six_squares(n))
+}
+theorem squares_remainder(n: Nat) -> remainder(n*(n+1)*(2*n+1),6) == 0 {
+    rem_exact(n*(n+1)*(2*n+1),6,squares(n),refl,six_squares(n))
+}

@@ -17,6 +17,7 @@ struct Elab {
     globals: Vec<str> = []
     operators: Map<u32, str> = Map.new<u32, str>()
     slots: Map<str, u32> = Map.new<str, u32>()
+    digits: Option<u32> = .None
     owner: str = ""
     current: str = ""
     at: Position = Position {}

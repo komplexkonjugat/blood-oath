@@ -41,7 +41,7 @@ struct Case { witness: Token, body: u64 }
 enum Form {
     Name(str)
     Operator(u32)
-    Natural(u32)
+    Natural(u64)
     Universe(u32)
     Apply { callee: u64, args: Vec<u64> }
     Equality { left: u64, right: u64 }

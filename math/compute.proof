@@ -1,0 +1,21 @@
+import squares
+import machine_bounds
+
+theorem numerator_at_max ->
+    1000000*(1000000+1)*(2*1000000+1) == 2000003000001000000 {
+    rw(successor_at_max,double_at_max,odd_at_max,first_product,full_product)
+}
+theorem squares_million -> squares(1000000) == 333333833333500000 {
+    times_cancel(6,squares(1000000),333333833333500000,refl,
+                 trans(six_squares(1000000),numerator_at_max,symm(six_times_answer)))
+}
+theorem squares_five -> squares(5) == 55 {
+    let count: 5*(5+1)*(2*5+1) == 330 =
+        rw(num_add(5,1),num_mul(2,5),num_add(10,1),num_mul(5,6),num_mul(30,11));
+    times_cancel(6,squares(5),55,refl,trans(six_squares(5),count,symm(num_mul(6,55))))
+}
+theorem exact_at_max -> And(quotient(2000003000001000000,6) == 333333833333500000,
+                            remainder(2000003000001000000,6) == 0) {
+    divmod_unique(2000003000001000000,6,333333833333500000,0,refl,
+                  trans(add_zero(6*333333833333500000),six_times_answer),refl)
+}

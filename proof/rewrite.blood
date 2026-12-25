@@ -4,7 +4,7 @@ namespace oath.proof
 
 /// Compare syntax while lifting the pattern over `extra` local binders.
 /// `inside` counts the binders within the pattern itself.
-priv fn Elab.matches(mut e: Elab, id: u32, pattern: u32, extra: u32, inside: u32, depth: u64) -> bool
+fn Elab.matches(mut e: Elab, id: u32, pattern: u32, extra: u32, inside: u32, depth: u64) -> bool
     fails { oath.core.Refusal }
 {
     e.k.tick(depth)?

@@ -11,6 +11,7 @@ pub struct GraphCandidate {
 
 priv struct Library {
     scopes: Vec<oath.core.Scope> = []
+    ids: Vec<[u8; 32]> = []
     operators: Vec<Map<str,u32>> = []
     out: GraphCandidate = GraphCandidate {}
 }
@@ -24,6 +25,7 @@ priv fn Library.open_imports(lib: Library, imports: Vec<Imports>, order: Vec<u64
     for i in order {
         if i == lib.scopes.len() { break }
         starts[i] = e.globals.len()
+        if std.enc.hex_str(lib.ids[i]) == BITS_ID { e.digits = .Some(starts[i].to_u32()) }
         let slots: Vec<u32> = []
         for d in lib.scopes[i].order {
             for j in 0..lib.out.graph[d].spec.entries.len() { slots.push((starts[d]+j).to_u32()) }
@@ -99,6 +101,8 @@ pub fn elaborate_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: 
         lib.out.elaboration.peak_nodes = std.num.max(lib.out.elaboration.peak_nodes,c.elaboration.peak_nodes)
         lib.out.locations.append_move(move c.locations)
         lib.out.graph.push(oath.core.Segment { deps: entry.deps.clone(), spec: move c.statements, proofs: move c.proofs })
+        let id = module_id(lib.ids,lib.out.graph[i]) ?? fail problem(origin,"limit","cannot encode module")
+        lib.ids.push(id)
         lib.operators.push(move p.tree.operators)
         lib.scopes.push(move s)
     }
