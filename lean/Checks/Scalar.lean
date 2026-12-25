@@ -73,8 +73,31 @@ private def transferTests (bytes : List Nat) (f : Nat) : IO Unit := do
   require "overwrite does not survive take"
     (decode (change [1,2,2,0,0,0,1,0,34,2,0,0,0,0])).isNone
 
+def branchFaultMatches (bytes : List Nat) (m : Oath.Module) : Bool := Id.run do
+  let some p := decode bytes | return false
+  let some first := p.blocks.head? | return false
+  let some (.branch i a b) := first.getLast? | return false
+  let block := first.dropLast ++ [.branch i b a]
+  let q := {p with blocks := p.blocks.set 0 block}
+  let some bad := Computation.recover q .contract | return false
+  return a != b && midpointContract.inScope && decide (midpointContract.shape p) &&
+    matchesRoots m (midpointContract.entry bad) (midpointContract.live bad) &&
+    bad.run (inputs 0 1) 0 == .returned 0
+
+def frozenDisagreement (label : String) (bytes : List Nat) (c : Frozen) (g : Graph)
+    (real bad : Computation) (n k wrong : Nat) (actual : Outcome) : IO Unit := do
+  let p ← machine bytes
+  let x := inputs n 0
+  require s!"{label}: graph matches the injected fault" (faultMatches bytes c g real bad)
+  require s!"{label}: independent validation" (!c.validate bytes g)
+  require s!"{label}: machine and faulty computation disagree"
+    (runSteps p .frozen 0 64 (start p x) == some actual &&
+      (real.check Frozen.representation).run x k == actual.observe &&
+      (bad.check Frozen.representation).run x k == .returned wrong && actual.observe != .returned wrong)
+
 private def doubleTests (r : Runner) (dir : System.FilePath) : IO Unit := do
   let bytes ← envelope dir "double" 1
+  require "double: kernel fixture matches release" (bytes == (← faultBytes "double"))
   let f ← frameStart bytes 3
   transferTests bytes f
   malformed bytes f [
@@ -137,6 +160,8 @@ private def doubleTests (r : Runner) (dir : System.FilePath) : IO Unit := do
   require "fault injection: changed graph, valid identities"
     (parsed == faulty && pair.1 != s && pair.2 != e && checkGraph Graph.maxFuel parsed)
   r.cli "translator omitted the sum guard" true pair false "" true
+  frozenDisagreement "guard" bytes doubleClaim parsed (doubleRun true) (doubleRun false)
+    (2^62) 0 (2^63) (.trap .overflow (some 0))
   let bad := Tree.returned (.add (.input 0) (.input 0))
   require "omitted guard: independently rejected after successful raw replay"
     (matchesRoots (Graph.statements parsed) (Frozen.entry (.scalar bad)) (doubleClaim.live (.scalar bad)) &&
@@ -205,6 +230,7 @@ private def remainingTests (r : Runner) (dir : System.FilePath) : IO Unit := do
 
 private def midpointTests (r : Runner) (dir : System.FilePath) : IO Unit := do
   let bytes ← envelope dir "midpoint_u32" 14
+  require "midpoint_u32: kernel fixture matches release" (bytes == (← faultBytes "midpoint_u32"))
   let f ← frameStart bytes 36
   malformed bytes f [
     ("unreachable at short-circuit join",689,4), ("cycle on second arm",808,7),
@@ -230,7 +256,9 @@ private def midpointTests (r : Runner) (dir : System.FilePath) : IO Unit := do
   let q ← machine (flipBranch bytes)
   require "reversed branch denies witness" (run q 0 1 == some .denied)
   require "reversed branch exposes inferred underflow" (run q 1 0 == some (.proofGap (some 23)))
-  require "reversed branch rejected" (!midpointContract.validate (flipBranch bytes) m)
+  require "reversed branch: only the incorrect computation matches"
+    (branchFaultMatches (flipBranch bytes) m && !branchFaultMatches bytes m &&
+      !midpointContract.validate (flipBranch bytes) m)
   -- The native test generates the exact new subject labels. Also reframe
   -- with unrelated labels here: neither semantic verdict can depend on them.
   let relabeled := m.zipIdx.map fun (d,i) => {d with name := s!"d{i}"}

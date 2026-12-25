@@ -1,0 +1,15 @@
+import spec
+
+// The faulty translator has dropped the only read guard.
+theorem entry(xs: List<Nat>) ->
+    Terminates(both(both(both(words32(xs),le(length(Nat,xs),capacity(64))),True),Safe(xs)),
+        fn(r) => And(Le(r,Limit(xs)),Holds(spec.Exact(xs)) -> r == Ref(xs)),
+        fn(_) => returned(1)) {
+    fn(_) => pair(0,pair(refl,pair(refl,fn(_) => refl)))
+}
+theorem live ->
+    Live(both(both(both(both(words32(Link(Nat,0,Empty(Nat))),
+        le(length(Nat,Link(Nat,0,Empty(Nat))),capacity(64))),True),Safe(Link(Nat,0,Empty(Nat)))),
+        spec.Exact(Link(Nat,0,Empty(Nat)))),fn(_) => returned(1)) {
+    pair(0,pair(refl,refl))
+}

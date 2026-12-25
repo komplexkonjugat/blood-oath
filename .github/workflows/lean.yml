@@ -2,9 +2,16 @@ name: Independent core certification
 
 on:
   pull_request:
+    paths-ignore: ['README.md']
   push:
     branches: [main, unified-core-lean]
+    paths-ignore: ['README.md']
   workflow_dispatch:
+    inputs:
+      full_artifacts:
+        description: Include concrete kernel replays and their nanoda exports
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -52,6 +59,13 @@ jobs:
           diff -u ../../integration/graphs.sha256 proofs/GRAPHS.sha256
           diff -r ../bin/proofs proofs
           sha256sum -c proofs/SHA256SUMS proofs/LINKED.sha256 proofs/GRAPHS.sha256
-      - name: Clean Lean build, audit, standalone replay, differential tests, Lean and nanoda checks
+      - name: Clean Lean build, audit, standalone replay, independent BIR checks and nanoda
         working-directory: lean
-        run: lean --run Verify.lean --external ../build/blood-oath/proofs ../build/bin/blood-oath
+        env:
+          FULL_ARTIFACTS: ${{ inputs.full_artifacts }}
+        run: |
+          options=()
+          if [[ "$FULL_ARTIFACTS" == true ]]; then
+            options+=(--full-artifacts)
+          fi
+          lean --run Verify.lean --external "${options[@]}" ../build/blood-oath/proofs ../build/bin/blood-oath

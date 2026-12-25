@@ -2,8 +2,10 @@ name: Verify Blood Oath
 
 on:
   pull_request:
+    paths-ignore: ['README.md']
   push:
     branches: [main, unified-core-lean]
+    paths-ignore: ['README.md']
   workflow_dispatch:
 
 permissions:

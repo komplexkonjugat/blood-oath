@@ -1,0 +1,8 @@
+import spec
+
+theorem domain ->
+    Holds(both(both(both(both(words32(Link(Nat,0,Empty(Nat))),
+        le(length(Nat,Link(Nat,0,Empty(Nat))),capacity(64))),True),Safe(Link(Nat,0,Empty(Nat)))),
+        spec.Exact(Link(Nat,0,Empty(Nat))))) { refl }
+
+theorem expected -> Ref(Link(Nat,0,Empty(Nat))) == 1 { refl }

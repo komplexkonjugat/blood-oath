@@ -14,6 +14,11 @@ struct Payload { level: u64, inner: bool, high: bool }
 @derive(Copy)
 enum Expression {
     Input
+    View(ViewType)
+    Length(u64)
+    Indexed { input: u64, index: u64, bounds: compiler.Bounds }
+    Trunc(u64)
+    Invoke { callee: u32, x: u64, y: u64 }
     Formal
     Bound(Payload)
     Tuple { first: u64, second: u64 }
@@ -43,6 +48,7 @@ enum Event {
 
 struct Trace {
     inputs: u64
+    views: bool = false
     bits: u64 = 0
     result_width: u64
     result_signed: bool = false
@@ -78,6 +84,7 @@ priv fn is_signed(m: compiler.BirModule, ty: u32) -> bool {
 }
 
 fn Scalar.has_type(v: Scalar, m: compiler.BirModule, ty: u32) -> bool fails { Problem } {
+    if v.expr is .View(seq) { return seq == parameter(m,ty)? }
     if v.expr is .Tuple { return pair_type(m,ty) }
     v.width == width(m,ty)? && v.signed == is_signed(m,ty)
 }
@@ -292,19 +299,25 @@ fn trace(p: Program) -> Trace fails { Problem } {
     let m = p.module
     if p.sources.len() != m.functions.len() { fail Problem { why: "missing linked source" } }
     if m.functions.len() == 0 || m.functions[0].def != m.entry { fail Problem { why: "missing BIR entry" } }
-    let array = scan_type(m)
+    let array = if p.views { Option<u32>.None } else { scan_type(m) }
+    if p.views { check_views(p)? }
     for i in 0..m.functions.len() {
+        if p.views { continue }
         try { validate_subset(m,m.functions[i].function,array)? } catch {
             Problem { why } => fail Problem { why, site: .Some(Site { function: i.to_u32(), origin: .None }) }
         }
     }
     let entry = m.functions[0].function
-    let t = Trace { inputs: entry.params.len(), result_width: width(m,entry.return_type)?,
+    let t = Trace { inputs: entry.params.len(), views: p.views, result_width: width(m,entry.return_type)?,
                     result_signed: is_signed(m,entry.return_type) }
     for param in entry.params {
+        if p.views {
+            let ty = parameter(m,param.ty)?
+            if ty.sequence() { t.values.push(Scalar { width: 0, expr: .View(ty) }); continue }
+        }
         let w = width(m,param.ty)?
         t.bits += w
-        if t.bits > 64 { fail Problem { why: "more than 64 input bits" } }
+        if !p.views && t.bits > 64 { fail Problem { why: "more than 64 input bits" } }
         t.values.push(Scalar { width: w, signed: is_signed(m,param.ty), expr: .Input })
     }
     let frame = enter(m,t,0,[i for i in 0..t.inputs],.None,0)?
@@ -335,6 +348,10 @@ fn trace(p: Program) -> Trace fails { Problem } {
             let inst = block.insts[frame.offset]
             frame.offset += 1
             let site = Site { function: frame.function, origin: inst.origin }
+            if t.views && t.access(m,mut frame,inst,site)? {
+                if t.values.len() > 65536 { fail Problem { why: "symbolic expression budget exhausted" } }
+                continue
+            }
             if inst.op is .Call { dst, callee, args } {
                 let id = for i in 0..m.functions.len() {
                     if m.functions[i].def == callee { break i.to_u32() }
@@ -435,6 +452,7 @@ fn trace(p: Program) -> Trace fails { Problem } {
             if t.scan is .Some && (!t.events.any(|e| e is .Continue) || !t.values.any(|v| v.expr is .Read)) {
                 fail Problem { why: "expected a scan with a bounded read and a back edge" }
             }
+            if t.views { t.check_calls(p)? }
             return t
         }
         let .Branch { condition, .. } = t.events[at] else { fail Problem { why: "invalid branch index" } }

@@ -231,7 +231,7 @@ def graphTests (r : Runner) : IO Unit := do
 def graphCorpus (r : Runner) (dir : System.FilePath) : IO Unit := do
   for (name,count,cost) in [("unsigned",6,118376),("mergesort",8,219544),("index",22,895940),
       ("examples",23,905541),("combined",27,1003600),("compute",14,1079494),
-      ("transfer",16,320650),("double",4,333995),("repeated",6,402754),("equiv",8,417621),
+      ("transfer",16,320650),("views",25,923175),("double",4,333995),("repeated",6,402754),("equiv",8,417621),
       ("bisect",8,444367),("split",8,458461),("bisect-split",11,539899)] do
     let s := dir / s!"{name}.ogs"
     let p := dir / s!"{name}.ogp"
@@ -241,6 +241,11 @@ def graphCorpus (r : Runner) (dir : System.FilePath) : IO Unit := do
     let ns := (g.map Graph.nodes).sum
     require s!"{name}: module count" (g.length == count)
     if name == "combined" then require name (ns == 33502 && (g.map (·.spec.length)).sum == 365)
+    if name == "views" then
+      require name (ns == 33924 && (g.map (·.spec.length)).sum == 394)
+      for (idx,role) in [(0,"narrow_exact"),(1,"words_all"),(2,"read_at"),(3,"read_fits"),(4,"midpoint_call")] do
+        let bad := g.set 24 {g[24]! with proofs := g[24]!.proofs.set idx [Node.con .zero]}
+        pair r s!"damaged views {role}" (encodeGraph bad) false false s!"24.{role}"
     if name == "compute" then
       require name (ns == 18574 && (g.map (·.spec.length)).sum == 169)
       let bad := g.set 13 {g[13]! with proofs := g[13]!.proofs.set 1 [Node.con .zero]}

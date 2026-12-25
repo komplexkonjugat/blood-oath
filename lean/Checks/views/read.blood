@@ -1,0 +1,6 @@
+namespace probe
+
+fn read(xs: [u32]) -> u32 {
+    let _ = xs[0]
+    1
+}

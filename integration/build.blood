@@ -17,14 +17,14 @@ const ROOTS: [str; 18] = [
     "examples", "counter_sorts", "counter_search", "counter_index",
     "halves", "unsigned", "execution", "bridge", "flags", "iteration"
 ]
-const LIBRARY: [str; 32] = [
+const LIBRARY: [str; 33] = [
     "addition", "binary", "boundary", "capacity", "carry", "height", "insertion", "linear", "logic", "merge",
     "mergesort", "midpoint", "order", "permutation", "run", "sequences", "slice", "unique",
     "bits", "product", "digits", "polynomial", "euclidean", "squares", "machine_bounds", "compute", "machine",
-    "loops", "transfer", "recursion", "parity", "recurrence"
+    "loops", "transfer", "recursion", "parity", "recurrence", "views"
 ]
 const LINKED: [str; 3] = ["midpoint", "midpoint_u32", "first"]
-const GRAPHS: [str; 7] = ["unsigned", "mergesort", "index", "examples", "combined", "compute", "transfer"]
+const GRAPHS: [str; 8] = ["unsigned", "mergesort", "index", "examples", "combined", "compute", "transfer", "views"]
 const DOUBLE_CLAIM: str = "ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3"
 
 struct Error { message: str }
@@ -380,6 +380,8 @@ fn build(profile: str, dist: bool) needs { std.sys.Fs, std.sys.Process, std.sys.
         let _ = run(exe, ["proof", "export", "math/$source.proof", "--out", "$dest/$file.ocs"])?
         let _ = run(exe, ["proof", "certify", "math/$source.proof", "--out", "$dest/$file.ocp"])?
     }
+    let _ = run(exe, ["proof","export","math/views.proof","--dag","--out","$dest/bridge-views.ogs"])?
+    let _ = run(exe, ["proof","certify","math/views.proof","--dag","--out","$dest/bridge-views.ogp"])?
     for file in ["BLOOD-LICENSE", "BLOOD-THIRD-PARTY-NOTICES.md", "BLOOD-UNICODE-LICENSE.txt"] {
         std.sys.Fs.write("$dest/$file", std.sys.Fs.read("compiler/$file")?)?
     }

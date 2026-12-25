@@ -44,6 +44,7 @@ struct Report {
     machine_base: str = MACHINE_SHA256
     loops_base: str = LOOPS_SHA256
     recursion_base: str = RECURSION_SHA256
+    views_base: str = VIEWS_SHA256
     platform: str = ""
     std_store: str = ""
     bir_version: u8 = compiler.WIRE_VERSION
@@ -55,6 +56,7 @@ struct Report {
     implementation: str = ""
     subject: str = ""
     witness: Vec<u64> = []
+    structured: Option<ViewWitness> = .None
     evidence_id: str = ""
     graph: Option<GraphStatistics> = .None
     evidence: str = ""
@@ -85,7 +87,7 @@ fn Report.accept(mut r: Report, move result: Verdict) {
         }
         .Refuted(v) => {
             r.verdict = "REFUTED"
-            r.evidence_format = if r.mode == "frozen" { COUNTEREXAMPLE } else { VIOLATION }
+            r.evidence_format = if r.mode == "slices" { VIEW_COUNTER } else if r.mode == "frozen" { COUNTEREXAMPLE } else { VIOLATION }
             r.counterexample = .Some(move v)
         }
     }
@@ -124,7 +126,9 @@ fn Report.render(r: Report) -> str {
         for clause in contract.clauses { out = "$out              $clause\n" }
     }
     if r.proof is .Some(p) {
-        if r.mode == "frozen" {
+        if r.structured is .Some(w) {
+            out = "$out  proof       termination, safety and result bound; conditional exactness; admission at ${std.json.encode(w.values)}\n"
+        } else if r.mode == "frozen" {
             out = "$out  proof       normal and correct on the approved domain; admission at ${std.json.encode(r.witness)}\n"
         } else if p.admitted == "unavailable" {
             out = "$out  proof       ${p.total} inputs; exact admitted and excluded counts unavailable\n"
@@ -140,7 +144,8 @@ fn Report.render(r: Report) -> str {
     }
     if r.counterexample is .Some(v) {
         let args: Vec<str> = ["${a.name} = ${a.value}" for a in v.input]
-        let input = if args.len() == 0 { "()" } else { std.text.join(args, ", ") }
+        let input = if r.structured is .Some(w) { std.json.encode(w.values) }
+            else if args.len() == 0 { "()" } else { std.text.join(args, ", ") }
         out = "$out  input       $input\n"
         if v.expected is .Some(want) && v.observed is .Some(got) {
             out = "$out  expected    $want (checked)\n  observed    $got\n"

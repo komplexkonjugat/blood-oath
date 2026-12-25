@@ -1,0 +1,36 @@
+// Standalone scalar attachment for the independently selected helper.
+theorem all_widths(w: Nat, two: Le(2,w), a: Nat, b: Nat, ha: Fits(w,a), hb: Fits(w,b)) ->
+    Correct(lt(a,b),Mean(a,b),
+      branch(lt(a,b),guard(le(a,b),guard(lt(0,2),
+        guard(le(add(a,right_size(sub(b,a))),capacity(w)),returned(add(a,right_size(sub(b,a))))))),
+        denied)) {
+    let m = add(a,right_size(sub(b,a)));
+    let P = Mean(a,b);
+    let pass = guard(le(m,capacity(w)),returned(m));
+    let divide = guard(lt(0,2),pass);
+    decide_path(lt(a,b),P,lt(a,b),guard(le(a,b),divide),denied,
+        fn(h) =>
+          let lo = weaken(a,b,h);
+          let hi = half_difference(a,b,h);
+          safe_guard(lt(a,b),P,le(a,b),divide,lo,
+            safe_guard(lt(a,b),P,lt(0,2),pass,refl,
+              safe_guard(lt(a,b),P,le(m,capacity(w)),returned(m),below_fits(w,m,b,hi,hb),
+                done(lt(a,b),P,m,h,mean_intro(a,b,m,le_add(a,right_size(sub(b,a))),hi,translate_half(a,b,lo)))))),
+        fn(h) => rejected(lt(a,b),P,h))
+}
+
+theorem entry(a: Nat, b: Nat, ha: Fits(32,a), hb: Fits(32,b)) ->
+    Correct(lt(a,b),Mean(a,b),
+      branch(lt(a,b),guard(le(a,b),guard(lt(0,2),
+        guard(le(add(a,right_size(sub(b,a))),capacity(32)),returned(add(a,right_size(sub(b,a))))))),
+        denied)) {
+    all_widths(32,refl,a,b,ha,hb)
+}
+
+theorem live ->
+    Admitted(lt(0,1),
+      branch(lt(0,1),guard(le(0,1),guard(lt(0,2),
+        guard(le(add(0,right_size(sub(1,0))),capacity(32)),returned(add(0,right_size(sub(1,0))))))),
+        denied)) {
+    pair(refl,refl)
+}

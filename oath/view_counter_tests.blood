@@ -1,0 +1,129 @@
+namespace oath
+
+test "OCV3 preflights every length, word and type before decoding any graph" provide { std.sys.SystemFs } {
+    let m = view_manifest("$VIEW_FIXTURE/read.oath")?.manifest
+    m.inputs = ["[u32;2]","u32","[u32]","u64"]
+    m.witness = std.json.Value.parse("[[0,4294967295],3,[1],18446744073709551615]")?
+    let a = parse_views(std.json.encode(m))?
+    let h = ViewHeader { claim: VIEW_CLAIM, implementation: DOUBLE_CLAIM, result: .U32,
+                         observation: .Mismatch { expected: 2, observed: 1 } }
+    let e = Artifact { frames: oath.proof.GraphFrames { evidence: [0] } }
+    let bytes = view_counter_bytes(h,a.witness,e)?
+    let (header,point,artifact) = decode_view_counter(bytes.view_of(),a)?
+    assert header == h && point.args == a.witness && point.expected == .Some(2u64)
+    assert view_counter_bytes(header,point.args,artifact)? == bytes && (try artifact.decode()) is .Err
+    for n in 0..bytes.len() { assert (try decode_view_counter(bytes.view_of()[0..n],a)) is .Err }
+    for i in [0u64,3,5,bytes.len()-33,bytes.len()-1] {
+        let corrupt = bytes.clone()
+        corrupt[i] ^= 1
+        assert (try decode_view_counter(corrupt.view_of(),a)) is .Err
+    }
+    for i in 0..10 {
+        let args = a.witness.clone()
+        let edit = h.clone()
+        match i {
+            0 => args[0].ty = .Array(3)
+            1 => args[0].items.push(0)
+            2 => args[0].ty = .Slice
+            3 => args[1].word = 4294967296
+            4 => args[2].ty = .Array(1)
+            5 => args.truncate(3)
+            6 => args.push(slice_arg([]))
+            7 => edit.observation = .Mismatch { expected: 4294967296, observed: 0 }
+            8 => edit.observation = .Mismatch { expected: 1, observed: 4294967296 }
+            _ => edit.requires_site = .Some((1,.Some(1)))
+        }
+        assert (try decode_view_counter(view_counter_bytes(edit,args,e)?.view_of(),a)) is .Err
+    }
+    // Keep an authentic header prefix and recompute the checksum. These
+    // payloads advertise excessive counts, overlong LEBs or missing data.
+    let req = view_manifest("$VIEW_FIXTURE/read.oath")?
+    let tag = blood.codec.pack(ViewType.Slice)[0]
+    let attacks: Vec<Vec<u8>> = [[1,tag,255,255,255,255,15],[1,tag,128,0],[1,tag,1,128,0],
+        [129,0,tag,0],[1,tag,0,0],[1,tag,1,128,128,128,128,16],[1,tag,2,1]]
+    for attack in attacks {
+        let body = blood.codec.pack(h)
+        body.push_bytes(attack.view_of())
+        let v = std.bytes.of_str(VIEW_COUNTER)
+        bind.Pack.pack(body.len(),mut v.items)
+        v.push_bytes(body.view_of())
+        v.push_bytes([0u8,1,0])
+        let sum = std.crypto.sha256(v.view_of())
+        v.push_bytes(sum)
+        assert (try decode_view_counter(v.view_of(),req)) is .Err
+    }
+    assert (try view_counter_bytes(h,[slice_arg(Vec.filled(16385,0u32))],e)) is .Err
+    assert (try decode_view_counter(Vec.filled(oath.proof.GRAPH_BYTES+1,0u8).view_of(),a)) is .Err
+}
+
+@timeout(secs: 180)
+test "OCV3 replays mismatch, discarded read and caller blame with fresh pointwise obligations" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-ocv3")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    for i in 0..3 {
+        let name = if i == 1 { "read" } else { "call" }
+        let opt = fixture_options(name)
+        let m = view_manifest("$VIEW_FIXTURE/$name.oath")?
+        let src = std.sys.Fs.read_text(opt.file)?
+        if i == 2 { src = src.replace("mid(0,2)","mid(2,2)") }
+        let p = compile_view(src,opt.target)?
+        opt.attachment = .Some(if i == 0 { "$VIEW_FIXTURE/mismatch.proof" } else if i == 1 {
+            "$VIEW_FIXTURE/empty.proof"
+        } else { "$VIEW_FIXTURE/denied.proof" })
+        let point = if i == 0 { "[[0]]:1" } else if i == 1 { "[[]]:trap" } else { "[[0]]:trap" }
+        opt.counter = .Some(point.clone())
+        opt.cache = .Some(dir.clone())
+        opt.budget = 0
+        let first = frozen_report(p,opt)?
+        assert first.code() == 1 && first.proof is .None && first.evidence_format == "OCV3"
+        let .Some(v) = first.counterexample else { assert false; return }
+        if i == 0 { assert v.expected == .Some(1u64) && v.observed == .Some(0u64) }
+        if i == 1 { assert v.trap == compiler.trap_name(.BoundsCheck) && v.at.line == 4 }
+        if i == 2 {
+            assert v.trap == compiler.trap_name(.RequiresViolation) && v.at.function == "probe.call" && v.at.line == 6
+            assert v.requires_at is .Some(at) && at.function == "probe.mid" && at.line == 3
+        }
+        let path = first.evidence
+        let (h,x,e) = decode_view_counter(load(path)?.view_of(),m)?
+        assert x == m.point(point)? && h.implementation == implementation(p) && h.claim == VIEW_CLAIM
+        opt.attachment = .None
+        let wrong = opt.clone()
+        wrong.counter = .Some("[[1]]:trap")
+        assert (try frozen_report(p,wrong)) is .Err(Problem { why: "cached counterexample differs from the requested point" })
+        opt.counter = .None
+        let explicit = opt.clone()
+        explicit.evidence = .Some(path.clone())
+        explicit.cache = .None
+        p.base = "$dir/absent"
+        assert frozen_report(p,explicit)?.evidence_id == first.evidence_id && frozen_report(p,opt)?.cached
+        for j in 0..8 {
+            let edit = h.clone()
+            let xs = x.args.clone()
+            let pair = e.clone()
+            match j {
+                0 => edit.claim = h.implementation.clone()
+                1 => edit.implementation = h.claim.clone()
+                2 => edit.result = .U64
+                3 => xs[0].items.push(1)
+                4 => edit.observation = if i == 0 { .Mismatch { expected: 1, observed: 2 } }
+                     else { .Trap { kind: v.trap.clone(), function: 0, origin: .Some(65535) } }
+                5 => edit.observation = if i == 0 { .Mismatch { expected: 2, observed: 0 } }
+                     else { .Trap { kind: "overflow", function: 1, origin: .None } }
+                6 => edit.requires_site = if i == 2 { .None } else { .Some((1,.Some(0))) }
+                _ => {
+                    let g = e.decode()?
+                    let last = g.len()-1
+                    g[last].proofs[0] = oath.core.Terms { nodes: [.Const(.Zero)] }
+                    pair = artifact_of(g)?
+                }
+            }
+            std.sys.Fs.write_atomic(path,view_counter_bytes(edit,xs,pair)?.view_of())?
+            for request in [explicit.clone(),opt.clone()] {
+                let .Err(error) = try frozen_report(p,request) else { assert false; return }
+                assert error.why.contains("OCV3") || error.why.contains("reconstructed goals") ||
+                       error.why.contains("core rejected graph declaration")
+            }
+        }
+    }
+}

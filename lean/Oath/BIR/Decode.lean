@@ -2,9 +2,15 @@ import Oath.BIR.CFG
 
 /- Independent reader for a deliberately narrow BIR v31 profile. One
    Report entry, closed pure direct calls, integer words and i64 pairs.
+   SliceDecode also uses the frame reader with the Library profile.
    The input is a list of octets so that the *wire decode itself* can be
    reduced by the kernel on literal envelopes. No Blood decoder is involved. -/
 namespace Oath.BIR
+
+def Ty.isView : Ty → Bool
+  | .view _ => true
+  | _ => false
+
 namespace Wire
 
 abbrev Read := StateT (List Nat) Option
@@ -112,16 +118,16 @@ structure Layout where
   slots : List Ty
   result : Ty
   count : Nat
+  library : Bool
 
-def literal : Read (Ty × Nat) := do
+def literal (wide : Bool) : Read (Ty × Nat) := do
   match ← byte with
   | 0 => return (.unit,0)
   | 1 => return (.bool,← uint 1)
   | 2 =>
     let t ← scalar
     let v ← uint (2^t.bits-1)
-    -- This profile uses unary small constants in the bridge.
-    guard (v ≤ 64)
+    guard (wide ∨ v ≤ 64)
     return (t,v)
   | _ => failure
 
@@ -133,6 +139,7 @@ def binary : Read (Bin × Bool) := do
   | 3 => return (.div,false)
   | 4 => return (.rem,false)
   | 21 => return (.eq,false)
+  | 22 => return (.ne,false)
   | 23 => return (.lt,false)
   | 24 => return (.le,false)
   | 25 => return (.gt,false)
@@ -151,24 +158,39 @@ def instrChange : Instr → Option (Nat × Bool)
 
 -- Solved frames require an ownership operation for every Copy, LoadPlace
 -- and TakeSlot. Check both endpoints against the instruction below.
-def field (l : Layout) : Read (Option Bool) := do
+inductive Projection where
+  | field (high : Bool)
+  | index (reg : Nat) (bounds : Bounds)
+  deriving DecidableEq
+
+def projection (l : Layout) : Read (Option Projection) := do
   match ← byte with
   | 0 => return none
   | 1 =>
+    if l.library then
+      expect 2 -- Index
+      let r ← uint
+      guard (l.regs[r]? = some .u64 ∧ (← index l.types) = .u32)
+      let b ← match ← byte with
+        | 0 => pure Bounds.checked
+        | 1 => pure Bounds.proved
+        | 2 => do pure (Bounds.indexMax (← uint 0xffffffffffffffff))
+        | _ => failure
+      return some (.index r b)
     expect 1 -- Field
     let j ← uint 1
     guard ((← index l.types) = .i64)
-    return some (j == 1)
+    return some (.field (j == 1))
   | _ => failure
 
-def transfer (l : Layout) : Read (Nat × Loc × Bool × Option Bool) := do
+def transfer (l : Layout) : Read (Nat × Loc × Bool × Option Projection) := do
   let tag ← byte
   let d ← uint
   match tag with
   | 1 | 2 =>
     expect 0 -- Root
     let s ← uint
-    return (d,.slot s,tag == 1,← field l)
+    return (d,.slot s,tag == 1,← projection l)
   | 3 =>
     expect 0 -- CopyReg with Inspect on a plain register
     return (d,.reg (← uint),false,none)
@@ -183,22 +205,27 @@ def operation (l : Layout) : Read Instr := do
     let s ← uint
     guard (own = some (d,.reg s,false,none))
     guard (l.regs[d]?.isSome ∧ l.regs[d]? = l.regs[s]?)
+    guard (!(l.regs[d]?.any Ty.isView))
     return .copy (.reg d) (.reg s) false
   if code = 34 ∨ code = 37 then
     let d ← uint
     let s ← uint
-    let part ← if code = 34 then field l else pure none
+    let part ← if code = 34 then projection l else pure none
     guard (own = some (d,.slot s,code == 37,part))
-    if let some high := part then
+    if let some (.index r b) := part then
+      guard (l.slots[s]?.any Ty.isView ∧ l.regs[d]? = some .u32)
+      return .access (.index d s r b site)
+    if let some (.field high) := part then
       guard (l.slots[s]? = some .pair ∧ l.regs[d]? = some .i64)
       return .project d s high
+    guard (!(l.slots[s]?.any Ty.isView))
     guard (l.regs[d]?.isSome ∧ l.regs[d]? = l.slots[s]?)
     return .copy (.reg d) (.slot s) (code == 37)
   guard own.isNone
   match code with
   | 0 =>
     let d ← uint
-    let (t,v) ← literal
+    let (t,v) ← literal l.library
     guard (l.regs[d]? = some t)
     return .const d t v
   | 5 =>
@@ -208,17 +235,20 @@ def operation (l : Layout) : Read Instr := do
     let x ← uint
     let y ← uint
     guard (t.width ≥ 8)
-    let dest := match op with | .eq | .lt | .le | .gt | .ge => Ty.bool | _ => t
+    let dest := match op with | .eq | .ne | .lt | .le | .gt | .ge => Ty.bool | _ => t
     guard (l.regs[d]? = some dest ∧ l.regs[x]? = some t ∧ l.regs[y]? = some t)
     return .binary d t op inf x y site
   | 6 =>
     let d ← uint
     let a ← index l.types
     let b ← index l.types
-    expect 1 -- IntExtendUnsigned
+    let kind ← byte
     let x ← uint
-    guard (8 ≤ a.width ∧ a.width < b.width ∧ b ≠ .i64)
     guard (l.regs[d]? = some b ∧ l.regs[x]? = some a)
+    if l.library && kind == 2 then
+      guard (a = .u64 ∧ b = .u32)
+      return .access (.trunc d x)
+    guard (kind = 1 ∧ 8 ≤ a.width ∧ a.width < b.width ∧ b ≠ .i64)
     return .extend d x a b
   | 25 =>
     let d ← uint
@@ -233,10 +263,30 @@ def operation (l : Layout) : Read Instr := do
     expect 0
     let x ← uint
     guard (l.slots[s]?.isSome ∧ l.slots[s]? = l.regs[x]?)
+    guard (!(l.slots[s]?.any Ty.isView))
     return .copy (.slot s) (.reg x) false
+  | 64 =>
+    guard l.library
+    let d ← uint
+    let s ← uint
+    expect 0
+    guard (l.regs[d]? = some .u64 ∧ l.slots[s]? = some (.view none))
+    return .access (.length d s)
   | 69 =>
     let d ← idBelow l.regs.length
     let callee ← uint
+    if l.library then
+      expect 2
+      let arg := do
+        expect 0
+        let r ← uint
+        guard (l.regs[r]? = some .u32)
+        expect 0
+        pure r
+      let a ← arg
+      let b ← arg
+      guard (l.regs[d]? = some .u32)
+      return .access (.call d callee a b site)
     expect 1 -- one ByValue, Read argument
     expect 0
     let x ← idBelow l.regs.length
@@ -326,6 +376,8 @@ def effects (ops : List Instr) : Read Unit := do
 def writeReg : Instr → Option Nat
   | .copy (.reg d) .. | .const d .. | .binary d .. | .extend d ..
   | .tuple d .. | .project d .. | .call d .. => some d
+  | .access (.length d ..) | .access (.index d ..)
+  | .access (.trunc d ..) | .access (.call d ..) => some d
   | _ => none
 
 def update (live : List Loc) (op : Instr) : Option (List Loc) := do
@@ -334,13 +386,16 @@ def update (live : List Loc) (op : Instr) : Option (List Loc) := do
     guard (s ∈ live)
     -- Overwriting a slot cannot leave a second copy live after a take.
     return (if take then live.erase s else live).insert d
-  | .extend d x .. | .call d _ x _ =>
+  | .extend d x .. | .call d _ x _ | .access (.trunc d x) =>
     guard (.reg x ∈ live)
     return .reg d :: live
-  | .project d s _ =>
+  | .access (.index d s i ..) =>
+    guard (.slot s ∈ live ∧ .reg i ∈ live)
+    return .reg d :: live
+  | .project d s _ | .access (.length d s) =>
     guard (.slot s ∈ live)
     return .reg d :: live
-  | .binary d _ _ _ a b _ | .tuple d a b =>
+  | .binary d _ _ _ a b _ | .tuple d a b | .access (.call d _ a b _) =>
     guard (.reg a ∈ live ∧ .reg b ∈ live)
     return .reg d :: live
   | .const d .. => return .reg d :: live
@@ -384,9 +439,11 @@ structure Body where
   exported : Option (List Nat)
 
 def targets (blocks : List (List Instr)) :=
-  (blocks.flatten.filterMap fun | .call _ j .. => some j | _ => none).eraseDups
+  (blocks.flatten.filterMap fun
+    | .call _ j .. | .access (.call _ j ..) => some j
+    | _ => none).eraseDups
 
-def functionBody (types : List Ty) (id : Nat) : Read Body := do
+def functionBody (types : List Ty) (id : Nat) (library := false) : Read Body := do
   expect 178
   expect 1
   let nr ← uint 256
@@ -397,16 +454,16 @@ def functionBody (types : List Ty) (id : Nat) : Read Body := do
   guard (!os.isEmpty)
   guard ((← uint) = id)
   zeros 6 -- default inline, budget, overflow
-  let np ← uint 2
+  let np ← uint (if library then ns else 2)
   guard (0 < np ∧ np ≤ ns)
   let args ← (List.range np).mapM fun i => do
     let name ← text
     guard ((← uint) = i)
     let t ← index types
-    guard (t.width ≥ 8)
+    guard (t.width ≥ 8 ∨ (library ∧ t.isView))
     expect 0
     return (name,t)
-  guard ((args.map fun a => a.2.width).sum ≤ 64)
+  guard (library ∨ (args.map fun a => a.2.width).sum ≤ 64)
   let result ← index types
   guard (result.width ≥ 8 ∨ (id ≠ 0 ∧ result = .pair))
   guard ((← uint) = ns)
@@ -422,13 +479,13 @@ def functionBody (types : List Ty) (id : Nat) : Read Body := do
       guard (source = some localId)
       localId := localId + 1
     match args[i]? with
-    | some a => guard (a = (name,t) ∧ kind = 2 ∧ source = some i)
-    | none => guard (kind = 0 ∨ (kind = 1 ∧ source.isNone))
+    | some a => guard (a = (name,t) ∧ kind = (if t.isView then 4 else 2) ∧ source = some i)
+    | none => guard (!t.isView ∧ (kind = 0 ∨ (kind = 1 ∧ source.isNone)))
     zeros 2
     slots := slots ++ [t]
   guard ((← uint) = nr)
   let regs ← many nr (index types)
-  let layout : Layout := ⟨types,regs,slots,result,os.length⟩
+  let layout : Layout := ⟨types,regs,slots,result,os.length,library⟩
   guard ((← uint) = os.length)
   let blocks ← os.zipIdx.mapM fun (o,i) => block layout i o
   zeros 5 -- arena, fails, wired, needs, caps
@@ -450,10 +507,18 @@ def functionBody (types : List Ty) (id : Nat) : Read Body := do
   zeros ns
   guard ((← uint) = nr)
   zeros nr
-  zeros 4
+  -- The loan count is diagnostic for this read-only fragment. There are
+  -- no borrowed registers, flags, pairs, tokens or effectful uses.
+  if library then
+    let _ ← uint (blocks.flatten.length + ns)
+  else expect 0
+  zeros 3
   guard ((← uint) = os.length)
   blocks.forM effects
-  guard (blocks.flatten.filterMap writeReg).Nodup
+  let written := blocks.flatten.filterMap writeReg
+  -- SliceLen lowering may reserve an unused view-typed register. No
+  -- instruction may define it; walk checks every use against live defs.
+  guard (written.Nodup ∧ (!library || written.all fun i => !(regs[i]?.any Ty.isView)))
   guard (checkJoins blocks os ns np)
   let some back := walk blocks os 256 [⟨0,[],(List.range np).map Loc.slot⟩] [] [] | failure
   let some plan := CFG.validate blocks slots np back | failure

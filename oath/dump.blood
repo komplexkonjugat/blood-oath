@@ -51,6 +51,8 @@ priv fn Display.show(mut out: Display, m: oath.core.Module, g: oath.core.Terms, 
         .Const(.True) => "True"
         .Const(.False) => "False"
         .Const(.Id) => "Id"
+        .Const(.Empty) => "Empty"
+        .Const(.Link) => "Link"
         .Lam { domain, body } => {
             let ty = out.show(m,g,domain,depth,pad)?
             let result = out.show(m,g,body,depth+1,pad)?
@@ -74,6 +76,10 @@ priv fn Display.show(mut out: Display, m: oath.core.Module, g: oath.core.Terms, 
                 let prev = out.show(m,g,args[0],depth,pad)?
                 let n = prev.parse_u64() ?? return "Succ($prev)"
                 return "${n+1}"
+            }
+            if g.nodes[head.to_u64()] is .Const(.List) && args.len() == 1 {
+                let ty = out.show(m,g,args[0],depth,pad)?
+                return "List<$ty>"
             }
             // The product type and projection families are inferable at
             // each generated use. The template is elaborated back to the
@@ -191,6 +197,10 @@ priv fn Display.loop_names(mut out: Display, g: Tree) {
 fn template(p: Program) -> str needs { std.sys.Fs } fails { Problem } {
     let t = trace(p)?
     let goal = obligations(p,t)?
+    contract_template(p,t,goal)?
+}
+
+fn contract_template(p: Program, t: Trace, goal: Goals) -> str fails { Problem } {
     let m = goal.spec
     let digest = t.pin()
     let inputs = ["${p.sources[0].params[i]}=${goal.policy.witness[i]}" for i in 0..t.inputs]
@@ -296,5 +306,61 @@ fn frozen_template(p: Program, a: Approved, roots: Roots) -> str fails { Problem
     let last = graph.len()-1
     seal_roles(roots,mut graph[last])?
     require_roots(a,roots,graph)?
+    "$header$text"
+}
+
+fn view_labels(g: Tree) -> oath.core.Module {
+    let m = graph_labels(g,false)
+    for i in MACHINE_SIZE..LOOPS_SIZE {
+        m.entries[i].name = "loops.${g.names[i]}"
+    }
+    m
+}
+
+fn view_equation_text(labels: oath.core.Module, d: oath.core.Declaration) -> str fails { Problem } {
+    let out = Display { linked_graph: true }
+    let goal = out.show(labels,d.statement,(d.statement.nodes.len()-1).to_u32(),0,"  ")?
+    "${d.name}:\n  $goal\n"
+}
+
+fn view_template(p: Program, t: Trace, a: ViewSpec, roots: Roots) -> str fails { Problem } {
+    let g = a.tree()
+    let m = view_labels(g)
+    let header = "import spec\n"
+    if t.cycle is .Some(plan) { header = "$header${plan.comments()}" }
+    let text = ""
+    for i in 0..roots.roles.len() {
+        let role = roots.roles[i]
+        let out = Display { linked_graph: true }
+        if p.leaves.len() != 0 && (role == "entry" || role == "live" || role == "swap") {
+            out.bind(g,"f")
+            out.bind(g,"hf")
+            if role == "swap" { out.bind(g,"g"); out.bind(g,"hg") }
+        }
+        if role == "entry" || role == "swap" { for param in p.sources[0].params { out.bind(g,param) } }
+        if role == "swap" { out.bind(g,"ok"); out.bind(g,"left"); out.bind(g,"right") }
+        out.loop_names(g)
+        let ty = roots.spec.entries[i].statement
+        let root = (ty.nodes.len()-1).to_u32()
+        let args: Vec<str> = []
+        while ty.nodes[root.to_u64()] is .Pi { domain, body } {
+            let depth = args.len()
+            let name = out.name(depth)
+            let arg = out.show(m,ty,domain,depth,"  ")?
+            args.push("$name: $arg")
+            root = body
+        }
+        let params = if args.len() == 0 { "" } else { "(${std.text.join(args,", ")})" }
+        let statement = out.show(m,ty,root,args.len(),"  ")?
+        text = "$text\ntheorem $role$params ->\n  $statement {\n    ?\n}\n"
+    }
+    let sources = a.sources.clone()
+    if header.len+text.len > sources.remaining || sources.edges == 0 { fail Problem { why: "proof template exceeds import budget" } }
+    sources.imports.push(oath.proof.Imports { name: "goal", deps: [a.prefix.len()-1] })
+    sources.texts.push(text.clone())
+    let graph = compile_views(sources,a.prefix,true)?
+    let last = graph.len()-1
+    seal_roles(roots,mut graph[last])?
+    a.check_roles(graph,last,roots)?
     "$header$text"
 }

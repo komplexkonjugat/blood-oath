@@ -45,11 +45,23 @@ fn Sources.load(mut s: Sources, path: str, dag: bool = false) needs { std.sys.Fs
     let _ = s.visit(path,dag,1)?
 }
 
-pub fn linked_sources(path: str) -> Sources needs { std.sys.Fs } fails { oath.proof.Diagnostic } {
+pub fn linked_sources(path: str, views: bool = false) -> Sources needs { std.sys.Fs } fails { oath.proof.Diagnostic } {
     let s = Sources { texts: [""], imports: [oath.proof.Imports { name: "machine" }] }
     s.fixed.insert("machine",0)
+    if views {
+        for name in ["loops","views"] {
+            let i = s.imports.len()
+            s.fixed.insert(name.clone(),i)
+            s.imports.push(oath.proof.Imports { name: name.clone(), deps: [i-1] })
+            s.texts.push("")
+            s.edges -= 1
+        }
+    }
     let spec = s.visit(path,true,1,"spec")?
-    if s.imports[spec].deps.get_cloned(0) != .Some(0) {
+    if views && s.imports[spec].deps.get_cloned(0) != .Some(2) {
+        fail failure(path,"the structured specification must import views first")
+    }
+    if !views && s.imports[spec].deps.get_cloned(0) != .Some(0) {
         fail failure(path,"the specification must import machine first")
     }
     s.fixed.insert("spec",spec)

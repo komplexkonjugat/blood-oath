@@ -93,10 +93,11 @@ fn source_problem(d: oath.proof.Diagnostic) -> Problem {
 }
 
 fn compile_graph(s: oath.math.Sources, machine: oath.core.Segment, template: bool = false,
-                 loops: Option<oath.core.Segment> = .None, recursion: Option<oath.core.Segment> = .None)
+                 loops: Option<oath.core.Segment> = .None, recursion: Option<oath.core.Segment> = .None,
+                 views: Option<oath.core.Segment> = .None)
     -> Vec<oath.core.Segment> fails { Problem }
 {
-    let c = match (try oath.proof.elaborate_graph(s.imports,s.texts,template,.Some(machine.clone()),loops,recursion)) {
+    let c = match (try oath.proof.elaborate_graph(s.imports,s.texts,template,.Some(machine.clone()),loops,recursion,views)) {
         .Ok(result) => result
         .Err(d) => {
             s.locate(mut d)

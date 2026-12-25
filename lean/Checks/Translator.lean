@@ -7,7 +7,7 @@ import Checks.Claims
 namespace Checks
 open Oath
 
-private def unhex (s : String) : IO ByteArray := do
+def unhex (s : String) : IO ByteArray := do
   let bytes := s.toUTF8
   let digit := fun (c : UInt8) => if c ≤ 57 then c-48 else c-87
   unless !s.isEmpty && bytes.size % 2 == 0 &&
@@ -90,6 +90,10 @@ def fieldRun (high : Bool) : Computation :=
   .calls ⟨true,.call (.input 0) (.yield (.input high.toNat) (.lit 0)),
     .branch (.eq (.input 0) (.lit 0)) (.yield (.lit 1) (.lit 2))
       (.call (.lit 0) (.yield (.input 0) (.input 1))),none⟩
+
+def doubleRun (guarded : Bool) : Computation :=
+  let x := Expr.add (.input 0) (.input 0)
+  .scalar (if guarded then .guard (.fits .i64 x) (.returned x) else .returned x)
 
 def squareRun (guarded : Bool) : Computation :=
   let v := Expr.mul (.input 0) (.input 0)

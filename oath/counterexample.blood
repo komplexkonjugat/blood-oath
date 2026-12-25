@@ -178,5 +178,5 @@ fn store_counter(source: str, manifest: str, path: str, bytes: Vec<u8>) needs { 
     if !path.ends_with(".ocv") { fail Problem { why: "expected an .ocv counterexample path" } }
     validate_output(source,path)?
     validate_output(manifest,path)?
-    std.sys.Fs.write_atomic(path,bytes.view_of()) ?? fail Problem { why: "cannot write OCV2 evidence at $path" }
+    std.sys.Fs.write_atomic(path,bytes.view_of()) ?? fail Problem { why: "cannot write counterexample evidence at $path" }
 }

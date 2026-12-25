@@ -165,6 +165,34 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Frozen.refuse_mismatch
 #print axioms Oath.BIR.Equiv.sound
 #print axioms Oath.BIR.Equiv.checkGraph_adequate
+#print axioms Oath.BIR.Slice.load_word
+#print axioms Oath.BIR.Slice.maximum_first
+#print axioms Oath.BIR.Slice.narrow_iff
+#print axioms Oath.BIR.Slice.return_to_caller
+#print axioms Oath.BIR.Slice.denial_blames_caller
+#print axioms Oath.BIR.Slice.completes
+#print axioms Oath.BIR.Slice.observe_sound
+#print axioms Oath.BIR.Slice.walk_sound
+#print axioms Oath.BIR.Slice.recover_sound
+#print axioms Oath.BIR.Slice.pins_of_checked
+#print axioms Oath.BIR.Slice.Pins.sequence
+#print axioms Oath.BIR.Slice.Pins.length
+#print axioms Oath.BIR.Slice.Pins.elements
+#print axioms Oath.BIR.Slice.Pins.read
+#print axioms Oath.BIR.Slice.Pins.trunc
+#print axioms Oath.BIR.Slice.Pins.legal
+#print axioms Oath.BIR.Slice.Effect.denotes
+#print axioms Oath.BIR.Slice.Path.denotes
+#print axioms Oath.BIR.Slice.Body.denotes
+#print axioms Oath.BIR.Slice.Callee.covered
+#print axioms Oath.BIR.Slice.Callee.sound
+#print axioms Oath.BIR.Slice.Spec.specialize
+#print axioms Oath.BIR.Slice.Spec.post_sound
+#print axioms Oath.BIR.Slice.Spec.checkGraph_adequate
+#print axioms Oath.BIR.Slice.Spec.refuse
+#print axioms Oath.BIR.Slice.Spec.checkGraph_substitution
+#print axioms Oath.BIR.Slice.Spec.counter_sound
+#print axioms Oath.BIR.Slice.Spec.checkGraph_refutes
 
 open Lean in
 run_cmd
@@ -182,3 +210,26 @@ run_cmd
     count := count + 1
   if count == 0 then throwError "expected imported Oath declarations"
   logInfo m!"Audited {count} declarations in the imported Oath modules"
+
+/- Charge the literal fuel of every closed checker equation in the
+   kernel smoke module, including negative cases. A new success or refusal
+   has to fit with the rest of the suite. -/
+open Lean Oath in
+run_cmd
+  let env ← getEnv
+  let mut fuel := 0
+  let mut count := 0
+  for (name,decl) in env.constants do
+    let some idx := env.getModuleIdxFor? name | continue
+    unless env.header.moduleNames[idx.toNat]! == `Oath.Examples do continue
+    -- `decide +kernel` generates an auxiliary proof of the same equation.
+    if name.isInternal then continue
+    let some (_,lhs,_) := decl.type.eq? | continue
+    unless [``checkGraph,``checkModule].any lhs.isAppOf do continue
+    let n := lhs.getAppArgs[0]!
+    let some k := if n.isAppOf ``OfNat.ofNat then n.getAppArgs[1]!.rawNatLit? else n.rawNatLit?
+      | throwError "expected a literal fuel allowance for {name}"
+    fuel := fuel + k
+    count := count + 1
+  unless count >= 9 && fuel ≤ 4608 do throwError "unexpected smoke budget: {fuel} for {count} cases"
+  logInfo m!"Kernel smoke: {count} checker equations, aggregate allowance {fuel}"

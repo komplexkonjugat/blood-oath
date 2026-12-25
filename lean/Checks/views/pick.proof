@@ -1,0 +1,7 @@
+import views
+
+def Safe(a: List<Nat>, i: Nat, b: List<Nat>, k: Nat) -> Bool { True }
+def Ref(a: List<Nat>, i: Nat, b: List<Nat>, k: Nat) -> Nat {
+    Choose(Nat,lt(i,length(Nat,b)),
+        Choose(Nat,same(read32(a,1),read32(b,i)),read32(a,0),k),narrow32(i))
+}

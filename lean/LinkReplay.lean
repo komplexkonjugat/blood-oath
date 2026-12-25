@@ -10,6 +10,8 @@ deriving instance Lean.ToExpr for BIR.Ty
 deriving instance Lean.ToExpr for Trap
 deriving instance Lean.ToExpr for Loc
 deriving instance Lean.ToExpr for Bin
+deriving instance Lean.ToExpr for Bounds
+deriving instance Lean.ToExpr for Access
 deriving instance Lean.ToExpr for Instr
 deriving instance Lean.ToExpr for Plan
 deriving instance Lean.ToExpr for BIR.Function

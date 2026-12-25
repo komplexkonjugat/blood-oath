@@ -3,6 +3,7 @@ import Checks.Conversion
 import Checks.Computation
 import Checks.Graph
 import Checks.Calls
+import Checks.Immutable
 import Oath.Examples
 
 /- Run standalone, or give the release proofs directory and optionally
@@ -221,6 +222,7 @@ def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
     scalarTests r path
     loopTests r path
     callTests r path
+    Views.immutableTests r path
   let count ← r.count.get
   if r.executables.isSome then IO.println s!"Lean and Blood CLI verdicts agree on {count} pairs"
   else IO.println s!"Lean checked {count} pairs"

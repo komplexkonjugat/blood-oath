@@ -49,6 +49,7 @@ def Test.render (enc : Encoding) (ρ : Nat → Term) (φ : Bindings) : Test → 
   | .lit b => boolean b
   | .flag i => (φ i).2
   | .eq a b => glob 37 ⋆ a.render enc ρ φ ⋆ b.render enc ρ φ
+  | .ne a b => glob 82 ⋆ (glob 37 ⋆ a.render enc ρ φ ⋆ b.render enc ρ φ)
   | .le a b => lessEq (a.render enc ρ φ) (b.render enc ρ φ)
   | .lt a b => below (a.render enc ρ φ) (b.render enc ρ φ)
   | .fits t a => enc.bound t (a.render enc ρ φ)
@@ -178,6 +179,7 @@ theorem condition (e : enc.supported D) (h : ∀ i, Denotes D (ρ i) (x i))
   | lit => exact .refl _
   | flag i => exact (s i).2
   | eq a b => exact L.same (L.expr e h s a) (L.expr e h s b)
+  | ne a b => exact L.neg (L.same (L.expr e h s a) (L.expr e h s b))
   | lt a b => exact L.lt (L.expr e h s a) (L.expr e h s b)
   | le a b => exact L.le (L.expr e h s a) (L.expr e h s b)
   | fits t a => exact L.bound e (L.expr e h s a) t

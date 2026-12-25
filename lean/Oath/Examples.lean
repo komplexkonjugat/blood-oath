@@ -17,11 +17,11 @@ def evidence : List Terms := [
 
 set_option maxRecDepth 8192 in
 set_option maxHeartbeats 2000000 in
-theorem checked : checkModule 10000 spec evidence = true := by decide
+theorem checked : checkModule 512 spec evidence = true := by decide +kernel
 
 theorem derivation : ModuleDerivable spec evidence := checkModule_sound _ _ _ checked
 
-example : checkModule 0 spec evidence = false := by decide
+example : checkModule 0 spec evidence = false := by decide +kernel
 
 def unfoldOpaque : Declaration :=
   ⟨"unfoldWitness", [.con .id, .con .nat, .app 0 1, .glob 1, .app 2 3,
@@ -30,7 +30,7 @@ def unfoldOpaque : Declaration :=
 set_option maxRecDepth 8192 in
 set_option maxHeartbeats 2000000 in
 theorem opaque_stuck :
-    checkModule 10000 (spec ++ [unfoldOpaque]) (evidence ++ [evidence[2]!]) = false := by decide
+    checkModule 512 (spec ++ [unfoldOpaque]) (evidence ++ [evidence[2]!]) = false := by decide +kernel
 
 /- Framing and checksums play no role in these refusals. An inaccessible
    cycle still violates the table discipline. A constructor with the wrong
@@ -38,13 +38,13 @@ theorem opaque_stuck :
 def natGoal : Module := [⟨"n", [.con .nat], none⟩]
 
 theorem unused_cycle :
-    checkModule 10000 natGoal [[.app 0 0, .con .zero]] = false := by decide
+    checkModule 512 natGoal [[.app 0 0, .con .zero]] = false := by decide +kernel
 
 def oneVector : Module :=
   [⟨"one", [.con .vector,.con .nat,.app 0 1,.con .succ,.con .zero,.app 3 4,.app 2 5], none⟩]
 
 theorem wrong_index :
-    checkModule 10000 oneVector [[.con .nil,.con .nat,.app 0 1]] = false := by decide
+    checkModule 512 oneVector [[.con .nil,.con .nat,.app 0 1]] = false := by decide +kernel
 
 -- BoolElim (λ _ => Nat) Zero False True
 def badBranch : Terms :=
@@ -53,7 +53,7 @@ def badBranch : Terms :=
 
 set_option maxRecDepth 8192 in
 theorem ignored_branch :
-    checkModule 10000 natGoal [badBranch] = false := by decide
+    checkModule 512 natGoal [badBranch] = false := by decide +kernel
 
 -- A,B,C,D,E,root. Both B and C call their theorem `token`. D sees
 -- [A,B,C]; E sees [A,C,B] and its local declarations start at 3, not 4.
@@ -72,20 +72,20 @@ set_option maxHeartbeats 2000000
 theorem diamond_order :
     ((Graph.layout diamond)[4]?.map (·.slots.toList)) = some [0,2,1] := by decide +kernel
 
-theorem diamond_checked : checkGraph 10000 diamond = true := by decide +kernel
+theorem diamond_checked : checkGraph 512 diamond = true := by decide +kernel
 
 theorem diamond_derivable : GraphDerivable diamond := checkGraph_sound _ _ diamond_checked
 
 theorem diamond_sibling :
-    checkGraph 10000 (diamond.set 2 {diamond[2]! with proofs := [[.glob 1,.con .yes]]}) = false :=
+    checkGraph 512 (diamond.set 2 {diamond[2]! with proofs := [[.glob 1,.con .yes]]}) = false :=
   by decide +kernel
 
 theorem diamond_dependency :
-    checkGraph 10000 (diamond.set 1 {diamond[1]! with proofs := [[.con .yes]]}) = false :=
+    checkGraph 512 (diamond.set 1 {diamond[1]! with proofs := [[.con .yes]]}) = false :=
   by decide +kernel
 
 theorem diamond_reordered :
-    checkGraph 10000 (diamond.set 4 {diamond[4]! with deps := [1,2]}) = false :=
+    checkGraph 512 (diamond.set 4 {diamond[4]! with deps := [1,2]}) = false :=
   by decide +kernel
 
 end Oath.Examples

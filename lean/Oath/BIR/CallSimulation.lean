@@ -136,6 +136,7 @@ theorem walk_sound (h : walk p mode r fuel leaves s = some path)
     have get : ∀ {i v}, s.frame.get i = some v →
         (realize x tail s).frame.get i = some (eval x v) := fun e => read e
     cases op with
+    | access => contradiction
     | const d t n =>
       obtain ⟨v,e,h⟩ := Option.bind_eq_some_iff.mp h
       refine .more ?_ (ih h exit)

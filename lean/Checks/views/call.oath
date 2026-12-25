@@ -1,0 +1,7 @@
+{
+    "version": 2, "mode": "slices", "model": "oath-bir-v4",
+    "target": "probe.call", "callee": "probe.mid",
+    "inputs": ["[u32]"], "result": "u32", "witness": [[]],
+    "spec": "spec.proof", "domain": "Safe", "limit": "Limit",
+    "condition": "Exact", "function": "Ref"
+}
