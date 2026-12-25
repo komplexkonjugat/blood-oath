@@ -44,7 +44,8 @@ fn run_views(p: Program, path: str, opt: Options, mut report: Report) -> Option<
         graph = artifact.decode()?
     }
     let library = if src is .Some { graph } else { view_library(p.base)? }
-    let a = approve_views(path,move request,library)?
+    let meter = Meter { enabled: opt.costs }
+    let a = meter.approve_views(path,move request,library)?
     report.claim = a.claim.clone()
     if expected != a.claim { fail Problem { why: "structured specification differs from --expect-claim" } }
     let t = trace(p)?
@@ -60,7 +61,7 @@ fn run_views(p: Program, path: str, opt: Options, mut report: Report) -> Option<
         if opt.obligations { return .None }
         if src is .None {
             let file = opt.attachment ?? fail Problem { why: "supply --proof for the checked point" }
-            let parts = a.attach(file,roots)?
+            let parts = a.attach(file,roots,mut meter)?
             seal_roles(roots,mut parts[parts.len()-1])?
             artifact = artifact_of(parts)?
             graph = artifact.decode()?
@@ -87,7 +88,7 @@ fn run_views(p: Program, path: str, opt: Options, mut report: Report) -> Option<
         }
         if src is .None {
             let file = opt.attachment ?? fail Problem { why: "no structured evidence; supply --proof or a checked cache entry" }
-            artifact = side.attachment(p,file,opt.budget,opt.callee_proof)?
+            artifact = side.attachment(p,file,opt.budget,mut meter,opt.callee_proof)?
             graph = artifact.decode()?
         }
         let last = graph.len()-1
@@ -103,6 +104,8 @@ fn run_views(p: Program, path: str, opt: Options, mut report: Report) -> Option<
         .Proved { admitted: "unavailable", excluded: "unavailable", total: "unavailable",
                   nodes: cost.nodes, usage, ocs: 0, ocp: 0 }
     }
+    meter.graph(graph,cost)?
+    report.costs = cost_report(move meter)
     let dest = src.clone() ?? ""
     if src is .None && opt.cache is .Some(dir) {
         std.sys.Fs.make_dir_all(dir) ?? fail Problem { why: "cannot create the evidence cache at $dir" }

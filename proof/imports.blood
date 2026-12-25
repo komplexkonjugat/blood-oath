@@ -7,6 +7,7 @@ pub struct GraphCandidate {
     graph: Vec<oath.core.Segment> = []
     locations: Vec<Position> = []
     elaboration: oath.core.Usage = oath.core.Usage {}
+    profile: CostPass = CostPass {}
 }
 
 priv struct Library {
@@ -59,10 +60,11 @@ pub fn elaborate_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: 
                        extension: Option<oath.core.Segment> = .None,
                        recursion: Option<oath.core.Segment> = .None,
                        views: Option<oath.core.Segment> = .None,
-                       goals: oath.core.Module = oath.core.Module {})
+                       goals: oath.core.Module = oath.core.Module {}, options: ElabOptions = ElabOptions {})
     -> GraphCandidate fails { Diagnostic }
 {
     let origin = Position {}
+    let costs = options.costs
     if imports.len() == 0 || imports.len() > MAX_FILES || imports.len() != texts.len() {
         fail problem(origin,"limit","invalid number of graph sources")
     }
@@ -114,6 +116,10 @@ pub fn elaborate_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: 
                 size += proof.nodes.len()
             }
             if size > nodes || part.spec.entries.len() > declarations { fail problem(origin,"limit","supplied module exceeds graph limits") }
+            if costs {
+                let part_cost = module_budget(oath.core.GRAPH_FUEL-lib.out.elaboration.fuel,nodes,size)
+                lib.out.profile.add(entry.name,move part_cost)
+            }
             nodes -= size
             declarations -= part.spec.entries.len()
             lib.ids.push(module_id(lib.ids,part) ?? fail problem(origin,"limit","cannot encode machine module"))
@@ -123,7 +129,7 @@ pub fn elaborate_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: 
             continue
         }
         let fuel = std.num.min(oath.core.MODULE_FUEL,oath.core.GRAPH_FUEL-lib.out.elaboration.fuel)
-        let e = Elab { k: oath.core.Kernel { sig: oath.core.signature(), fuel } }
+        let e = Elab { k: oath.core.Kernel { sig: oath.core.signature(), fuel }, costs }
         let syntax = Syntax {}
         lib.open_imports(imports,s.order,mut e,mut syntax,origin)?
         e.owner = entry.name.clone()
@@ -146,6 +152,7 @@ pub fn elaborate_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: 
         declarations -= c.statements.entries.len()
         lib.out.elaboration.fuel += c.elaboration.fuel
         lib.out.elaboration.peak_nodes = std.num.max(lib.out.elaboration.peak_nodes,c.elaboration.peak_nodes)
+        if costs { lib.out.profile.add(entry.name,move c.profile) }
         lib.out.locations.append_move(move c.locations)
         lib.out.graph.push(oath.core.Segment { deps: entry.deps.clone(), spec: move c.statements, proofs: move c.proofs })
         let id = module_id(lib.ids,lib.out.graph[i]) ?? fail problem(origin,"limit","cannot encode module")

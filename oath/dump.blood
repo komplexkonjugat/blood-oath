@@ -231,7 +231,8 @@ fn contract_template(p: Program, t: Trace, goal: Goals) -> str fails { Problem }
         let claim = out.show(m,ty,root,args.len(),"  ")?
         text = "$text\ntheorem ${d.name}$params ->\n  $claim {\n    ?\n}\n"
     }
-    let _ = attached(goal,t,text,true)?
+    let meter = Meter {}
+    let _ = meter.attached(goal,t,text,true)?
     text
 }
 
@@ -302,7 +303,8 @@ fn frozen_template(p: Program, a: Approved, roots: Roots) -> str fails { Problem
     if header.len+text.len > sources.remaining || sources.edges < deps.len() { fail Problem { why: "proof template exceeds import budget" } }
     sources.imports.push(oath.proof.Imports { name: "goal", deps })
     sources.texts.push(text.clone())
-    let graph = compile_graph(sources,a.prefix[0],true,a.loops,a.recursion)?
+    let meter = Meter {}
+    let graph = meter.compile_graph(sources,a.prefix[0],true,a.loops,a.recursion)?
     let last = graph.len()-1
     seal_roles(roots,mut graph[last])?
     require_roots(a,roots,graph)?
@@ -358,7 +360,8 @@ fn view_template(p: Program, t: Trace, a: ViewSpec, roots: Roots) -> str fails {
     if header.len+text.len > sources.remaining || sources.edges == 0 { fail Problem { why: "proof template exceeds import budget" } }
     sources.imports.push(oath.proof.Imports { name: "goal", deps: [a.prefix.len()-1] })
     sources.texts.push(text.clone())
-    let graph = compile_views(sources,a.prefix,true)?
+    let meter = Meter {}
+    let graph = meter.compile_views(sources,a.prefix,true)?
     let last = graph.len()-1
     seal_roles(roots,mut graph[last])?
     a.check_roles(graph,last,roots)?

@@ -7,7 +7,7 @@ namespace oath.proof
 fn Elab.matches(mut e: Elab, id: u32, pattern: u32, extra: u32, inside: u32, depth: u64) -> bool
     fails { oath.core.Refusal }
 {
-    e.k.tick(depth)?
+    e.walk(depth)?
     if extra == 0 && id == pattern { return true }
     let node = e.k.at(id)
     let expected = e.k.at(pattern)

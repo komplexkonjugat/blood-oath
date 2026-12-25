@@ -1,0 +1,80 @@
+namespace integration
+
+test "costs are opt-in and match standalone and graph checking, certification and raw replay" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-costs")?
+    let dir = temp.path()
+    defer std.r#test.TempDir.close_quiet(move temp)
+    std.sys.Fs.write_atomic("$dir/a.proof","def z -> Nat { 0 }")?
+    std.sys.Fs.write_atomic("$dir/b.proof","import a\ntheorem zero -> z == 0 { refl }")?
+    for (spec,body,dag) in [("b.ocs","b.ocp",false),("b.ogs","b.ogp",true)] {
+        let flags: Vec<str> = if dag { ["--dag"] } else { [] }
+        let plain: Vec<str> = ["proof","check","b.proof"]
+        plain.append_move(flags.clone())
+        let old = report(exe,dir,plain.clone(),0)?
+        assert (try old.get("costs")) is .Err
+        plain.push("--costs")
+        let text = invoke(exe,dir,plain.clone(),0)?.stdout
+        assert text.contains("costs check:") && text.contains("costs source:") && text.contains("zero:")
+        assert text.contains("remaining") && text.contains("conversion")
+        let check = report(exe,dir,plain.clone(),0)?
+        let detail = check.get("costs")?
+        let measured = detail.get("checking")?
+        let work = measured.get("work")?
+        assert old.get("subject")? == check.get("subject")?
+        assert measured.get("modules")?.len() == (if dag { 2u64 } else { 1u64 })
+        let fuel = work.get("fuel")?.as_u64() ?? 0
+        let nodes = work.get("nodes")?.as_u64() ?? 0
+        assert fuel > 0 && nodes > 0
+        assert work.get("fuel_remaining")?.as_u64() == .Some((if dag { 16000000u64 } else { 2000000u64 })-fuel)
+        assert work.get("nodes_remaining")?.as_u64() == .Some((if dag { 262144u64 } else { 32768u64 })-nodes)
+        plain[1] = "bench"
+        let b = report(exe,dir,plain.clone(),0)?
+        assert b.get("costs")? == detail
+        assert b.get("benchmark")?.get("check_fuel")? == work.get("fuel")?
+        assert b.get("benchmark")?.get("elaborate_fuel")? == detail.get("elaboration")?.at(0)?.get("work")?.get("fuel")?
+        for (command,path) in [("certify",body.clone()),("export",spec.clone())] {
+            let args = plain.clone()
+            args[1] = command.clone()
+            args.append_move(["--out",path.clone()])
+            assert report(exe,dir,move args,0)?.get("costs")? == detail
+        }
+        for src in [spec.clone(),"b.proof"] {
+            let args: Vec<str> = ["proof","replay",src.clone(),body.clone(),"--json","--costs"]
+            args.append_move(flags.clone())
+            let raw = std.json.Value.parse(invoke(exe,dir,move args,0)?.stdout)?.get("costs")?
+            assert raw.get("checking")? == measured
+            let passes = raw.get("elaboration")?
+            if src == "b.proof" { assert passes.at(0)?.get("phase")?.as_str() == .Some("statements") }
+            else { assert passes.len() == 0 }
+        }
+        std.sys.Fs.write_atomic("$dir/$body","broken evidence")?
+        let invalid: Vec<str> = ["proof","replay",spec.clone(),body.clone(),"--costs"]
+        invalid.append_move(flags.clone())
+        let denied = report(exe,dir,move invalid,1)?
+        assert denied.get("verdict")?.as_str() == .Some("REJECTED") && (try denied.get("costs")) is .Err
+        plain.push("--costs")
+        let _ = invoke(exe,dir,move plain,2)?
+    }
+}
+
+fn checked_costs(r: std.json.Value, phases: Vec<str>) -> std.json.Value fails { std.NotFound } {
+    let costs = r.get("costs")?
+    let passes = costs.get("elaboration")?
+    assert passes.len() == phases.len()
+    for i in 0..phases.len() {
+        let p = passes.at(i)?
+        assert p.get("phase")?.as_str() == .Some(phases[i].clone())
+        assert (p.get("work")?.get("fuel")?.as_u64() ?? 0) > 0
+    }
+    let c = costs.get("checking")?
+    let w = c.get("work")?
+    let g = r.get("graph")?
+    if g is .Null {
+        for field in ["nodes","fuel","peak_nodes"] { assert w.get(field)? == r.get("proof")?.get(field)? }
+    } else {
+        for field in ["nodes","fuel","conversion_fuel","peak_nodes"] { assert w.get(field)? == g.get(field)? }
+        assert g.get("modules")?.as_u64() == .Some(c.get("modules")?.len())
+    }
+    c
+}

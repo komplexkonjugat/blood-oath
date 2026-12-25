@@ -23,6 +23,16 @@ struct Elab {
     current: str = ""
     at: Position = Position {}
     depth: u64 = 0
+    costs: bool = false
+    traversal: u64 = 0
+}
+
+// Charge exactly the same ticks as before. Source traversals (motive
+// construction, rewriting, polynomial syntax) are distinct from the ticks
+// spent by core on synthesis and conversion.
+fn Elab.walk(mut e: Elab, depth: u64) fails { oath.core.Refusal } {
+    e.k.tick(depth)?
+    if e.costs { e.traversal += 1 }
 }
 
 fn Elab.fresh(e: Elab, name: Token) fails { Diagnostic } {
@@ -131,7 +141,7 @@ fn Elab.beta(mut e: Elab, id: u32, depth: u64) -> u32 fails { oath.core.Refusal 
 priv fn Elab.beta_spine(mut e: Elab, id: u32, depth: u64, mut args: Vec<u32>, more: bool)
     -> u32 fails { oath.core.Refusal }
 {
-    e.k.tick(depth)?
+    e.walk(depth)?
     let .App { callee, argument } = e.k.at(id) else { return id }
     let f = e.beta_spine(callee, depth + 1, mut args, true)?
     if e.k.at(f) is .Lam { body, .. } {

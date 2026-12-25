@@ -65,6 +65,8 @@ struct Report {
     reason: str = ""
     @std.Json(omit_empty: true)
     diagnostic: Option<oath.proof.Diagnostic> = .None
+    @std.Json(omit_empty: true)
+    costs: Option<oath.proof.Costs> = .None
     unknown_at: Option<Location> = .None
     proof: Option<Statistics> = .None
     counterexample: Option<Violation> = .None
@@ -159,6 +161,7 @@ fn Report.render(r: Report) -> str {
     if r.unknown_at is .Some(loc) { out = "$out  at          ${loc.render(r.file)}\n" }
     if r.cached { out = "$out  cache       replayed\n" }
     if r.evidence != "" { out = "$out  evidence    ${r.evidence}\n" }
+    if r.costs is .Some(c) { out = "$out${c.render()}" }
     if r.goals != "" { out = "$out\n${r.goals}" }
     out
 }

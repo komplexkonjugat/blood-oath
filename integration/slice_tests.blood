@@ -36,11 +36,18 @@ test "consumer-typed slice, scalar and point attachments preserve the explicit e
         }
         std.sys.Fs.remove("$out.$ext")?
         if code == 0 { std.sys.Fs.remove("$out.ogs")? } else { std.sys.Fs.remove("$out.bir")? }
-        let _ = invoke(exe,dir,move args,code)?
+        args.push("--costs")
+        let measured = std.json.Value.parse(invoke(exe,dir,move args,code)?.stdout)?
+        let phases: Vec<str> = ["specification","attachment"]
+        if name == "lower_alt" { phases.push("callee") }
+        let checked = checked_costs(measured,phases)?
         assert std.sys.Fs.read("$out.$ext")? == body
         let same = if code == 0 { std.sys.Fs.read("$out.ogs")? } else { std.sys.Fs.read("$out.bir")? }
         assert spec == same
-        let _ = invoke(exe,dir,bootstrap.slice_args(c,true),code)?
+        let replay = bootstrap.slice_args(c,true)
+        replay.push("--costs")
+        let cold = std.json.Value.parse(invoke(exe,dir,move replay,code)?.stdout)?
+        assert checked_costs(cold,["specification"])? == checked
     }
     // The short caller alone suffices for a positive verdict. The additional
     // all-domain swap is still compulsory on the left of a substitution.

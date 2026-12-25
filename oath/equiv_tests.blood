@@ -214,8 +214,9 @@ test "equiv requires evaluator confirmation of both witnesses even for a valid c
     rev.left = opt.right.clone()
     rev.right = opt.left.clone()
     for (a,b,req) in [(p.clone(),q.clone(),opt),(q,p,rev)] {
-        let c = comparison(a,b,req,[])?
-        let e = c.compose(req.left.proof,req.right.proof)?
+        let meter = Meter {}
+        let c = comparison(a,b,req,[],mut meter)?
+        let e = c.compose(req.left.proof,req.right.proof,mut meter)?
         let _ = c.check(e.decode()?)?
         let id = std.enc.hex_str(equiv_key(req.expected,implementation(a),implementation(b)))
         e.store(req.left.file,req.left.manifest,"$dir/$id.ogp")?

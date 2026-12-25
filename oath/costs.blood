@@ -1,0 +1,40 @@
+/// Keep optional measurements local to one invocation. A composed proof
+/// has one final replay, but can involve several independent elaborations.
+/// None of these records are stored in the evidence or the cache.
+namespace oath
+
+struct Meter {
+    enabled: bool = false
+    claim_only: bool = false
+    side: str = ""
+    checking: Option<oath.proof.CostPass> = .None
+    elaboration: Vec<oath.proof.CostPass> = []
+}
+
+fn Meter.record(mut m: Meter, phase: str, move pass: oath.proof.CostPass) {
+    pass.phase = "${m.side}$phase"
+    m.elaboration.push(move pass)
+}
+
+fn Meter.graph(mut m: Meter, graph: Vec<oath.core.Segment>, usage: oath.core.GraphUsage) fails { Problem } {
+    if !m.enabled { return }
+    match (try oath.proof.graph_costs(graph,usage)) {
+        .Ok(cost) => m.checking = .Some(move cost)
+        .Err(d) => fail source_problem(d)
+    }
+}
+
+fn Meter.module(mut m: Meter, spec: oath.core.Module, proofs: Vec<oath.core.Terms>, usage: oath.core.Usage)
+    fails { Problem }
+{
+    if !m.enabled { return }
+    match (try oath.proof.module_costs(spec,proofs,usage)) {
+        .Ok(cost) => m.checking = .Some(move cost)
+        .Err(d) => fail source_problem(d)
+    }
+}
+
+fn cost_report(move m: Meter) -> Option<oath.proof.Costs> {
+    let .Some(checking) = move m.checking else { return .None }
+    .Some(oath.proof.Costs { checking, elaboration: move m.elaboration })
+}

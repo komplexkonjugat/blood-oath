@@ -5,7 +5,7 @@ namespace oath.proof
 priv fn Elab.abstract_locals(mut e: Elab, id: u32, indices: Vec<u32>, cut: u32, depth: u64) -> u32
     fails { oath.core.Refusal }
 {
-    e.k.tick(depth)?
+    e.walk(depth)?
     let node = e.k.at(id)
     match node {
         .Var(i) => {

@@ -300,6 +300,12 @@ test "linked scan pins every definition and checks the invariant and decreasing 
     let m = parse_spec(e.spec.view_of())?
     let proofs = proof_tables(m,e.body.view_of())?
     assert m.entries[SCAN_SIZE].name == "visit" && m.entries[SCAN_SIZE+1].name == "progress"
+    let t = trace(p)?
+    let goal = obligations(p,t)?
+    let template = contract_template(p,t,goal)?
+    assert template.contains("theorem progress") && template.contains("theorem entry_") && template.contains("theorem live_")
+    let meter = Meter { enabled: true }
+    assert (try meter.attached(goal,t,"attach progress := refl\nattach entry := refl\nattach live := refl",false)) is .Err
     for name in ["visits","Skipped","FirstHit","Resume","Progress","prepend","u64_bits","visit"] {
         let changed = m.clone()
         for d in mut changed.entries {

@@ -3,7 +3,7 @@ namespace oath.math
 pub const CHECKER: str = "oath.core"
 pub const FORMAT: str = "OCS1/OCP1"
 
-pub const HELP: str = "Dependent proofs:\n  blood-oath proof check FILE.proof [--json]\n  blood-oath proof goals FILE.proof [--json]\n  blood-oath proof certify FILE.proof --out FILE.ocp [--json]\n  blood-oath proof export FILE.proof --out FILE.ocs [--json]\n  blood-oath proof replay FILE.proof|FILE.ocs FILE.ocp [--json]\n  blood-oath proof bench FILE.proof [--json]\nAdd --dag to any proof command for modular imports (.ogs statements, .ogp evidence).\nReplay checks evidence against separate statements. Source theorem bodies are ignored during replay.\nExit: 0 checked, 1 rejected or incomplete, 2 invalid usage or file error.\n"
+pub const HELP: str = "Dependent proofs:\n  blood-oath proof check FILE.proof [--json]\n  blood-oath proof goals FILE.proof [--json]\n  blood-oath proof certify FILE.proof --out FILE.ocp [--json]\n  blood-oath proof export FILE.proof --out FILE.ocs [--json]\n  blood-oath proof replay FILE.proof|FILE.ocs FILE.ocp [--json]\n  blood-oath proof bench FILE.proof [--json]\nAdd --dag to any proof command for modular imports (.ogs statements, .ogp evidence).\nAdd --costs for per-declaration fuel, conversion, nodes and remaining budgets.\nReplay checks evidence against separate statements. Source theorem bodies are ignored during replay.\nExit: 0 checked, 1 rejected or incomplete, 2 invalid usage or file error.\n"
 
 struct Request {
     action: str
@@ -11,13 +11,16 @@ struct Request {
     path: str = ""
     json: bool = false
     dag: bool = false
+    costs: bool = false
 }
 
 priv fn request(raw: Vec<str>) -> Option<Request> {
-    let args = [arg.clone() for arg in raw if arg != "--dag"]
-    if raw.len() > args.len()+1 { return .None }
+    let args = [arg.clone() for arg in raw if arg != "--dag" && arg != "--costs"]
+    let dag = raw.contains("--dag")
+    let costs = raw.contains("--costs")
+    if raw.len() != args.len()+(if dag { 1u64 } else { 0u64 })+(if costs { 1u64 } else { 0u64 }) { return .None }
     if args.len() < 3 || args[0] != "proof" { return .None }
-    let r = Request { action: args[1].clone(), file: args[2].clone(), dag: raw.len() != args.len() }
+    let r = Request { action: args[1].clone(), file: args[2].clone(), dag, costs }
     if r.file == "" || r.file.starts_with("--") { return .None }
     let n = args.len()
     if args[n - 1] == "--json" { r.json = true; n -= 1 }
@@ -70,6 +73,8 @@ struct Summary {
     diagnostic: Option<oath.proof.Diagnostic> = .None
     benchmark: Option<Measurement> = .None
     graph: Option<GraphReport> = .None
+    @std.Json(omit_empty: true)
+    costs: Option<oath.proof.Costs> = .None
 }
 
 priv fn Summary.show(r: Summary) -> str {
@@ -89,6 +94,7 @@ priv fn Summary.show(r: Summary) -> str {
         out = "${out}  peak arena nodes (elaborate/check/replay) ${b.elaborate_peak_nodes}/${b.check_peak_nodes}/${b.replay_peak_nodes}\n"
         if b.peak_rss_bytes is .Some(rss) { out = "${out}  peak RSS $rss bytes\n" }
     }
+    if r.costs is .Some(c) { out = "$out${c.render()}" }
     out
 }
 
@@ -107,21 +113,25 @@ priv fn execute(r: Request, mut sources: Sources, mut result: Summary) needs { s
     let c = if raw {
         let bytes = read(r.file, oath.core.MAX_FRAME)?
         oath.proof.Candidate { statements: oath.core.decode_module(bytes.view_of())? }
-    } else if r.action == "replay" { oath.proof.statement_sources(sources.texts)? }
-    else { oath.proof.elaborate_sources(sources.texts)? }
+    } else if r.action == "replay" { oath.proof.statement_sources(sources.texts,r.costs)? }
+    else { oath.proof.elaborate_sources(sources.texts,r.costs)? }
     let elaborated = std.perf.now_ns()
-    if r.action == "replay" {
+    let output: Vec<u8> = []
+    let used = if r.action == "replay" {
         let bytes = read(r.path, oath.core.MAX_FRAME)?
-        c.replay(bytes.view_of())?
+        let replay = c.replay_cost(bytes.view_of())?
+        if r.costs { c.proofs = oath.core.decode_proofs(c.statements,bytes.view_of())? }
         result.certificate_bytes = bytes.view_of().len
+        replay
     } else if r.action != "bench" {
         // Check the actual certificate even for in-memory checks and
         // statement exports. Only certify persists the proof stream.
-        let bytes = c.certify()?
+        let (bytes,usage) = c.certify_cost()?
         if r.action == "certify" {
-            sources.write(r.path, ".ocp", bytes.view_of())?
             result.certificate_bytes = bytes.len()
+            output = move bytes
         }
+        usage
     } else {
         let cost = c.check_cost()?
         let checked = std.perf.now_ns()
@@ -137,8 +147,18 @@ priv fn execute(r: Request, mut sources: Sources, mut result: Summary) needs { s
             elaborate_peak_nodes: c.elaboration.peak_nodes, check_peak_nodes: cost.peak_nodes, replay_peak_nodes: replay.peak_nodes
             heap_bytes: std.perf.heap_bytes() - heap, peak_rss_bytes: std.perf.peak_rss_bytes()
         })
+        replay
+    }
+    if r.costs {
+        let detail = oath.proof.Costs { checking: oath.proof.module_costs(c.statements,c.proofs,used)? }
+        if !raw {
+            let phase = if r.action == "replay" { "statements" } else { "source" }
+            detail.elaboration.push(oath.proof.ModuleCost.single(move c.profile,phase))
+        }
+        result.costs = .Some(move detail)
     }
     let spec = c.statements.encode()?
+    if r.action == "certify" { sources.write(r.path, ".ocp", output.view_of())? }
     if r.action == "export" { sources.write(r.path, ".ocs", spec.view_of())? }
     result.statements_bytes = spec.len()
     result.subject = std.enc.hex_str(std.crypto.sha256(spec.view_of()))

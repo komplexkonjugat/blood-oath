@@ -12,7 +12,7 @@ test "equiv cold and cached CLI relink both files even when their qualified name
     std.sys.Fs.write_atomic("$dir/loop.blood",iterative)?
     std.sys.Fs.write_atomic("$dir/induction.proof",std.sys.Fs.read_text("examples/frozen/induction.proof")?)?
     std.sys.Fs.write_atomic("$dir/loop.proof",std.sys.Fs.read_text("examples/frozen/repeated.proof")?.replace("3","5"))?
-    let head: Vec<str> = ["equiv","loop.blood","demo.double","double.blood","demo.double","--dump"]
+    let head: Vec<str> = ["equiv","loop.blood","demo.double","double.blood","demo.double","--dump","--costs"]
     let prove = head.clone()
     prove.append_move(["--left-proof","loop.proof","--right-proof","double.proof","--out","pair.ogp","--cache","cache"])
     let replay = head.clone()
@@ -24,6 +24,7 @@ test "equiv cold and cached CLI relink both files even when their qualified name
     let denied = report(exe,dir,move missing,2)?
     assert (denied.get("reason")?.as_str() ?? "").contains("--expect-claim")
     let fresh = linked(exe,dir,prove.clone(),0)?
+    let checked = checked_costs(fresh,["left specification","right specification","left attachment","right attachment"])?
     assert fresh.get("verdict")?.as_str() == .Some("PROVED") && fresh.get("mode")?.as_str() == .Some("equiv")
     assert fresh.get("claim")?.as_str() == .Some(APPROVED_DOUBLE)
     assert fresh.get("left")?.get("implementation")? != fresh.get("right")?.get("implementation")?
@@ -39,6 +40,7 @@ test "equiv cold and cached CLI relink both files even when their qualified name
     assert no_fallback.get("verdict")?.as_str() == .Some("UNKNOWN")
     for (request,cached) in [(replay.clone(),false),(hit.clone(),true)] {
         let result = linked(exe,dir,request.clone(),0)?
+        assert checked_costs(result,["left specification","right specification"])? == checked
         assert result.get("cached")?.as_bool() == .Some(cached)
         for field in ["subject","claim","left","right","graph","goals","evidence_id"] {
             assert fresh.get(field)? == result.get(field)?

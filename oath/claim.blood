@@ -156,8 +156,9 @@ fn checked_graph(graph: Vec<oath.core.Segment>) -> oath.core.GraphUsage fails { 
     }
 }
 
-fn checked_claim(m: Manifest, graph: Vec<oath.core.Segment>) -> str fails { Problem } {
-    let _ = checked_graph(graph)?
+fn Meter.checked_claim(mut meter: Meter, m: Manifest, graph: Vec<oath.core.Segment>) -> str fails { Problem } {
+    let checked = checked_graph(graph)?
+    if meter.claim_only { meter.graph(graph,checked)? }
     let ids = transparent_ids(graph)?
     let spec = graph[graph.len()-1].spec
     let domain = select_definition(spec,ids,m.domain,m.inputs.len(),.Bool)?
@@ -209,28 +210,37 @@ priv struct ClaimReport {
     result: str
     domain: str
     function: str
+    @std.Json(omit_empty: true)
+    costs: Option<oath.proof.Costs> = .None
+}
+
+fn claim_text(digest: str, costs: Option<oath.proof.Costs>) -> str {
+    if costs is .Some(c) { "$digest\n${std.text.trim(c.render())}" } else { digest.clone() }
 }
 
 // This command computes a candidate digest. Only an independently supplied
 // --expect-claim can authorize a verification; there is no implicit trust
 // file or approval field in the manifest.
 fn claim_command(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Fs, std.sys.Stdio } {
-    if (args.len() != 2 && !(args.len() == 3 && args[2] == "--json")) || args[1].starts_with("--") {
-        std.sys.Stdio.write_err_bytes("usage: blood-oath claim FILE.oath [--json]\n") ?? ()
+    let json = args.contains("--json")
+    let costs = args.contains("--costs")
+    if args.len() != 2+(if json { 1u64 } else { 0u64 })+(if costs { 1u64 } else { 0u64 }) || args[1].starts_with("--") {
+        std.sys.Stdio.write_err_bytes("usage: blood-oath claim FILE.oath [--costs] [--json]\n") ?? ()
         return 2
     }
     let text = try {
         let base = bridge_path(blood.drive_core.self_image_path())?
+        let meter = Meter { enabled: costs, claim_only: true }
         if uses_views(args[1])? {
-            let digest = view_claim_text(args[1],base,args.len() == 3)?
+            let digest = view_claim_text(args[1],base,json,move meter)?
             std.sys.Stdio.write_out("$digest\n") ?? return 2
             return 0
         }
-        let a = specification(args[1],machine_library(base)?)?
+        let a = meter.specification(args[1],machine_library(base)?)?
         let m = a.manifest
         let report = ClaimReport { claim: a.claim.clone(), inputs: m.inputs.clone(), result: m.result.clone(),
-                                   domain: m.domain.clone(), function: m.function.clone() }
-        if args.len() == 3 { std.json.encode(report) } else { a.claim.clone() }
+                                   domain: m.domain.clone(), function: m.function.clone(), costs: cost_report(move meter) }
+        if json { std.json.encode(report) } else { claim_text(a.claim,report.costs) }
     } catch {
         Problem { why } => {
             std.sys.Stdio.write_err_bytes("claim: $why\n") ?? ()

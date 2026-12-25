@@ -137,7 +137,8 @@ fn run_frozen(p: Program, path: str, opt: Options, mut report: Report) -> Option
         graph = artifact.decode()?
         graph[0].clone()
     } else { machine_library(p.base)? }
-    let a = specification(path,machine)?
+    let meter = Meter { enabled: opt.costs }
+    let a = meter.specification(path,machine)?
     report.claim = a.claim.clone()
     if expected != a.claim { fail Problem { why: "frozen specification differs from --expect-claim" } }
     let t = trace(p)?
@@ -168,7 +169,7 @@ fn run_frozen(p: Program, path: str, opt: Options, mut report: Report) -> Option
     }
     if src is .None {
         let file = opt.attachment ?? fail Problem { why: "no frozen evidence; supply --proof or a checked cache entry" }
-        artifact = Artifact { frames: attachment_graph(a,roots,file)? }
+        artifact = Artifact { frames: meter.attachment_graph(a,roots,file)? }
         graph = artifact.decode()?
     }
     require_roots(a,roots,graph)?
@@ -187,6 +188,8 @@ fn run_frozen(p: Program, path: str, opt: Options, mut report: Report) -> Option
                   nodes: cost.nodes, usage, ocs: 0, ocp: 0 }
     }
     if opt.dump { report.goals = frozen_template(p,a,roots)? }
+    meter.graph(graph,cost)?
+    report.costs = cost_report(move meter)
     let dest = src.clone() ?? ""
     if src is .None && opt.cache is .Some(dir) {
         std.sys.Fs.make_dir_all(dir) ?? fail Problem { why: "cannot create the evidence cache at $dir" }

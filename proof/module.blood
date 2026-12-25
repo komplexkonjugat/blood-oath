@@ -8,6 +8,7 @@ pub struct Candidate {
     locations: Vec<Position> = []
     nodes: u64 = 0
     elaboration: oath.core.Usage = oath.core.Usage {}
+    profile: ModuleCost = ModuleCost {}
 }
 
 priv fn Elab.item(mut e: Elab, tree: Syntax, item: Item, mut output: Candidate, limit: u64 = oath.core.MAX_MODULE_NODES,
@@ -15,6 +16,7 @@ priv fn Elab.item(mut e: Elab, tree: Syntax, item: Item, mut output: Candidate, 
     fails { Diagnostic, oath.core.Refusal }
 {
     if output.nodes >= limit { fail e.exhausted(e.at,"module node limit exceeded","export_nodes",.None,.Some(0)) }
+    let before: Option<Snapshot> = if e.costs { .Some(begin_cost(mut e.k,e.traversal)) } else { .None }
     let frontier = e.k.sig.terms.nodes.len()
     defer e.pop_to(0)
     for param in item.parameters {
@@ -33,13 +35,17 @@ priv fn Elab.item(mut e: Elab, tree: Syntax, item: Item, mut output: Candidate, 
     let statement = e.export(ty,limit-output.nodes)?
     output.nodes += statement.nodes.len()
     let d = oath.core.Declaration { name: item.name.text.clone(), statement }
+    let proof_nodes = 0u64
     if item.body is .Some(id) {
         if output.nodes >= limit { fail e.exhausted(e.at,"module node limit exceeded","export_nodes",.None,.Some(0)) }
         let value = e.lower(tree, id, .Some(result))?
         let term = e.close(0, value.term, true)?
         let table = e.export(term,limit-output.nodes)?
         output.nodes += table.nodes.len()
-        if item.theorem { output.proofs.push(move table) }
+        if item.theorem {
+            proof_nodes = table.nodes.len()
+            output.proofs.push(move table)
+        }
         else { d.definition = .Some(move table) }
     }
 
@@ -47,6 +53,9 @@ priv fn Elab.item(mut e: Elab, tree: Syntax, item: Item, mut output: Candidate, 
     // prefix. The kernel will build its own prefix from scratch.
     e.k.truncate(frontier)
     e.install(d)?
+    if before is .Some(b) {
+        output.profile.record(mut e.k,b,e.traversal,output.statements.entries.len(),d,proof_nodes)
+    }
     output.locations.push(item.name.at)
     output.statements.entries.push(move d)
 }
@@ -59,8 +68,8 @@ fn Elab.install(mut e: Elab, d: oath.core.Declaration) fails { oath.core.Refusal
     e.k.globals.push(oath.core.Binding { ty: sig, value })
 }
 
-priv fn compile(tree: Syntax) -> Candidate fails { Diagnostic } {
-    let e = Elab { k: oath.core.Kernel { sig: oath.core.signature(), fuel: oath.core.MODULE_FUEL } }
+priv fn compile(tree: Syntax, costs: bool = false) -> Candidate fails { Diagnostic } {
+    let e = Elab { k: oath.core.Kernel { sig: oath.core.signature(), fuel: oath.core.MODULE_FUEL }, costs }
     e.compile_items(tree,oath.core.MAX_MODULE_NODES)?
 }
 
@@ -72,6 +81,7 @@ fn Elab.compile_items(mut e: Elab, tree: Syntax, limit: u64, goals: oath.core.Mo
         if tree.operators.get_cloned(op) is .Some(slot) { e.operators.insert(slot, op.clone()) }
     }
     let result = Candidate {}
+    if e.costs { result.profile = module_budget(start,limit) }
     for item in tree.items {
         e.current = item.name.text.clone()
         e.at = item.name.at
@@ -97,16 +107,16 @@ fn Elab.compile_items(mut e: Elab, tree: Syntax, limit: u64, goals: oath.core.Mo
 
 pub fn elaborate(source: str) -> Candidate fails { Diagnostic } { compile(parse(source, false)?)? }
 
-pub fn elaborate_sources(sources: Vec<str>) -> Candidate fails { Diagnostic } {
-    compile(parse_sources(sources, false)?)?
+pub fn elaborate_sources(sources: Vec<str>, costs: bool = false) -> Candidate fails { Diagnostic } {
+    compile(parse_sources(sources, false)?,costs)?
 }
 
 /// The consumer reconstructs only the mathematical claims. No proof body
 /// is required, and no theorem has been established by this operation.
 pub fn statements(source: str) -> Candidate fails { Diagnostic } { compile(parse(source, true)?)? }
 
-pub fn statement_sources(sources: Vec<str>) -> Candidate fails { Diagnostic } {
-    compile(parse_sources(sources, true)?)?
+pub fn statement_sources(sources: Vec<str>, costs: bool = false) -> Candidate fails { Diagnostic } {
+    compile(parse_sources(sources, true)?,costs)?
 }
 
 @derive(Copy)
@@ -119,6 +129,16 @@ pub fn attachment(m: oath.core.Module, start: u64, source: str, template: bool =
                   roles: Vec<str> = [])
     -> Vec<oath.core.Terms> fails { Diagnostic }
 {
+    let result = elaborate_attachment(m,start,source,template,notation,roles,ElabOptions {})?
+    move result.proofs
+}
+
+pub struct Attachment { proofs: Vec<oath.core.Terms>, profile: ModuleCost }
+
+pub fn elaborate_attachment(m: oath.core.Module, start: u64, source: str, template: bool,
+                            notation: Notation, roles: Vec<str>, options: ElabOptions) -> Attachment fails { Diagnostic }
+{
+    let costs = options.costs
     if source.len > MAX_BYTES { fail problem(Position {},"limit","oversized proof attachment") }
     let p = Parser { tokens: lex(source,Position {},MAX_TOKENS)?, compact_literals: notation is .Machine, attachment: true }
     p.file(template)?
@@ -128,7 +148,7 @@ pub fn attachment(m: oath.core.Module, start: u64, source: str, template: bool =
        (roles.len() != 0 && roles.len() != tree.items.len()) {
         fail problem(Position {},"attachment","expected exactly the requested theorems")
     }
-    let e = Elab { k: oath.core.Kernel { sig: oath.core.signature(), fuel: oath.core.MODULE_FUEL } }
+    let e = Elab { k: oath.core.Kernel { sig: oath.core.signature(), fuel: oath.core.MODULE_FUEL }, costs }
     let result = Candidate {}
     try {
         for i in 0..start {
@@ -136,6 +156,9 @@ pub fn attachment(m: oath.core.Module, start: u64, source: str, template: bool =
             e.install(d)?
             result.nodes += d.statement.nodes.len()
             if d.definition is .Some(v) { result.nodes += v.nodes.len() }
+        }
+        if costs && result.nodes <= oath.core.MAX_MODULE_NODES {
+            result.profile = module_budget(e.k.fuel,oath.core.MAX_MODULE_NODES,result.nodes)
         }
         if notation is .Machine { e.machine("")? }
         for i in 0..tree.items.len() {
@@ -164,7 +187,7 @@ pub fn attachment(m: oath.core.Module, start: u64, source: str, template: bool =
             fail problem(e.at,"type","ill-typed attachment")
         _ => ?
     }
-    move result.proofs
+    Attachment { proofs: move result.proofs, profile: move result.profile }
 }
 
 pub fn Candidate.rejection(c: Candidate, slot: u64, reason: oath.core.Refusal) -> Diagnostic {
@@ -192,8 +215,13 @@ pub fn Candidate.replay(c: Candidate, bytes: [u8]) fails { Diagnostic } { let _ 
 
 /// Check the exact bytes that will be handed to the caller.
 pub fn Candidate.certify(c: Candidate) -> Vec<u8> fails { Diagnostic } {
+    let (bytes,_) = c.certify_cost()?
+    bytes
+}
+
+pub fn Candidate.certify_cost(c: Candidate) -> (Vec<u8>,oath.core.Usage) fails { Diagnostic } {
     let bytes = try { c.statements.certificate(c.proofs)? }
         catch { oath.core.BadFrame { why } => fail problem(Position {}, "evidence", why) }
-    c.replay(bytes.view_of())?
-    bytes
+    let usage = c.replay_cost(bytes.view_of())?
+    (move bytes,usage)
 }

@@ -46,15 +46,15 @@ priv fn observation_id(m: oath.core.Module, ids: Vec<Option<[u8;32]>>, name: str
     fail Problem { why: "no definition `$name` in the selected specification module" }
 }
 
-fn compile_views(s: oath.math.Sources, library: Vec<oath.core.Segment>, template: bool = false,
+fn Meter.compile_views(mut meter: Meter, s: oath.math.Sources, library: Vec<oath.core.Segment>, template: bool = false,
                  goals: oath.core.Module = oath.core.Module {})
     -> Vec<oath.core.Segment> fails { Problem }
 {
     require_views(library)?
-    compile_graph(s,library[0],template,.Some(library[1].clone()),.None,.Some(library[2].clone()),goals)?
+    meter.compile_graph(s,library[0],template,.Some(library[1].clone()),.None,.Some(library[2].clone()),goals)?
 }
 
-fn approve_views(path: str, move request: ViewRequest, library: Vec<oath.core.Segment>)
+fn Meter.approve_views(mut meter: Meter, path: str, move request: ViewRequest, library: Vec<oath.core.Segment>)
     -> ViewSpec needs { std.sys.Fs } fails { Problem }
 {
     let m = request.manifest
@@ -64,8 +64,9 @@ fn approve_views(path: str, move request: ViewRequest, library: Vec<oath.core.Se
         .Ok(s) => s
         .Err(d) => fail source_problem(d)
     }
-    let prefix = compile_views(sources,library)?
-    let _ = checked_graph(prefix)?
+    let prefix = meter.compile_views(sources,library)?
+    let checked = checked_graph(prefix)?
+    if meter.claim_only { meter.graph(prefix,checked)? }
     let ids = transparent_ids(prefix)?
     let spec = prefix[prefix.len()-1].spec
     let key = ViewKey {
@@ -115,12 +116,16 @@ priv struct ViewClaimReport {
     limit: str
     condition: str
     function: str
+    @std.Json(omit_empty: true)
+    costs: Option<oath.proof.Costs> = .None
 }
 
-fn view_claim_text(path: str, base: str, json: bool) -> str needs { std.sys.Fs } fails { Problem } {
-    let a = approve_views(path,view_manifest(path)?,view_library(base)?)?
-    if !json { return a.claim.clone() }
+fn view_claim_text(path: str, base: str, json: bool, move meter: Meter) -> str needs { std.sys.Fs } fails { Problem } {
+    let a = meter.approve_views(path,view_manifest(path)?,view_library(base)?)?
+    let detail = cost_report(move meter)
+    if !json { return claim_text(a.claim,detail) }
     let m = a.request.manifest
     std.json.encode(ViewClaimReport { claim: a.claim.clone(), inputs: m.inputs.clone(), result: m.result.clone(),
-        domain: m.domain.clone(), limit: m.limit.clone(), condition: m.condition.clone(), function: m.function.clone() })
+        domain: m.domain.clone(), limit: m.limit.clone(), condition: m.condition.clone(), function: m.function.clone(),
+        costs: move detail })
 }

@@ -131,17 +131,29 @@ fn obligations(p: Program, t: Trace) -> Goals needs { std.sys.Fs } fails { Probl
 
 /// The consumer supplies any generated definitions (currently `visit`).
 /// Only proofs for the remaining theorem slots may come from the file.
-fn attached(goal: Goals, t: Trace, text: str, template: bool, path: str = "attachment") -> Vec<oath.core.Terms> fails { Problem } {
+fn Meter.attached(mut meter: Meter, goal: Goals, t: Trace, text: str, template: bool, path: str = "attachment",
+                  phase: str = "attachment") -> Vec<oath.core.Terms> fails { Problem } {
     let start = t.base_size() + (if t.scan is .Some { 1u64 } else { 0u64 })
     let notation = if t.compact() { oath.proof.Notation.Machine } else { oath.proof.Notation.Standalone }
-    let roles: Vec<str> = if goal.general is .Some { ["all_widths","entry","live"] } else { ["entry","live"] }
-    match (try oath.proof.attachment(goal.spec,start,text,template,notation,roles)) {
-        .Ok(proofs) => proofs
+    // Auxiliary theorems retain their explicit signatures. Only the two
+    // final, subject-labelled slots have short names in a contract.
+    let roles: Vec<str> = []
+    if goal.step is .Some { roles.push("progress") }
+    if goal.general is .Some { roles.push("all_widths") }
+    roles.append_move(["entry","live"])
+    let options = oath.proof.ElabOptions { costs: meter.enabled }
+    match (try oath.proof.elaborate_attachment(goal.spec,start,text,template,notation,roles,options)) {
+        .Ok(result) => {
+            if meter.enabled { meter.record(phase,oath.proof.ModuleCost.single(move result.profile,phase)) }
+            move result.proofs
+        }
         .Err(d) => { d.file = path.clone(); fail source_problem(d) }
     }
 }
 
-fn generate(p: Program, limit: u64, attachment: Option<str> = .None) -> Evidence needs { std.sys.Fs } fails { Problem } {
+fn Meter.generate(mut meter: Meter, p: Program, limit: u64, attachment: Option<str>) -> Evidence
+    needs { std.sys.Fs } fails { Problem }
+{
     let t = trace(p)?
     t.contract_mode()?
     if attachment is .None {
@@ -161,7 +173,7 @@ fn generate(p: Program, limit: u64, attachment: Option<str> = .None) -> Evidence
         let bytes = std.sys.Fs.read_regular_bounded(path,oath.proof.MAX_BYTES)
             ?? fail Problem { why: "cannot read attachment at $path (maximum ${oath.proof.MAX_BYTES} bytes)" }
         let text = std.bytes.to_str(bytes.view_of()) ?? fail Problem { why: "expected a UTF-8 proof attachment" }
-        proofs.append_move(attached(goal,t,text,false,path)?)
+        proofs.append_move(meter.attached(goal,t,text,false,path)?)
     } else {
         produce(goal,t,mut proofs,limit)?
     }

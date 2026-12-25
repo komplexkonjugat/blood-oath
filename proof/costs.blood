@@ -1,0 +1,201 @@
+/// Optional accounting outside the trusted checker. These records are
+/// invocation-local. They are never inputs to a judgment or a frame.
+namespace oath.proof
+
+@derive(Copy)
+pub struct ElabOptions { costs: bool = false }
+
+@derive(std.Json)
+pub struct Work {
+    fuel: u64 = 0
+    synthesis_fuel: u64 = 0
+    conversion_fuel: u64 = 0
+    traversal_fuel: u64 = 0
+    nodes: u64 = 0
+    peak_nodes: u64 = 0
+    fuel_remaining: u64 = oath.core.MODULE_FUEL
+    nodes_remaining: u64 = oath.core.MAX_MODULE_NODES
+    arena_nodes_remaining: u64 = oath.core.MAX_NODES
+}
+
+@derive(std.Json)
+pub struct DeclarationCost {
+    index: u64
+    name: str
+    statement_nodes: u64
+    definition_nodes: u64
+    proof_nodes: u64
+    work: Work
+}
+
+@derive(std.Json)
+pub struct ModuleCost {
+    index: u64 = 0
+    name: str = ""
+    // Imported tables charged to an elaboration without elaborating them.
+    reserved_nodes: u64 = 0
+    work: Work = Work {}
+    declarations: Vec<DeclarationCost> = []
+}
+
+@derive(std.Json)
+pub struct CostPass {
+    phase: str = ""
+    work: Work = Work { fuel_remaining: oath.core.GRAPH_FUEL, nodes_remaining: oath.core.GRAPH_NODES }
+    modules: Vec<ModuleCost> = []
+}
+
+@derive(std.Json)
+pub struct Costs {
+    checking: CostPass
+    elaboration: Vec<CostPass> = []
+}
+
+fn Work.include(mut w: Work, part: Work) {
+    w.fuel += part.fuel
+    w.synthesis_fuel += part.synthesis_fuel
+    w.conversion_fuel += part.conversion_fuel
+    w.traversal_fuel += part.traversal_fuel
+    w.nodes += part.nodes
+    w.peak_nodes = std.num.max(w.peak_nodes,part.peak_nodes)
+    w.fuel_remaining -= part.fuel
+    w.nodes_remaining -= part.nodes
+    w.arena_nodes_remaining = oath.core.MAX_NODES-w.peak_nodes
+}
+
+fn module_budget(fuel: u64, nodes: u64, reserved: u64 = 0) -> ModuleCost {
+    let w = Work { fuel_remaining: std.num.min(fuel,oath.core.MODULE_FUEL),
+                   nodes_remaining: std.num.min(nodes,oath.core.MAX_MODULE_NODES)-reserved, nodes: reserved }
+    ModuleCost { work: w, reserved_nodes: reserved }
+}
+
+fn CostPass.add(mut p: CostPass, name: str, move part: ModuleCost) {
+    p.work.include(part.work)
+    part.index = p.modules.len()
+    part.name = name.clone()
+    p.modules.push(move part)
+}
+
+pub fn ModuleCost.single(move m: ModuleCost, phase: str) -> CostPass {
+    CostPass { phase: phase.clone(), work: m.work.clone(), modules: [move m] }
+}
+
+@derive(Copy)
+struct Snapshot { fuel: u64, synthesis: u64, traversal: u64, peak: u64 }
+
+// Only reset the high-water mark, never the charged work or live prefix.
+// Restore the cumulative peak after recording the declaration's own peak.
+fn begin_cost(mut k: oath.core.Kernel, traversal: u64) -> Snapshot {
+    let before = Snapshot { fuel: k.fuel, synthesis: k.synthesis, traversal, peak: k.peak_nodes }
+    k.peak_nodes = 0
+    before
+}
+
+fn ModuleCost.record(mut m: ModuleCost, mut k: oath.core.Kernel, before: Snapshot, traversal: u64,
+                     index: u64, d: oath.core.Declaration, proof_nodes: u64) {
+    let definition_nodes = if d.definition is .Some(body) { body.nodes.len() } else { 0u64 }
+    let statement_nodes = d.statement.nodes.len()
+    let nodes = statement_nodes+definition_nodes+proof_nodes
+    let fuel = before.fuel-k.fuel
+    let synthesis = k.synthesis-before.synthesis
+    let walk = traversal-before.traversal
+    let work = Work {
+        fuel, synthesis_fuel: synthesis, conversion_fuel: fuel-synthesis-walk, traversal_fuel: walk,
+        nodes, peak_nodes: k.peak_nodes, fuel_remaining: k.fuel, nodes_remaining: m.work.nodes_remaining-nodes,
+        arena_nodes_remaining: oath.core.MAX_NODES-k.peak_nodes
+    }
+    k.peak_nodes = std.num.max(before.peak,k.peak_nodes)
+    m.work.include(work)
+    m.declarations.push(DeclarationCost { index, name: d.name.clone(), statement_nodes, definition_nodes, proof_nodes, work })
+}
+
+// Run only after the ordinary whole-module or whole-graph check. Singleton
+// segments allow sampling between declarations while retaining one kernel,
+// the same local DFS relocation and both cumulative resource ceilings.
+priv fn observe(graph: Vec<oath.core.Segment>, dag: bool) -> CostPass fails { oath.core.Refusal } {
+    let p = CostPass { phase: "check" }
+    if !dag { p.work = Work {} }
+    let k = oath.core.Kernel { sig: oath.core.signature() }
+    let scopes: Vec<oath.core.Scope> = []
+    let starts: Vec<u64> = [0]
+    let slot = 0u64
+    for part in graph {
+        if dag {
+            let scope = oath.core.import_scope(scopes,part.deps)?
+            starts.push(slot+part.spec.entries.len())
+            let slots: Vec<u32> = []
+            for v in scope.order {
+                for j in starts[v]..starts[v+1] { slots.push(j.to_u32()) }
+            }
+            k.relocation = .Some(move slots)
+            scopes.push(move scope)
+        }
+        let m = module_budget(p.work.fuel_remaining,p.work.nodes_remaining)
+        k.fuel = m.work.fuel_remaining
+        let room = m.work.nodes_remaining
+        let next = 0u64
+        for i in 0..part.spec.entries.len() {
+            let d = part.spec.entries[i]
+            let proofs: Vec<oath.core.Terms> = []
+            let size = 0u64
+            if d.definition is .None {
+                if next >= part.proofs.len() { fail oath.core.Refusal.Malformed }
+                size = part.proofs[next].nodes.len()
+                proofs.push(part.proofs[next].clone())
+                next += 1
+            }
+            let before = begin_cost(mut k,0)
+            k.segment(oath.core.Module { entries: [d.clone()] },proofs,mut slot,mut room)?
+            m.record(mut k,before,0,i,d,size)
+        }
+        if next != part.proofs.len() || room != m.work.nodes_remaining { fail oath.core.Refusal.Malformed }
+        p.add("",move m)
+    }
+    p
+}
+
+pub fn graph_costs(graph: Vec<oath.core.Segment>, checked: oath.core.GraphUsage) -> CostPass fails { Diagnostic } {
+    let bad = problem(Position {},"costs","graph measurements disagree with core replay")
+    let p = observe(graph,true) ?? fail bad
+    let declarations = 0u64
+    for m in p.modules { declarations += m.declarations.len() }
+    let w = p.work
+    if declarations != checked.declarations || w.nodes != checked.nodes || w.fuel != checked.fuel ||
+       w.conversion_fuel != checked.conversion_fuel || w.peak_nodes != checked.peak_nodes { fail bad }
+    p
+}
+
+pub fn module_costs(m: oath.core.Module, proofs: Vec<oath.core.Terms>, checked: oath.core.Usage)
+    -> CostPass fails { Diagnostic }
+{
+    let bad = problem(Position {},"costs","module measurements disagree with core replay")
+    let p = observe([oath.core.Segment { spec: m.clone(), proofs: proofs.clone() }],false) ?? fail bad
+    if p.work.fuel != checked.fuel || p.work.peak_nodes != checked.peak_nodes { fail bad }
+    p
+}
+
+priv fn Work.line(w: Work) -> str {
+    let breakdown = "${w.conversion_fuel} conversion, ${w.synthesis_fuel} synthesis, ${w.traversal_fuel} traversal"
+    let headroom = "${w.fuel_remaining} fuel, ${w.nodes_remaining} nodes, ${w.arena_nodes_remaining} arena"
+    "${w.fuel} fuel ($breakdown), ${w.nodes} nodes, ${w.peak_nodes} peak; remaining $headroom"
+}
+
+priv fn CostPass.lines(p: CostPass, mut lines: Vec<str>) {
+    lines.push("  costs ${p.phase}: ${p.work.line()}")
+    for m in p.modules {
+        let name = if m.name == "" { "" } else { " ${m.name}" }
+        let reserved = if m.reserved_nodes == 0 { "" } else { " (${m.reserved_nodes} supplied)" }
+        lines.push("    module ${m.index}$name: ${m.work.line()}$reserved")
+        for d in m.declarations {
+            let sizes = "${d.statement_nodes} statement, ${d.definition_nodes} definition, ${d.proof_nodes} proof"
+            lines.push("      ${m.index}.${d.index} ${d.name}: ${d.work.line()} ($sizes)")
+        }
+    }
+}
+
+pub fn Costs.render(c: Costs) -> str {
+    let lines: Vec<str> = []
+    c.checking.lines(mut lines)
+    for p in c.elaboration { p.lines(mut lines) }
+    "${std.text.join(lines,"\n")}\n"
+}
