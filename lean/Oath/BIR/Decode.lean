@@ -116,7 +116,7 @@ def literal : Read (Ty × Nat) := do
     let t ← scalar
     let v ← uint (2^t.bits-1)
     -- This profile uses unary small constants in the bridge.
-    guard (v ≤ 63)
+    guard (v ≤ 64)
     return (t,v)
   | _ => failure
 
@@ -138,22 +138,37 @@ def instrChange : Instr → Option (Nat × Bool)
   | .copy _ (.slot i) true => some (i,false)
   | _ => none
 
-def operation (l : Layout) : Read Instr := do
-  let own ← opt do
-    let tag ← byte
-    guard (tag = 1 ∨ tag = 2) -- Take or Copy from an unprojected Root
-    let d ← uint
-    expect 0
+-- Solved frames require an ownership operation for every Copy, LoadPlace
+-- and TakeSlot. Check both endpoints against the instruction below.
+def transfer : Read (Nat × Loc × Bool) := do
+  let tag ← byte
+  let d ← uint
+  match tag with
+  | 1 | 2 =>
+    expect 0 -- Root
     let s ← uint
-    expect 0
-    return (d,s,tag == 1)
+    expect 0 -- no projections
+    return (d,.slot s,tag == 1)
+  | 3 =>
+    expect 0 -- CopyReg with Inspect on a plain register
+    return (d,.reg (← uint),false)
+  | _ => failure
+
+def operation (l : Layout) : Read Instr := do
+  let own ← opt transfer
   let site ← opt uint
   let code ← byte
+  if code = 3 then
+    let d ← uint
+    let s ← uint
+    guard (own = some (d,.reg s,false))
+    guard (l.regs[d]?.isSome ∧ l.regs[d]? = l.regs[s]?)
+    return .copy (.reg d) (.reg s) false
   if code = 34 ∨ code = 37 then
     let d ← uint
     let s ← uint
     if code = 34 then expect 0
-    guard (own = some (d,s,code == 37))
+    guard (own = some (d,.slot s,code == 37))
     guard (l.regs[d]?.isSome ∧ l.regs[d]? = l.slots[s]?)
     return .copy (.reg d) (.slot s) (code == 37)
   guard own.isNone
@@ -163,11 +178,6 @@ def operation (l : Layout) : Read Instr := do
     let (t,v) ← literal
     guard (l.regs[d]? = some t)
     return .const d t v
-  | 3 =>
-    let d ← uint
-    let s ← uint
-    guard (l.regs[d]?.isSome ∧ l.regs[d]? = l.regs[s]?)
-    return .copy (.reg d) (.reg s) false
   | 5 =>
     let d ← uint
     let t ← index l.types
@@ -252,7 +262,8 @@ def update (live : List Loc) (op : Instr) : Option (List Loc) := do
   match op with
   | .copy d s take =>
     guard (s ∈ live)
-    return d :: (if take then live.erase s else live)
+    -- Overwriting a slot cannot leave a second copy live after a take.
+    return (if take then live.erase s else live).insert d
   | .extend d x .. =>
     guard (.reg x ∈ live)
     return .reg d :: live
@@ -307,6 +318,7 @@ def functionBody (types : List Ty) : Read Program := do
     guard (t.width ≥ 8)
     expect 0
     return (name,t)
+  guard ((args.map fun a => a.2.width).sum ≤ 64)
   let result ← index types
   guard (result.width ≥ 8)
   guard ((← uint) = ns)

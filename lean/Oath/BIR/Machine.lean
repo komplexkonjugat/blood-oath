@@ -138,8 +138,28 @@ inductive Finishes (δ : Frame Nat → Move) : Frame Nat → Outcome → Prop wh
   | stop : δ s = .stop o → Finishes δ s o
   | more : δ s = .more t → Finishes δ t o → Finishes δ s o
 
+inductive Reaches (δ : Frame Nat → Move) (s : Frame Nat) : Frame Nat → Prop where
+  | start : Reaches δ s s
+  | more : Reaches δ s t → δ t = .more u → Reaches δ s u
+
 def Diverges (δ : Frame Nat → Move) (s : Frame Nat) :=
   ∃ path : Nat → Frame Nat, path 0 = s ∧ ∀ n, δ (path n) = .more (path (n+1))
+
+/-- From any reachable frame an execution either produces the specified
+    result immediately or advances with a finite derivation of that result.
+    In particular, a normal or denied run cannot get stuck in the middle. -/
+theorem Finishes.progress (h : Finishes δ s o) (path : Reaches δ s t) :
+    δ t = .stop o ∨ ∃ u, δ t = .more u ∧ Finishes δ u o := by
+  have tail : Finishes δ t o := by
+    induction path with
+    | start => exact h
+    | more _ e ih =>
+      cases ih with
+      | stop a => rw [e] at a; contradiction
+      | more b g => rw [e] at b; cases b; exact g
+  cases tail with
+  | stop e => exact .inl e
+  | more e g => exact .inr ⟨_,e,g⟩
 
 theorem Finishes.deterministic (h : Finishes δ s a) (g : Finishes δ s b) : a = b := by
   induction h with
@@ -164,5 +184,25 @@ theorem Finishes.terminates (h : Finishes δ s a) : ¬ Diverges δ s := by
 
 def Executes (p : Program) (mode : Mode) (x : Nat → Nat) (o : Outcome) :=
   Finishes (step p mode 0) (start p x) o
+
+-- A bounded observer for concrete checks. Exhausting it produces no
+-- evidence. The execution relation and the simulation use no step bound.
+def runSteps (p : Program) (mode : Mode) (depth : Nat) :
+    Nat → Frame Nat → Option Outcome
+  | 0, _ => none
+  | n+1, s =>
+    match step p mode depth s with
+    | .stop o => some o
+    | .more t => runSteps p mode depth n t
+
+theorem runSteps_sound (h : runSteps p mode depth n s = some o) :
+    Finishes (step p mode depth) s o := by
+  induction n generalizing s with
+  | zero => contradiction
+  | succ n ih =>
+    rw [runSteps] at h
+    split at h
+    · cases h; exact .stop ‹_›
+    · exact .more ‹_› (ih h)
 
 end Oath.BIR
