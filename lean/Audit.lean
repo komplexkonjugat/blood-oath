@@ -42,6 +42,9 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.Segments.validAfter
 #print axioms Oath.Segments.chain
 #print axioms Oath.Segments.resume
+#print axioms Oath.Segments.table_stack
+#print axioms Oath.Segments.extend_bindings
+#print axioms Oath.Segments.chainBindings
 #print axioms Oath.Segments.theoremStep
 #print axioms Oath.Segments.closeModule
 #print axioms Oath.Term.reloc_rename

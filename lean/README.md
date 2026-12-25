@@ -58,8 +58,8 @@ compiler-specific `proofs/LINKED.sha256` manifest.
 
 The full local run compared **1,634** pairs (1,263 standalone, 371 graph),
 including 13 false mathematical claims with matching digests and repaired
-evidence for damaged imports. The audit covered **3,473** declarations
-in the imported Oath modules, with **120** named formal results, **32**
+evidence for damaged imports. The audit covered **3,536** declarations
+in the imported Oath modules, with **123** named formal results, **32**
 reports for literal certificate replay and **12** for scalar BIR.
 Lean reported only `propext`, `Classical.choice` and `Quot.sound` as axioms.
 The Oath modules themselves contain no axiom declaration.
@@ -176,7 +176,8 @@ audit. To repeat just this part after `lake build`:
 
 ```sh
 export OATH_PROOFS=/path/to/blood-oath/proofs
-lake env lean -DwarningAsError=true -s 131072 -j 1 -M 8192 KernelReplay.lean
+lake env lean -DwarningAsError=true -s 131072 -j 1 -M 8192 \
+  -o .lake/build/lib/lean/KernelReplay.olean KernelReplay.lean
 ```
 
 An earlier unsegmented reduction of the u8 pair exceeded 8 GiB. [Segments](Oath/Segments.lean)
@@ -192,12 +193,24 @@ steps uses `native_decide`. The declaration boundaries and fuel values
 are checked claims in the proof
 script. If the corpus changes, examine the change before updating them.
 
-`remaining` shares the first 125 declarations, then checks the two
-attached theorems. To limit peak memory, `Segments.theoremStep` separates
-expansion of the entry statement and proof from `declare`. The kernel
-checks that both reified terms agree with their original tables and that
-the declaration succeeds with the stated fuel. The same declaration tick
-and aggregate bounds apply. The proof leaves 1,784,292 of 2,000,000 ticks.
+`remaining` shares the first 125 declarations, then checks the entry and
+admission theorems. Expanding the 574-node entry proof with `Array.push`
+can retain every array prefix during kernel reduction. `Segments.table_stack`
+proves that a stack of expanded terms gives exactly the same result for
+every input, including a forward reference in an unused node or an oversized
+table. `Segments.extend_bindings` proves that building the prefix in slot
+order gives the same environment, including opaque witnesses. `chainBindings`
+then resumes the original checker with that prefix and the exact fuel left.
+
+For the largest declarations in `remaining`, `midpoint`, `first` and the
+relocated `double` graph, `Segments.theoremStep` lets the kernel check each
+reified statement and proof against its table in separate reductions before
+running `declare`. The declaration tick, aggregate bounds and checker are
+unchanged. The `remaining` proof leaves 1,784,292 of 2,000,000 ticks.
+With Lean 4.37.1 on Linux and the flags above, `/usr/bin/time -v` measured
+3,549,132 KiB peak RSS for `KernelReplay.lean` (previously 7,816,776 KiB)
+and 2,784,956 KiB for the separate `ScalarReplay.lean` process. Both also
+passed a local run with `-M 4096`. CI keeps the 8 GiB limit for both.
 
 The [small reversed diamond](Oath/Examples.lean) reduces by `decide +kernel`.
 It checks the imported map `[0,2,1]`, a valid derivation, and refusals for
@@ -338,7 +351,7 @@ universal theorems.
 The Linux release of Lean 4.37.1 includes `leanexport` and the Rust
 checker [nanoda](https://github.com/ammkrn/nanoda_lib) 0.4.31. CI pins
 both binaries by SHA-256 inside the pinned toolchain. `--external` runs
-[External.lean](External.lean) after a clean build. It exports the 120
+[External.lean](External.lean) after a clean build. It exports the 123
 theorems named in `Audit.lean` and, with a proof directory, the 32 from
 `KernelReplay.lean` and 12 from `ScalarReplay.lean`. The export includes
 their types, proof bodies and transitive dependencies, including those
@@ -348,8 +361,8 @@ environment.
 The driver requires nanoda to find every named theorem. It first removes
 `Classical.choice` from the allowlist and checks for rejection, then permits
 exactly the three axioms above and requires successful checking. The full
-run checked **164 theorems** and their dependencies (5,775 declarations).
-Without the corpus it checked 120 theorems and their dependencies (5,423
+run checked **167 theorems** and their dependencies (5,839 declarations).
+Without the corpus it checked 123 theorems and their dependencies (5,459
 declarations). This cross-check still depends on the exporter identifying
 the right terms and on the checking binaries. It adds no dependencies to
 the standalone replayer.

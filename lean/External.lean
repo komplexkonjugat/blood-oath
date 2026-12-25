@@ -53,7 +53,7 @@ private def check (modules names : Array String) : IO Unit := IO.FS.withTempDir 
 
 def main (args : List String) : IO Unit := do
   let names ← roots "Audit.lean"
-  unless names.size >= 120 &&
+  unless names.size >= 123 &&
       ["Oath.action_replace","Oath.action_up","Oath.Red.betaMany","Oath.Ty.appMany",
        "Oath.checkModule_sound","Oath.consistency","Oath.module_consistency",
        "Oath.extension_consistency","Oath.checkModule_prefixes","Oath.Red.opaqueSlot",
@@ -65,6 +65,7 @@ def main (args : List String) : IO Unit := do
        "Oath.checkGraph_zero","Oath.checkGraph_prefixes","Oath.checkGraph_binding","Oath.checkGraph_opaque",
        "Oath.Examples.diamond_derivable","Oath.Examples.diamond_sibling",
        "Oath.Examples.diamond_dependency","Oath.Examples.diamond_reordered",
+       "Oath.Segments.table_stack","Oath.Segments.extend_bindings","Oath.Segments.chainBindings",
        "Oath.Segments.theoremStep","Oath.Model.sound","Oath.BIR.denied_iff",
        "Oath.BIR.Finishes.progress","Oath.BIR.Finishes.deterministic","Oath.BIR.Finishes.terminates",
        "Oath.BIR.runSteps_sound","Oath.BIR.Contract.refuse_denied",
