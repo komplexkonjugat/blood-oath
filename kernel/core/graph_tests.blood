@@ -1,0 +1,122 @@
+namespace oath.core
+
+priv fn leaf(name: str, ty: Node, value: Node, deps: Vec<u64> = []) -> Segment {
+    let d = Declaration { name: name.clone(), statement: Terms { nodes: [ty] } }
+    Segment { deps: deps.clone(), spec: Module { entries: [d] }, proofs: [Terms { nodes: [value] }] }
+}
+
+/// A exports Nat as a transparent type. B and C each call their own
+/// theorem `token`, at distinct types. D sees A,B,C; E sees A,C,B.
+priv fn diamonds() -> Vec<Segment> {
+    let a = leaf("T",.Universe(0),.Const(.Nat))
+    a.spec.entries[0].definition = .Some(a.proofs[0].clone())
+    a.proofs.truncate(0)
+    let b = leaf("token",.Global(0),.Const(.Zero),[0])
+    let c = leaf("token",.Const(.Bool),.Const(.True),[0])
+    let d = leaf("left",.Global(0),.Global(1),[1,2])
+    let e = leaf("right",.Global(0),.Global(2),[2,1])
+    // Both the reference to C and the citation of E's own first theorem
+    // must move. The latter skips D entirely.
+    e.spec.entries.push(Declaration { name: "flag", statement: Terms { nodes: [.Const(.Bool)] },
+                                      definition: .Some(Terms { nodes: [.Global(1)] }) })
+    e.spec.entries.push(Declaration { name: "again", statement: Terms { nodes: [.Global(0)] } })
+    e.proofs.push(Terms { nodes: [.Global(3)] })
+    let root = leaf("final",.Global(0),.Global(6),[3,4])
+    [a,b,c,d,e,root]
+}
+
+test "graph relocation handles a reversed diamond and preserves opacity" {
+    let g = diamonds()
+    let cost = check_graph(g)?
+    assert cost.declarations == 8 && cost.nodes == 16 && cost.peak_nodes <= MAX_NODES
+    assert cost.conversion_fuel > 0 && cost.conversion_fuel < cost.fuel
+    assert check_graph(g,cost.fuel)?.fuel == cost.fuel
+    assert (try check_graph(g,cost.fuel-1)) is .Err(Rejection { slot: 7, reason: .Limit })
+    assert (try check_graph(g,GRAPH_FUEL+1)) is .Err(Rejection { reason: .Limit })
+    let reversed = g.clone()
+    reversed[4].deps = [1,2]
+    assert (try check_graph(reversed)) is .Err(Rejection { slot: 4, reason: .TypeMismatch })
+    g[0].spec.entries[0].definition = .None
+    g[0].proofs = [Terms { nodes: [.Const(.Nat)] }]
+    assert (try check_graph(g)) is .Err(Rejection { slot: 1, reason: .TypeMismatch })
+}
+
+test "even unused graph nodes cannot cite a sibling, self or future slot" {
+    for slot in [1u32,2,3,std.u32.MAX] {
+        let g = diamonds()
+        // C can see only A. Physical address 1 holds the checked B.
+        g[2].proofs[0].nodes = [.Global(slot),.Const(.True)]
+        assert (try check_graph(g)) is .Err(Rejection { slot: 2, reason: .Unbound })
+        g[2].spec.entries[0].definition = .Some(g[2].proofs[0].clone())
+        g[2].proofs.truncate(0)
+        assert (try check_graph(g)) is .Err(Rejection { slot: 2, reason: .Unbound })
+        g[2].spec.entries[0].definition = .Some(Terms { nodes: [.Const(.True)] })
+        g[2].spec.entries[0].statement.nodes = [.Global(slot),.Const(.Bool)]
+        assert (try check_graph(g)) is .Err(Rejection { slot: 2, reason: .Unbound })
+    }
+}
+
+test "a graph is precisely the canonical postorder of one nonempty root" {
+    assert (try check_graph([])) is .Err(_)
+    let duplicate = diamonds()
+    duplicate[2].spec = duplicate[1].spec.clone()
+    duplicate[2].proofs = [Terms { nodes: [.Const(.Nat),.Const(.Zero)] }]
+    assert (try check_graph(duplicate)) is .Err(Rejection { slot: 2, reason: .Malformed })
+    let dead = diamonds()
+    dead[5].deps = [3]
+    assert (try check_graph(dead)) is .Err(Rejection { reason: .Malformed })
+    // A topological order other than canonical DFS is refused too.
+    dead[5].deps = [4,3]
+    assert (try check_graph(dead)) is .Err(Rejection { reason: .Malformed })
+    for edge in [0u64,1,2,std.u64.MAX] {
+        let g = diamonds()
+        g[1].deps.push(edge)
+        assert (try check_graph(g)) is .Err(Rejection { reason: .Malformed })
+    }
+    let g = diamonds()
+    g[4].spec.entries[1].name = "right"
+    assert (try check_graph(g)) is .Err(Rejection { reason: .Malformed })
+    g[4].spec.entries.truncate(0)
+    assert (try check_graph(g)) is .Err(Rejection { reason: .Malformed })
+    let shift = diamonds()
+    shift[2].proofs.push(shift[3].proofs[0].clone())
+    shift[3].proofs.truncate(0)
+    assert (try check_graph(shift)) is .Err(Rejection { reason: .Malformed })
+}
+
+test "graph width, longest dependency path and direct edge counts are bounded separately" {
+    let g: Vec<Segment> = []
+    for i in 0..GRAPH_DEPTH {
+        g.push(leaf("n$i",.Const(.Nat),.Const(.Zero),if i == 0 { [] } else { [i-1] }))
+    }
+    let _ = check_graph(g)?
+    g.push(leaf("deep",.Const(.Nat),.Const(.Zero),[0,GRAPH_DEPTH-1]))
+    assert (try check_graph(g)) is .Err(Rejection { reason: .Limit })
+    g.truncate(0)
+    // 31 edges from the root, plus 8+...+1 and 7*8+5 = 97.
+    for i in 0..GRAPH_MODULES-1 {
+        let deps: Vec<u64> = []
+        let n = if i < 16 { std.num.min(i,8u64) } else if i == 16 { 5u64 } else { 0u64 }
+        for j in 0..n { deps.push(j) }
+        g.push(leaf("n$i",.Const(.Nat),.Const(.Zero),deps))
+    }
+    g.push(leaf("root",.Const(.Nat),.Const(.Zero),[i for i in 0..GRAPH_MODULES-1]))
+    assert check_graph(g)?.declarations == GRAPH_MODULES
+    g[16].deps.push(5)
+    assert (try check_graph(g)) is .Err(Rejection { reason: .Limit })
+    g[16].deps.truncate(4)
+    g.push(leaf("extra",.Const(.Nat),.Const(.Zero),[GRAPH_MODULES-1]))
+    assert (try check_graph(g)) is .Err(Rejection { reason: .Limit })
+}
+
+test "graph terms keep the strict depth bound" {
+    let g: Vec<Segment> = [leaf("n",.Const(.Nat),.Const(.Zero))]
+    for i in [127u32,128] {
+        g[0].proofs[0].nodes = [.Var(i),.Const(.Zero)]
+        if i == 127 { let _ = check_graph(g)? }
+        else { assert (try check_graph(g)) is .Err(Rejection { reason: .Unbound }) }
+    }
+    let k = Kernel { sig: signature(), fuel: 2 }
+    k.tick(127)?
+    assert (try k.tick(128)) is .Err(.Limit)
+}

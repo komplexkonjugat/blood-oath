@@ -1,0 +1,87 @@
+/// Large boundary cases run in the native suite. Only raw core syntax
+/// enters the checker; no source parser or proof producer is involved.
+namespace integration
+
+priv fn naturals(i: u64) -> oath.core.Segment {
+    oath.core.Segment { deps: if i == 0 { [] } else { [i-1] }, spec: oath.core.Module {} }
+}
+
+priv fn law(mut p: oath.core.Segment, move proof: oath.core.Terms) {
+    let ty = oath.core.Terms { nodes: [.Const(.Nat)] }
+    p.spec.entries.push(oath.core.Declaration { name: "n${p.proofs.len()}", statement: ty })
+    p.proofs.push(move proof)
+}
+
+test "graph serialized nodes and declarations reach their independent aggregate limits" {
+    let g: Vec<oath.core.Segment> = []
+    for i in 0..9 {
+        let p = naturals(i)
+        let n = if i < 8 { 480u64 } else { 256u64 }
+        for _j in 0..n { law(mut p, oath.core.Terms { nodes: Vec.filled(63,oath.core.Node.Const(.Zero)) }) }
+        g.push(move p)
+    }
+    let exact = oath.core.check_graph(g)?
+    assert exact.declarations == 4096 && exact.nodes == 262144
+    g[8].proofs[255].nodes.push(.Const(.Zero))
+    assert (try oath.core.check_graph(g)) is .Err(oath.core.Rejection { slot: 4095, reason: .Limit })
+    g[8].proofs[255].nodes.truncate(1)
+    law(mut g[8], oath.core.Terms { nodes: [.Const(.Zero)] })
+    assert (try oath.core.check_graph(g)) is .Err(oath.core.Rejection { slot: 3840, reason: .Limit })
+}
+
+priv fn definitions(i: u64, size: u64) -> oath.core.Segment {
+    let p = naturals(i)
+    let left = size
+    while left > 0 {
+        let n = std.num.min(left,8192u64)
+        let body = oath.core.Terms { nodes: Vec.filled(n-1,oath.core.Node.Const(.Zero)) }
+        let ty = oath.core.Terms { nodes: [.Const(.Nat)] }
+        p.spec.entries.push(oath.core.Declaration { name: "v${p.spec.entries.len()}", statement: ty, definition: .Some(body) })
+        left -= n
+    }
+    p
+}
+
+test "graph retains one shared arena across transparent prefixes" {
+    let base = oath.core.check_graph([definitions(0,2)])?.peak_nodes-2
+    let g: Vec<oath.core.Segment> = [definitions(0,32768),definitions(1,32768-base)]
+    assert oath.core.check_graph(g)?.peak_nodes == 65536
+    g[1] = definitions(1,32769-base)
+    assert (try oath.core.check_graph(g)) is .Err(oath.core.Rejection { reason: .Limit })
+}
+
+// Each level applies (λx y. x) to the same subterm twice. Synthesis
+// checks both occurrences. Depth zero costs five ticks. At positive
+// depth the inner applications share the type node; cost = 18 * 2^d - 12.
+priv fn branching(depth: u64) -> oath.core.Terms {
+    let t = oath.core.Terms { nodes: [.Const(.Nat),.Var(1),.Lam { domain: 0, body: 1 },
+                                   .Lam { domain: 0, body: 2 },.Const(.Zero)] }
+    let x = 4u32
+    for _i in 0..depth { x = t.apply(3,[x,x]) }
+    t
+}
+
+priv fn expensive(i: u64, ones: u64, zeros: u64) -> oath.core.Segment {
+    let p = naturals(i)
+    for d in [16u64,15,13,12,9,2] { law(mut p,branching(d)) }
+    for _j in 0..ones { law(mut p,branching(1)) }
+    for _j in 0..zeros { law(mut p,branching(0)) }
+    p
+}
+
+test "graph fuel debits actual work at both the two and sixteen million boundaries" {
+    let g: Vec<oath.core.Segment> = []
+    for i in 0..8 { g.push(expensive(i,2,16)) }
+    assert oath.core.check_graph([g[0].clone()])?.fuel == 2000000
+    assert oath.core.check_graph(g)?.fuel == 16000000
+    let too_much = expensive(0,1,21)
+    assert (try oath.core.check_graph([too_much])) is .Err(oath.core.Rejection { reason: .Limit })
+    // Split the final allowance between two segments, leaving four
+    // ticks for the five-tick last proof. Earlier segments cannot lend
+    // additional fuel beyond the graph's balance.
+    g[7] = expensive(7,1,20)
+    let last = naturals(8)
+    law(mut last,branching(0))
+    g.push(move last)
+    assert (try oath.core.check_graph(g)) is .Err(oath.core.Rejection { slot: 195, reason: .Limit })
+}
