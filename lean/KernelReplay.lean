@@ -205,6 +205,53 @@ theorem unsigned_graph_refused :
     Graph.admissible unsignedForged = true ∧ checkGraph 2000000 unsignedForged = false :=
   by decide +kernel
 
+-- The linked frozen example includes the entire machine library, the
+-- specification, the private bounds and both consumer-selected roots.
+-- Reuse the bridge only after comparing its first 125 relocated declarations
+-- and proofs. These are reductions on the actual graph, including the two
+-- image-dependent labels; the source binding is checked separately in Blood.
+def frozenDouble : Graph := oathGraph% "double"
+def frozenTables : Tables := (Graph.statements frozenDouble, Graph.proofs frozenDouble)
+def frozenBlocks := Graph.layout frozenDouble
+
+theorem double125 : Through frozenTables 125 1852963 := slot125
+theorem double136 : Through frozenTables 136 1841735 := afterSlot double125
+theorem double140 : Through frozenTables 140 1832085 := afterSlot double136
+theorem double146 : Through frozenTables 146 1820786 := afterSlot double140
+theorem double155 : Through frozenTables 155 1809934 := afterSlot double146
+theorem double165 : Through frozenTables 165 1800816 := afterSlot double155
+theorem double179 : Through frozenTables 179 1787004 := afterSlot double165
+theorem double182 : Through frozenTables 182 1760736 := afterSlot double179
+theorem double183 : Through frozenTables 183 1756014 := afterSlot double182
+theorem double186 : Through frozenTables 186 1739165 := afterSlot double183
+theorem double194 : Through frozenTables 194 1726834 := afterSlot double186
+theorem double202 : Through frozenTables 202 1719877 := afterSlot double194
+theorem double204 : Through frozenTables 204 1719689 := afterSlot double202
+theorem double206 : Through frozenTables 206 1705242 := afterSlot double204
+theorem double207 : Through frozenTables 207 1678522 := afterSlot double206
+theorem double208 : Through frozenTables 208 1677297 := afterSlot double207
+theorem double210 : Through frozenTables 210 1666005 := afterSlot double208
+
+theorem double0 : ThroughBlocks frozenBlocks 0 2000000 := rfl
+theorem double1 : ThroughBlocks frozenBlocks 1 1719877 := double202
+theorem double2 : ThroughBlocks frozenBlocks 2 1719689 := double204
+theorem double3 : ThroughBlocks frozenBlocks 3 1677297 := double208
+theorem double4 : ThroughBlocks frozenBlocks 4 1666005 := double210
+
+theorem double_graph_run : remainingGraph .start frozenBlocks 2000000 = some 1666005 :=
+  (advance double0 to double1) <| (advance double1 to double2) <|
+    (advance double2 to double3) <| (advance double3 to double4) rfl
+
+theorem double_graph_checked : checkGraph 2000000 frozenDouble = true := by
+  have ok : Graph.admissible frozenDouble = true := by decide +kernel
+  have run := double_graph_run
+  unfold frozenBlocks at run
+  rw [checkGraph,ok,run]
+  rfl
+
+theorem double_graph_derivable : GraphDerivable frozenDouble :=
+  checkGraph_sound _ _ double_graph_checked
+
 #print axioms paths_checked
 #print axioms paths_derivable
 #print axioms flags_checked
@@ -232,6 +279,9 @@ theorem unsigned_graph_refused :
 #print axioms unsigned_graph_checked
 #print axioms unsigned_graph_derivable
 #print axioms unsigned_graph_refused
+#print axioms double_graph_run
+#print axioms double_graph_checked
+#print axioms double_graph_derivable
 
 open Lean in
 run_cmd
@@ -242,7 +292,8 @@ run_cmd
               ``midpoint_u32_checked, ``midpoint_u32_derivable,
               ``iteration_checked, ``iteration_derivable, ``scan_checked, ``scan_derivable,
               ``unsigned_edges, ``unsigned_graph_run, ``unsigned_graph_checked,
-              ``unsigned_graph_derivable, ``unsigned_graph_refused] do
+              ``unsigned_graph_derivable, ``unsigned_graph_refused,
+              ``double_graph_run, ``double_graph_checked, ``double_graph_derivable] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
         throwError "{thm} depends on forbidden axiom {ax}"
