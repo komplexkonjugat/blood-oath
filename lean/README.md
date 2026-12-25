@@ -54,7 +54,7 @@ unusable program search path. It checks 24 standalone and 13 graph
 pairs, repeats them at zero fuel and refuses requests over the budget.
 Only the optional last argument starts a separate Blood checker
 for each differential test. The [workflow](../.github/workflows/lean.yml)
-uses Blood 0.0.22 to generate the corpus, verifies the archive, compares
+uses Blood 0.0.23 to generate the 0.3.3 corpus, verifies the archive, compares
 the mathematical pairs to the [standalone](../integration/proofs.sha256)
 and [graph](../integration/graphs.sha256) pins and checks the
 compiler-specific `proofs/LINKED.sha256` manifest.
@@ -237,22 +237,26 @@ of intermediate results. The Lean kernel checks each by reduction:
 the supplied `equiv` graph. To reuse a prefix in a different artifact,
 both its statements (including definitions) and its proof stream must
 match. The [verification driver](Verify.lean) runs each replay unit in
-a fresh process with the flags above. Local peak resident sizes measured
-with GNU `time` on Linux x86-64:
+a fresh process with the flags above. In the [local 0.3.3 run](../docs/BENCHMARKS.md#reproduce-the-measurements),
+GNU `time` measured each `lake env lean` invocation. Together the 14 units
+took 602.50 seconds. Each stayed below 3.5 GiB (3,670,016 KiB) of peak RSS.
 
-| Unit | Peak RSS (KiB) |
-|---|---:|
-| `MachineReplay` | 3,092,244 |
-| `KernelReplay` | 2,955,936 |
-| `ScalarReplay` | 2,849,756 |
-| `LoopReplay` | 2,665,376 |
-| `LoopSemantics` | 2,232,544 |
-| `FaultReplay` | 2,501,744 |
-| `CallContract` | 3,477,684 |
-| `CallReplay` | 2,893,224 |
-| `PairReplay` | 3,050,016 |
-| `CallSemantics` | 2,727,384 |
-| `CallFaults` | 2,982,736 |
+| Unit | Elapsed (s) | Peak RSS (KiB) |
+|---|---:|---:|
+| `Replay` | 0.47 | 910,024 |
+| `ChunkReplay` | 0.46 | 907,652 |
+| `LinkReplay` | 0.39 | 904,708 |
+| `MachineReplay` | 94.60 | 3,092,380 |
+| `KernelReplay` | 77.74 | 2,960,192 |
+| `ScalarReplay` | 21.84 | 2,852,720 |
+| `LoopReplay` | 71.08 | 2,669,656 |
+| `LoopSemantics` | 7.28 | 2,234,800 |
+| `FaultReplay` | 41.56 | 2,515,300 |
+| `CallContract` | 64.16 | 3,496,460 |
+| `CallReplay` | 50.63 | 2,915,432 |
+| `PairReplay` | 79.80 | 3,046,304 |
+| `CallSemantics` | 18.01 | 2,731,496 |
+| `CallFaults` | 74.48 | 2,983,184 |
 
 The [small reversed diamond](Oath/Examples.lean) reduces by `decide +kernel`.
 It checks the imported map `[0,2,1]`, a valid derivation, and refusals for
@@ -586,12 +590,13 @@ includes their types, proof bodies and transitive dependencies, including those
 from Lean's library. The checker starts without the project's imported
 environment.
 
-The driver requires nanoda to find every named theorem. It first removes
-`Classical.choice` from the allowlist and checks for rejection, then permits
-exactly the three axioms above and requires successful checking. The full
-run checked **238 theorems** and their dependencies (7,482 declarations).
-Without the corpus it checked 160 theorems and their dependencies (6,291
-declarations). This cross-check still depends on the exporter identifying
+The driver requires nanoda to find every named theorem. In the
+[local 0.3.3 run](../docs/PROGRESS.md#tested), removing `Classical.choice`
+from the allowlist produced the required rejection. With only `propext`,
+`Classical.choice` and `Quot.sound` allowed, nanoda checked **238 theorems**
+and their dependencies (7,482 declarations). Without the corpus it checked
+160 theorems and their dependencies (6,291 declarations).
+This cross-check still depends on the exporter identifying
 the right terms and on the checking binaries. It adds no dependencies to
 the standalone replayer.
 
@@ -642,12 +647,14 @@ conversion mismatch with fuel left, and checks rejection by both CLIs.
 | `check_tests` | All 25 signatures, universes through explicit `U 31`, scope, self-application, capture, depth, gas and dependent projections. Blood's arena rollback and peak live nodes are specific to its implementation. |
 | `graph_tests`, [graph budget tests](../integration/graph_budget_tests.blood) | [Graph](Checks/Graph.lean): independent writer, repaired nested frames, reversed imports, sibling slots, cross-module witness shifts, indirect opaque `Nat` witnesses `0` and `1`, and graph resource limits. |
 
-The Blood 0.0.22 conversion test and its Lean counterpart agree on all
+The Blood 0.0.23 conversion test and its Lean counterpart agree on all
 1,833 draws. Their byte sequence has SHA-256
 `77647ecc4353f95f68d2d41bc91a711df1204e5da42f35f3021f86f7b9a2263a`.
-The 18 mathematical pairs match the 0.2.0 manifest byte for byte.
-The linked pairs carry new program identities in their `entry_` and
-`live_` labels. The same kernel reduction scripts check the new tables.
+The 18 mathematical pairs still match the 0.2.0 manifest byte for byte.
+All seven mathematical graphs match the [graph manifest](../integration/graphs.sha256).
+The eight BIR envelopes are byte-identical to those produced with Blood
+0.0.22. The linked pairs carry new program identities in their `entry_`,
+`live_` and `equiv_` labels. The same kernel reduction scripts check the new tables.
 
 The two midpoint modules each have 128 declarations with 83 proofs.
 Their measured Lean costs are 159,716 and 162,836 ticks respectively.

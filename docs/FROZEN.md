@@ -187,11 +187,11 @@ f=examples/frozen
 approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
 for name in bisect split; do
   target=("$f/$name.blood" "demo.$name")
-  policy=(--frozen "$f/$name.oath" --expect-claim "$approved")
-  blood-oath prove "${target[@]}" "${policy[@]}" --dump-obligations
-  blood-oath prove "${target[@]}" "${policy[@]}" --proof "$f/$name.proof" \
+  recursive_policy=(--frozen "$f/$name.oath" --expect-claim "$approved")
+  blood-oath prove "${target[@]}" "${recursive_policy[@]}" --dump-obligations
+  blood-oath prove "${target[@]}" "${recursive_policy[@]}" --proof "$f/$name.proof" \
     --budget 0 --out "build/$name.ogp" --emit-bir
-  blood-oath replay "${target[@]}" "build/$name.ogp" "${policy[@]}"
+  blood-oath replay "${target[@]}" "build/$name.ogp" "${recursive_policy[@]}"
 done
 compare=(equiv "$f/bisect.blood" demo.bisect "$f/split.blood" demo.split
          --frozen "$f/bisect.oath" --right-frozen "$f/split.oath" --expect-claim "$approved")
@@ -369,3 +369,10 @@ statement. Supply a fresh attachment to replace the stale cache entry.
 Changing only a private proof can preserve every statement and change
 the evidence ID. Changing the private lemmas can also change the OGS
 digest. Changing the compiler image requires fresh linked evidence.
+
+For example, the switch to Blood 0.0.23 preserves the approved doubling
+Claim above. The executable and its sealed library change, so the four
+Implementations and both ordered comparisons need new certificates.
+Reuse the reviewed `.proof` sources with the new executable, then replay
+the new `.ogp` pairs. An unchanged BIR digest alone cannot authorize an
+old certificate.

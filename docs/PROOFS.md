@@ -306,20 +306,19 @@ exclude the pair safely. The `live_` theorem uses the entry proof at
 `x ≥ 5` first; its witness is `(5,0)`.
 
 For a new function, save the template, replace each `?` with a derivation
-and pass the file to `--proof`. Three worked derivations
+and pass the file to `--proof`. Four worked derivations
 ([original](../examples/remaining.proof), [restricted](../examples/restricted.proof),
-[countdown](../examples/countdown.proof))
+[countdown](../examples/countdown.proof), [recede](../examples/recede.proof))
 already contain the bodies. Their `entry_KEY` and `live_KEY` placeholders
 stand for the two subject-specific names. Run this from the repository
-root to copy the names from your build and check all three proofs:
+root to copy the names from your build and check all four proofs:
 
 ```sh
 (
   set -eu
-  for stem in remaining restricted countdown; do
-    target=demo.remaining
+  for stem in remaining restricted countdown recede; do
+    target=demo.$stem
     if [ "$stem" = restricted ]; then target=restricted.remaining; fi
-    if [ "$stem" = countdown ]; then target=demo.countdown; fi
     src=examples/$stem.blood
     out=build/$stem
     blood-oath prove "$src" "$target" --dump-obligations > "$out.goals"
@@ -383,7 +382,9 @@ confirms the witness in Blood's evaluator. Keep the two files together for
 source replay. The `entry_` and `live_` labels each bind half the subject
 digest, which covers the compiler image. Regenerate the template after
 rebuilding or changing the program and review any statement changes before
-reusing a derivation.
+reusing a derivation. For the switch to Blood 0.0.23, use the commands
+above to instantiate `entry_KEY` and `live_KEY` again. The distribution
+already includes attachments with the labels for its bundled executable.
 
 ## Checking separate evidence
 
