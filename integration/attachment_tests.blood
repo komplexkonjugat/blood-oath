@@ -39,6 +39,18 @@ test "external derivations prove two compound domains and replay with no search"
         let cold = report(exe,dir,["replay",file.clone(),name.clone(),"$stem.ocp","--dump"],0)?
         let hit = report(exe,dir,["prove",file.clone(),name.clone(),"--cache","cache","--budget","0","--dump"],0)?
         assert hit.get("cached")?.as_bool() == .Some(true)
+        let out = "$stem-copy"
+        std.sys.Fs.make_dir_all("$dir/$out.bir")?
+        let refused = report(exe,dir,["prove",file.clone(),name.clone(),"--cache","cache","--budget","0",
+            "--out","$out.ocp","--emit-bir"],2)?
+        assert refused.get("verdict")?.as_str() == .Some("UNKNOWN")
+        assert !std.sys.Fs.exists("$dir/$out.ocp")? && !std.sys.Fs.exists("$dir/$out.ocs")?
+        std.sys.Fs.remove_tree("$dir/$out.bir")?
+        let copy = report(exe,dir,["prove",file.clone(),name.clone(),"--cache","cache","--budget","0",
+            "--out","$out.ocp","--emit-bir"],0)?
+        assert copy.get("cached")?.as_bool() == .Some(true)
+        let bir = std.sys.Fs.read("$dir/$out.bir")?
+        assert copy.get("bir")?.as_str() == .Some(std.enc.hex_str(std.hash.blake3_derive_key("oath.bir.v1",bir.view_of())))
         for field in ["proof","goals","subject","verdict"] {
             assert fresh.get(field)? == cold.get(field)? && fresh.get(field)? == hit.get(field)?
         }
@@ -128,12 +140,15 @@ test "no automatic fallback, evidence substitution or ambiguous attachment modes
     assert changed.stdout.contains("does not match reconstructed statements")
     let good = std.sys.Fs.read_text("examples/remaining.blood")?
     std.sys.Fs.write_atomic("$dir/f.blood",good.replace("requires x","requires x > 60 && x"))?
-    let empty = invoke(exe,dir,["prove","f.blood","demo.remaining","--out","empty.ocp"],2)?
+    let empty = invoke(exe,dir,["prove","f.blood","demo.remaining","--out","empty.ocp","--emit-bir"],2)?
     assert empty.stdout.contains("UNKNOWN") && empty.stdout.contains("witness") && !std.sys.Fs.exists("$dir/empty.ocp")?
+    assert !std.sys.Fs.exists("$dir/empty.bir")?
     std.sys.Fs.write_atomic("$dir/f.blood",good.replace("(60 - x) - y","60 - x"))?
     let no_search = invoke(exe,dir,["prove","f.blood","demo.remaining","--proof","f.proof"],2)?
     assert no_search.stdout.contains("UNKNOWN") && !no_search.stdout.contains("REFUTED")
     let bug = report(exe,dir,["prove","f.blood","demo.remaining","--out","bug.ocv"],1)?
+    let rejected = report(exe,dir,["prove","f.blood","demo.remaining","--emit-bir","--out","bad.ocp"],1)?
+    assert rejected.get("verdict")?.as_str() == .Some("REFUTED") && !std.sys.Fs.exists("$dir/bad.bir")?
     let example = bug.get("counterexample")?
     assert example.get("trap")?.as_str() == .Some("ensures_violation")
     assert example.get("input")?.at(0)?.get("value")?.as_u64() == .Some(0)

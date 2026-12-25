@@ -13,7 +13,7 @@ private def digest (tag : String) (ctx data : ByteArray) :=
 
 private def unknown := ByteArray.mk (Array.replicate 32 0)
 
-private def encodeGraph (g : Graph)
+def encodeGraph (g : Graph)
     (edit : Nat → ByteArray → ByteArray → ByteArray × ByteArray := fun _ s p => (s,p)) :
     ByteArray × ByteArray := Id.run do
   let mut s := uint (ByteArray.mk #[79,71,83,1]) g.length

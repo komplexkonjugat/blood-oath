@@ -24,8 +24,9 @@ the required suffix. The prefix is pinned by the SHA-256 of its full OCS,
 including the definitions. Two declaration labels bind the complete subject
 digest. [Replay](../oath/replay.blood) compares the whole expected OCS byte
 for byte and checks every definition and proof, including the prefix.
-The [source and BIR translation](../oath/trace.blood) is a separate trust
-assumption: the core checks terms and does not interpret BIR.
+The core checks terms. Source lowering and [BIR translation](../oath/trace.blood)
+are separate assumptions of linked Blood replay. A separate [Lean check](#independent-certification)
+relates selected judgments to the scalar BIR machine.
 See the [linked goals](../docs/BRIDGE.md) for the precise subject fields,
 the three prefix digests, and examples of the generated terms.
 
@@ -458,7 +459,15 @@ completeness on refusal.
 
 The compiled Lean checker reads both pairs of formats independently.
 [Kernel replay](../lean/KernelReplay.lean) also proves acceptance and
-derivability of ten concrete standalone modules and the six-module
-`unsigned` graph by ordinary Lean kernel reduction. Byte decoding, the
-binding between those terms and the files, the Blood implementation,
-exact work accounting and BIR translation remain separate obligations.
+derivability of eleven concrete standalone modules, the six-module
+`unsigned` graph and the four-module `double` graph by ordinary Lean
+kernel reduction.
+
+For the [scalar BIR checks](../lean/README.md#scalar-bir-adequacy), Lean
+additionally reduces its own v31 decoder on literal envelopes. The
+ordered derivation supplies the meaning of the pinned definitions and
+the two checked theorems. Agreement with the independently reconstructed
+statements gives finite, unique machine executions for the selected
+inputs. These are consequences of the existing rules. Certificate byte
+decoding, file identification, source binding, agreement with Blood's
+implementation and exact work accounting remain separate obligations.

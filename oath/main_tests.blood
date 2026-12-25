@@ -80,6 +80,10 @@ test "proof commands distinguish marked targets and named replay" {
     assert options(["prove",".","--frozen","s.oath"]) is .None
     assert options(["prove",".","f","--expect-claim","abc"]) is .None
     assert options(["prove",".","f","--dump-obligations","--budget","0"]) is .None
+    assert options(["prove",".","f","--out","one.ocp","--emit-bir"]) is .Some(Options { emit_bir: true })
+    assert options(["prove",".","f","--emit-bir"]) is .None
+    assert options(["prove",".","f","--out","one.bir","--emit-bir"]) is .None
+    assert options(["replay",".","f","one.ocp","--emit-bir"]) is .None
 }
 
 test "a cache hit needs valid evidence and a miss never claims an output" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {

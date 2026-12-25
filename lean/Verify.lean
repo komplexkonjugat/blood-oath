@@ -31,7 +31,7 @@ private def standalone (dir : System.FilePath) : IO Unit := do
     unless over.exitCode == 2 && over.stderr.startsWith "Usage:" do
       throw (IO.userError "over-budget request should be a usage error")
     if dag then graphs := graphs + 1 else count := count + 1
-  unless count == 21 do throw (IO.userError s!"expected 21 exported modules, got {count}")
+  unless count == 22 do throw (IO.userError s!"expected 22 exported modules, got {count}")
   unless graphs == 7 do throw (IO.userError s!"expected 7 exported graphs, got {graphs}")
   IO.println s!"Standalone Lean CLI checked {count} modules and {graphs} graphs and refused all zero-fuel replays"
 
@@ -49,9 +49,9 @@ def main (args : List String) : IO Unit := do
   if let some dir := args.head? then standalone dir
   run ".lake/build/bin/oath-tests" args.toArray
   if let some dir := args.head? then
-    let output := if external then #["-o",".lake/build/lib/lean/KernelReplay.olean"] else #[]
-    run "lake" (#["env","lean","-DwarningAsError=true","-s","131072","-j","1","-M","8192"] ++
-      output ++ #["KernelReplay.lean"]) #[("OATH_PROOFS",some dir)]
+    for name in ["KernelReplay","ScalarReplay"] do
+      run "lake" #["env","lean","-DwarningAsError=true","-s","131072","-j","1","-M","8192",
+        "-o",s!".lake/build/lib/lean/{name}.olean",s!"{name}.lean"] #[("OATH_PROOFS",some dir)]
   if external then
     let mode := if args.isEmpty then #[] else #["--artifacts"]
     run "lean" (#["-DwarningAsError=true","--run","External.lean"] ++ mode)

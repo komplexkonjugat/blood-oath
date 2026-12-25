@@ -15,15 +15,15 @@ theorem entry_KEY(x: Nat, y: Nat, fits_x: Fits(8,x), fits_y: Fits(8,y)) ->
                     returned(sub(sub(60,x),y)),
                     fault))))),
           denied)))) {
-    // Work symbolically in the limit; the last application supplies 60.
+    // Work symbolically in both the limit and the wide capacity. The
+    // applications below supply the actual capacity, its bounds and 60.
     (fn(k: Nat, fits_k: Fits(add(8,8),k)) =>
-        let cap = capacity(add(8,8));
+      (fn(cap: Nat, k_le: Le(k,cap), hw: Le(add(x,y),cap)) =>
         let d = le(add(x,y),k);
         let P = fn(v: Nat) => Holds(both(
             both(le(add(v,x),cap),le(add(add(v,x),y),cap)),
             same(add(add(v,x),y),k)));
         let wide = le(add(x,y),cap);
-        let hw = double_sum(8,x,y,refl,fits_x,fits_y);
         let rest = sub(k,x);
         let r = sub(rest,y);
         let part = add(r,x);
@@ -47,18 +47,27 @@ theorem entry_KEY(x: Nat, y: Nat, fits_x: Fits(8,x), fits_y: Fits(8,y)) ->
                 // Rearrange (r+x)+y into x+(y+r) and undo both subtractions.
                 let eq = trans(add_assoc(r,x,y),add_comm(r,add(x,y)),
                     add_assoc(x,y,r),cong(add(x),restore(y,rest,hy)),back);
-                let success = eq_same(total,k,eq);
-                let ht: Le(total,cap) = rw(eq,fits_k);
-                let hp = le_trans(part,total,cap,le_add(part,y),ht);
-                let bounds = both_intro(le(part,cap),le(total,cap),hp,ht);
-                safe_guard(d,P,le(x,k),second,hx,
-                safe_guard(d,P,le(y,rest),sums,hy,
-                safe_guard(d,P,le(part,cap),last,hp,
-                safe_guard(d,P,le(total,cap),check,ht,
-                take_yes(d,P,exact,returned(r),fault,success,
-                done(d,P,r,h,both_intro(both(le(part,cap),le(total,cap)),exact,bounds,success))))))),
+                // Bind the equality once for all uses in the bounds and result.
+                (fn(balance: total == k) =>
+                    let success = eq_same(total,k,balance);
+                    let ht: Le(total,cap) = rw(balance,k_le);
+                    let hp = le_trans(part,total,cap,le_add(part,y),ht);
+                    let bounds = both_intro(le(part,cap),le(total,cap),hp,ht);
+                    safe_guard(d,P,le(x,k),second,hx,
+                    safe_guard(d,P,le(y,rest),sums,hy,
+                    safe_guard(d,P,le(part,cap),last,hp,
+                    safe_guard(d,P,le(total,cap),check,ht,
+                    take_yes(d,P,exact,returned(r),fault,success,
+                    done(d,P,r,h,both_intro(both(le(part,cap),le(total,cap)),exact,bounds,success))))))))
+                (eq),
             fn(h) => rejected(d,P,h)))))
-    (60,wider(6,add(8,8),60,refl,refl))
+      (capacity(add(8,8)),fits_k,double_sum(8,x,y,refl,fits_x,fits_y)))
+    (60,
+        // Avoid normalizing the full comparison with capacity(6).
+        (fn(quarter: Fits(4,15)) =>
+            (fn(half: Fits(5,30)) => wide_sum(5,add(8,8),30,30,half,half,refl))
+            (wide_sum(4,5,15,15,quarter,quarter,refl)))
+        (le_refl(15)))
 }
 
 theorem live_KEY ->

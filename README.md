@@ -9,14 +9,14 @@
 </div>
 
 > [!WARNING]
-> **Blood Oath is an early experimental verifier.** It is not security audited, supports only a narrow pure fragment of Blood today, and proves properties at the level of Blood's intermediate representation (BIR). Source lowering, BIR translation, and native code generation remain [outside the formal proof](docs/PROGRESS.md#still-trusted).
+> **Blood Oath is an early experimental verifier.** It is not security audited and supports a narrow pure fragment of Blood. Its guarantees concern Blood's intermediate representation (BIR). [Three scalar examples](lean/README.md#scalar-bir-adequacy) have independent Lean proofs about their serialized BIR. Source lowering and native code generation remain [outside those proofs](DESIGN.md#trust-boundaries).
 
 Blood Oath extends [Blood](https://github.com/anomalyco/blood) to prove that functions satisfy their `requires` and `ensures` contracts on **every permitted input**. You can also [specify the desired result separately](docs/FROZEN.md) and check ordinary Blood code with no annotations.
 
 - **Small Blood proof kernel:** The [dependent-type kernel](kernel/RULES.md) checks ordered modules and graphs of imports in seven production files (862 lines, 704 excluding blanks and comments), with zero package dependencies, zero capabilities, and no user axioms.
 - **Fast, portable proof certificates:** The midpoint proofs (`.ocp`) are ~15 KB and replay against their statements in ~1.5 ms. Verification requires no external solver or Lean installation.
 - **Concrete counterexamples:** Blood's evaluator confirms the failing input, trap kind and source location. For a wrong return value, the verifier checks a proof of the expected answer and reports the observed one.
-- **Independent Lean 4 certification:** A standalone [Lean 4 development](lean/README.md) proves consistency and soundness of the formalized module and graph checkers. `nanoda` independently checked 117 theorem roots and their dependencies (4,872 declarations).
+- **Independent Lean 4 certification:** A standalone [Lean 4 development](lean/README.md) proves consistency and soundness of the formalized module and graph checkers. It also proves how `remaining`, `midpoint_u32` and frozen `double` execute on a scalar BIR machine. A second kernel, `nanoda`, checks the exported proofs.
 
 We are building Blood Oath so humans and coding agents can write fast systems code in Blood and back it with small, independently checkable proofs rather than trusting the implementation or whoever wrote the proof.
 
@@ -26,7 +26,7 @@ We are building Blood Oath so humans and coding agents can write fast systems co
 | [`oath/`](oath/) | Linked BIR bridge, contracts, frozen specifications, counterexample confirmation, and `blood-oath` CLI |
 | [`proof/`](proof/) & [`math/`](math/) | Dependent `.proof` language, elaborator, graph framing, and pure mathematical library |
 | [`examples/`](examples/) | Linked Blood functions, including two [`remaining` proofs](docs/PROOFS.md#attaching-a-proof-to-a-blood-function) |
-| [`lean/`](lean/README.md) | Independent Lean 4 metatheory, standalone replay executable, and `nanoda` audit |
+| [`lean/`](lean/README.md) | Independent Lean 4 metatheory, standalone replay, scalar BIR semantics and `nanoda` audit |
 | [`docs/`](docs/PROGRESS.md) | 0.2.3 verification report and [benchmarks](docs/BENCHMARKS.md), [BIR bridge](docs/BRIDGE.md), and [proof guide](docs/PROOFS.md) |
 
 ## Why Blood?
@@ -104,7 +104,7 @@ Prove both the `u8` and `u32` versions and replay their certificates:
 ```sh
 blood-oath prove examples example.midpoint --out build/midpoint.ocp
 blood-oath replay examples example.midpoint build/midpoint.ocp --dump
-blood-oath prove examples example.midpoint_u32 --out build/midpoint_u32.ocp
+blood-oath prove examples example.midpoint_u32 --out build/midpoint_u32.ocp --emit-bir
 blood-oath replay examples example.midpoint_u32 build/midpoint_u32.ocp --dump
 ```
 
@@ -114,6 +114,11 @@ PROVED  example.midpoint
   proof       32640 of 65536 inputs admitted; 32896 excluded
   core        7803 nodes, 148308 fuel, 2895 peak; 7948 OCS / 15218 OCP bytes
 ```
+
+The optional `--emit-bir` writes the exact linked envelope to
+`build/midpoint_u32.bir`. Use it with a named `prove` and an `.ocp` or
+`.ogp` output. Source replay relinks the program itself. See
+[independent scalar validation](docs/BRIDGE.md#independent-scalar-validation).
 
 ### Which inputs does the proof cover?
 
@@ -221,7 +226,9 @@ For offline graph replay, export the specification as `.ogs`. The consumer selec
 
 The [Lean 4.37.1 development](lean/README.md) uses only the standard library. It proves confluence, typed preservation, consistency under valid transparent and opaque extensions, and soundness (`checkModule_sound`, `checkGraph_sound`). The [relocation proofs](lean/README.md#checked-imports-and-relocation) cover dependencies numbered in different orders by different modules.
 
-The compiled Lean checker replays all 21 standalone and [seven modular pairs](lean/README.md#graph-replay). Lean's kernel also checks ten literal modules, the `unsigned` and frozen `double` graphs, and a small reversed diamond. The independent `nanoda` check permits only `propext`, `Classical.choice`, and `Quot.sound`.
+The compiled Lean checker replays all 22 standalone and [seven modular pairs](lean/README.md#graph-replay). Lean's kernel also checks eleven literal modules, the `unsigned` and frozen `double` graphs, and a small reversed diamond. The independent `nanoda` check permits only `propext`, `Classical.choice`, and `Quot.sound`.
+
+For three [serialized BIR v31 programs](lean/ScalarReplay.lean), Lean reconstructs the obligations independently and derives finite, unique executions with the stated results. Two [fault controls](docs/BRIDGE.md#translator-faults) show why this matters: dropping an overflow guard or reading a branch backwards can produce valid mathematical certificates for the wrong computation. Both fail the independent check.
 
 ### Measured replay costs
 
@@ -268,14 +275,14 @@ If the trusted base holds, you can rely on a `PROVED` result **without reading t
 - **Supported linked fragment:** Pure scalar programs over `()`, `bool`, `u8`–`u64` (up to 64 input bits), branches, acyclic direct calls, guarded arithmetic including multiplication, unsigned widening, and [one bounded loop](docs/BRIDGE.md#one-bounded-loop) over an immutable local Boolean array. Contract mode also supports explicit unsigned wrapping add/sub. Recursion and general loops return `UNKNOWN`.
 - **Frozen mode:** Scalar word interfaces include nonnegative `i64`. The verifier checks representability and normal return with the specified result on the approved domain. Division and remainder require constant divisors. Wrapping, negative signed values and unsafe casts are outside the fragment.
 - **Entry contracts:** [Supported clauses](docs/BRIDGE.md#written-clauses) include ordered `requires` and `ensures`, comparisons, Boolean short-circuiting and checked arithmetic. Ordinary calls inside clauses are unsupported. Proof search and witness selection are bounded. A proof can establish exact admission and exclusion even when their counts are unavailable.
-- **Proved in Lean:** Calculus metatheory, consistency, soundness of the formalized checkers, scoped relocation, and kernel-reduced acceptance of ten standalone modules and the `unsigned` and `double` graphs.
-- **Tested:** Agreement between the Blood and Lean checkers (1,626 differential cases), forged-certificate and subject-mutation rejection, and native execution vs. evaluator checks (589,824 exhaustive `u8` midpoint executions + native runs).
-- **Still trusted:** Lean's kernel, the Blood implementation of `oath.core`, certificate decoding, specification elaboration and identity, Blood source lowering, contract matching, BIR-to-logic translation, Blood's evaluator/runtime, and LLVM/native codegen. See [trust boundaries](DESIGN.md#trust-boundaries).
+- **Proved in Lean:** Calculus metatheory, consistency, soundness of the formalized checkers, scoped relocation and [scalar BIR adequacy](lean/README.md#scalar-bir-adequacy). The three execution theorems establish normal return on the selected domain and concrete admission. Both contracts also establish exact denial outside the domain.
+- **Tested:** Agreement between the Blood and Lean checkers (1,634 differential cases), forged-certificate and subject-mutation rejection, all 65,536 `remaining` inputs in the Lean machine, and native execution vs. evaluator checks (589,824 exhaustive `u8` midpoint executions + native runs).
+- **Still trusted:** The Blood CLI relies on `oath.core`, certificate decoding, specification selection and elaboration, source lowering, contract matching, BIR translation and Blood's evaluator/runtime. The separate Lean scalar proofs remove the Blood translator assumption for those judgments. They rely on the checking kernels, identification of the inputs and fidelity of the v31 model. LLVM/native code generation remains outside the proofs. See [trust boundaries](DESIGN.md#trust-boundaries).
 
 ## Roadmap and open questions
 
 1. **Verified substitution:** Check a loop and an optimized implementation against the same [frozen Claim](DESIGN.md#scaling-proof-checking) and carry that guarantee into a caller.
-2. **Independent BIR semantic validation:** Close the BIR translation trust gap by formally validating that generated proof obligations faithfully match linked BIR operational semantics.
+2. **Independent BIR semantic validation:** Extend the scalar execution proofs to loops, calls and richer data structures.
 3. **Proof-directed optimization:** Use checked proofs to justify eliminating redundant runtime bounds and overflow checks in BIR.
 4. **Richer programs, ownership, and effects:** Extend loops to slices and mutable data (targeting Blood's [UTF-8 validator](#why-oath)), and formalize Blood's typed services and linear resources ([DESIGN.md](DESIGN.md#computation-ownership-and-effects)).
 5. **Verified compilation:** Carry guarantees from BIR down through code generation to executable machine code ([DESIGN.md](DESIGN.md#from-source-to-machine-code)).

@@ -1,0 +1,98 @@
+namespace oath
+
+// Inject the fault in the event stream *before* translating either root.
+// The envelope, subject, arithmetic expression, specification, witness
+// and input representation check stay fixed. Only the sum guard disappears.
+test "a translator omitting an arithmetic guard can still produce a valid raw graph" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-guard")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let opt = double_options()
+    let p = compile(std.sys.Fs.read_text(opt.file)?,opt.target)?
+    let a = specification(DOUBLE_PATH,machine_library(p.base)?)?
+    let key = binding(a.claim,implementation(p))
+    let t = trace(p)?
+    let good = frozen_roots(a,t,key)?
+    assert normal_value(p,t,[5],"double witness")? == 10
+    let high: Vec<u64> = [1u64 << 62]
+    assert t.observe(high,true)? is .Fault { kind: .Some(.IntegerOverflow), .. }
+    let _ = confirm_trap(p,t,high,true)?
+    assert t.events.len() == 2
+    let .Guard { result, .. } = t.events[0] else { assert false; return }
+    assert t.events[1] is .Return(x) && x == result
+    t.events = [.Return(result)]
+    assert t.observe(high,true)? is .Normal(0)
+    let bad = frozen_roots(a,t,key)?
+    assert good.spec != bad.spec
+    let text = std.sys.Fs.read_text("examples/frozen/double.proof")?
+    let proof = text.replace("guard(I64NatBool(x+x),returned(x+x))","returned(x+x)")
+        .replace("guard(I64NatBool(5+5),returned(5+5))","returned(5+5)")
+        .replace("sum_ok(x,h),","")
+    std.sys.Fs.write_atomic("$dir/bounds.proof",std.sys.Fs.read_text("examples/frozen/bounds.proof")?)?
+    std.sys.Fs.write_atomic("$dir/missing.proof",proof)?
+    let artifact = Artifact { frames: attachment_graph(a,bad,"$dir/missing.proof")? }
+    let graph = artifact.decode()?
+    require_roots(a,bad,graph)?
+    let _ = checked_graph(graph)?
+    assert (try require_roots(a,good,graph)) is .Err
+    // Compare the modified local tables with the independent replay fixture.
+    // Normalize the two image-dependent labels; the consumer restores
+    // both labels from its actual graph before regenerating all digests.
+    let root = graph[graph.len()-1].clone()
+    root.spec.entries[0].name = "entry"
+    root.spec.entries[1].name = "live"
+    let s = std.enc.hex_str(root.spec.encode()?.view_of())
+    let e = std.enc.hex_str(root.spec.certificate(root.proofs)?.view_of())
+    assert std.sys.Fs.read_text("lean/Checks/guard-fault.hex")? == "$s\n$e\n"
+    let path = "$dir/$key.ogp"
+    artifact.store(opt.file,DOUBLE_PATH,path)?
+    opt.attachment = .None
+    opt.evidence = .Some(path)
+    let .Err(error) = try frozen_report(p,opt) else { assert false; return }
+    assert error.why.contains("reconstructed goals")
+}
+
+test "a translator reversing a real branch can certify the wrong run under the new subject" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-branch")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let tool = test_compiler(dir)?
+    let p = tool.checkout(capture_path("examples",dir)?,"$dir/db","example.midpoint_u32")?
+    let q = p.clone()
+    let .Branch { cond, then_bb, else_bb, weights } = q.module.functions[0].function.blocks[0].term
+        else { assert false; return }
+    q.module.functions[0].function.blocks[0].term = .Branch { cond, then_bb: else_bb, else_bb: then_bb, weights }
+    repack(mut q)?
+    assert q.key != p.key && q.bir != p.bir
+    let before = p.module.bytes.slice_u8(0,p.module.bytes.len())
+    let after = q.module.bytes.slice_u8(0,q.module.bytes.len())
+    assert before.len == after.len
+    let changed_bytes = 0u64
+    for i in 0..before.len {
+        if before[i] == after[i] { continue }
+        assert (before[i],after[i]) == (1,11) || (before[i],after[i]) == (11,1)
+        changed_bytes += 1
+    }
+    assert changed_bytes == 2
+    // On q the faulty translator takes the opposite edge on each outcome
+    // of the entry branch, hence reconstructs exactly p's original trace.
+    let t = trace(p)?
+    assert normal_value(p,t,[0,1],"midpoint witness")? == 0
+    let denied = try {
+        let _ = execute(q,t,[0,1])?
+        false
+    } catch {
+        blood.eval.Trap { kind: .RequiresViolation, .. } => true
+        _ => ?
+    }
+    assert denied
+    let goals = obligations(q,t)?
+    let proofs = proof_tables(prefix(statements(goals.spec)?.view_of(),t)?,load("${t.library(q)}.ocp")?.view_of())?
+    produce(goals,t,mut proofs,MAX_SEARCH)?
+    let e = Evidence { spec: goals.spec.encode()?, body: goals.spec.certificate(proofs)? }
+    let _ = oath.core.replay_module(goals.spec,e.body.view_of())?
+    let original = generate(p,MAX_SEARCH)?
+    let changed = relabel(q,original)?
+    assert changed.spec == e.spec && changed.body == e.body
+    assert (try replay(q,e)) is .Err
+}
