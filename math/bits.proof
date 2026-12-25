@@ -1,0 +1,6 @@
+import addition
+
+// Binary digits are ordinary transparent functions. Decimal notation
+// above 64 selects these two definitions by their module identity.
+def bit0(x: Nat) -> Nat { x + x }
+def bit1(x: Nat) -> Nat { Succ(bit0(x)) }
