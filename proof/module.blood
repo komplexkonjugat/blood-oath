@@ -10,7 +10,7 @@ pub struct Candidate {
     elaboration: oath.core.Usage = oath.core.Usage {}
 }
 
-priv fn Elab.item(mut e: Elab, tree: Syntax, item: Item, mut output: Candidate)
+priv fn Elab.item(mut e: Elab, tree: Syntax, item: Item, mut output: Candidate, limit: u64 = oath.core.MAX_MODULE_NODES)
     fails { Diagnostic, oath.core.Refusal }
 {
     let frontier = e.k.sig.terms.nodes.len()
@@ -33,7 +33,7 @@ priv fn Elab.item(mut e: Elab, tree: Syntax, item: Item, mut output: Candidate)
         if item.theorem { output.proofs.push(move table) }
         else { d.definition = .Some(move table) }
     }
-    if output.nodes > oath.core.MAX_MODULE_NODES { fail oath.core.Refusal.Limit }
+    if output.nodes > limit { fail oath.core.Refusal.Limit }
 
     // Keep only compact closed types and transparent values in the scratch
     // prefix. The kernel will build its own prefix from scratch.
@@ -43,16 +43,21 @@ priv fn Elab.item(mut e: Elab, tree: Syntax, item: Item, mut output: Candidate)
     output.statements.entries.push(move d)
 }
 
-priv fn Elab.install(mut e: Elab, d: oath.core.Declaration) fails { oath.core.Refusal } {
+fn Elab.install(mut e: Elab, d: oath.core.Declaration) fails { oath.core.Refusal } {
     let sig = e.k.load(d.statement)?
     let value: Option<u32> = if d.definition is .Some(def) { .Some(e.k.load(def)?) } else { .None }
-    e.slots.insert(d.name.clone(), e.globals.len().to_u32())
-    e.globals.push(d.name.clone())
+    register(mut e.slots,e.owner,d.name,e.globals.len().to_u32())
+    e.globals.push(qualified(e.owner,d.name))
     e.k.globals.push(oath.core.Binding { ty: sig, value })
 }
 
 priv fn compile(tree: Syntax) -> Candidate fails { Diagnostic } {
     let e = Elab { k: oath.core.Kernel { sig: oath.core.signature(), fuel: oath.core.MODULE_FUEL } }
+    e.compile_items(tree,oath.core.MAX_MODULE_NODES)?
+}
+
+fn Elab.compile_items(mut e: Elab, tree: Syntax, limit: u64) -> Candidate fails { Diagnostic } {
+    let start = e.k.fuel
     for op in ["+", "-", "*"] {
         if tree.operators.get_cloned(op) is .Some(slot) { e.operators.insert(slot, op.clone()) }
     }
@@ -60,7 +65,7 @@ priv fn compile(tree: Syntax) -> Candidate fails { Diagnostic } {
     for item in tree.items {
         e.current = item.name.text.clone()
         e.at = item.name.at
-        try { e.item(tree, item, mut result)? } catch {
+        try { e.item(tree, item, mut result, limit)? } catch {
             oath.core.Refusal.Limit => {
                 let used = e.k.sig.terms.nodes.len()
                 let why = "elaboration resource limit exceeded (${e.k.fuel} fuel left, $used arena nodes, ${result.nodes} exported nodes)"
@@ -72,7 +77,7 @@ priv fn compile(tree: Syntax) -> Candidate fails { Diagnostic } {
             _ => ?
         }
     }
-    result.elaboration = oath.core.Usage { fuel: oath.core.MODULE_FUEL - e.k.fuel, peak_nodes: e.k.peak_nodes }
+    result.elaboration = oath.core.Usage { fuel: start - e.k.fuel, peak_nodes: e.k.peak_nodes }
     result
 }
 

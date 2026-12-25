@@ -1,0 +1,85 @@
+namespace oath.proof
+
+priv fn paths() -> Vec<Imports> {
+    [Imports { name: "base" }, Imports { name: "left", deps: [0] }, Imports { name: "right", deps: [0] },
+     Imports { name: "d", deps: [1,2] }, Imports { name: "e", deps: [2,1] }, Imports { name: "root", deps: [3,4] }]
+}
+
+priv fn sources() -> Vec<str> {
+    ["def T -> Type { Nat }",
+     "def pick(x: T, y: T) -> T { x } infix + = pick theorem token -> T { 0 }",
+     "theorem token -> Bool { True }",
+     "theorem a -> T { left.token + 1 }",
+     "def b -> T { left.token + 2 } theorem c -> Bool { right.token }",
+     "theorem from_e -> b == left.token { refl } theorem from_d -> T { d.a }"]
+}
+
+test "independent graph elaboration rebases names, notation and bodies in reversed diamonds" {
+    let c = elaborate_graph(paths(),sources())?
+    let pair = encode_graph(c.graph)?
+    let cost = replay_graph(pair.statements.view_of(),pair.evidence.view_of())?
+    assert cost.declarations == 9
+    // Elaborate e separately, without d, visiting right first. The local
+    // tables must be identical to those in the larger graph.
+    let text = sources()
+    let branch = elaborate_graph([Imports { name: "base" }, Imports { name: "right", deps: [0] },
+        Imports { name: "left", deps: [0] }, Imports { name: "e", deps: [1,2] }],
+        [text[0].clone(),text[2].clone(),text[1].clone(),text[4].clone()])?
+    assert c.graph[4].spec == branch.graph[3].spec && c.graph[4].proofs == branch.graph[3].proofs
+    let right = encode_graph(branch.graph)?
+    let _ = replay_graph(right.statements.view_of(),right.evidence.view_of())?
+    text[1] = "def pick(x: T, y: T) -> T { x } infix + = pick theorem token -> T;"
+    text[5] = "theorem from_e -> b == left.token; theorem from_d -> T { invalid }"
+    let consumer = elaborate_graph(paths(),text,true)?
+    let only = encode_graph(consumer.graph,false)?
+    assert only.evidence.len() == 0 && only.statements == pair.statements
+    assert replay_graph(only.statements.view_of(),pair.evidence.view_of())? == cost
+}
+
+test "graph elaboration refuses undeclared names, shadowing through imports and conflicting infix rules" {
+    for mode in [false,true] {
+        let s = sources()
+        s[2] = "def hidden -> T { left.token }"
+        assert (try elaborate_graph(paths(),s,mode)) is .Err(Diagnostic { code: "name", declaration: "hidden" })
+        s[2] = "def hidden -> T { 0 + 1 }"
+        assert (try elaborate_graph(paths(),s,mode)) is .Err(Diagnostic { code: "name" })
+        s[2] = "def other(x: T, y: T) -> T { y } infix + = other theorem token -> Bool { True }"
+        assert (try elaborate_graph(paths(),s,mode)) is .Err(Diagnostic { code: "name" })
+        let ambiguous = sources()
+        ambiguous[5] = "def answer -> T { token }"
+        let .Err(d) = try elaborate_graph(paths(),ambiguous,mode) else { assert false; return }
+        assert d.code == "name" && d.message.contains("ambiguous")
+        ambiguous[5] = "def answer -> T { left.token } def answer -> Bool { right.token }"
+        assert (try elaborate_graph(paths(),ambiguous,mode)) is .Err(Diagnostic { code: "name" })
+        ambiguous[5] = "def token -> T { left.token } theorem use -> T { root.token }"
+        let _ = elaborate_graph(paths(),ambiguous,mode)?
+        ambiguous[5] = "def token -> T { left.token } def use -> T { token }"
+        assert (try elaborate_graph(paths(),ambiguous,mode)) is .Err(Diagnostic { code: "name" })
+        ambiguous[5] = ""
+        assert (try elaborate_graph(paths(),ambiguous,mode)) is .Err(Diagnostic { code: "syntax" })
+    }
+}
+
+test "opaque Nat witnesses can change under one graph identity without becoming reducible" {
+    let edges: Vec<Imports> = [Imports { name: "w" }, Imports { name: "f", deps: [0] }, Imports { name: "r", deps: [1] }]
+    let text: Vec<str> = ["theorem witness -> Nat { 0 }", "def S(n: Nat) -> Nat { w.witness }",
+                          "theorem indirect -> S(5) == w.witness { refl }"]
+    let zero = elaborate_graph(edges,text)?
+    let a = encode_graph(zero.graph)?
+    text[0] = "theorem witness -> Nat { 1 }"
+    let one = elaborate_graph(edges,text)?
+    let b = encode_graph(one.graph)?
+    assert a.statements == b.statements && a.evidence != b.evidence
+    for pair in [a,b] {
+        let _ = replay_graph(pair.statements.view_of(),pair.evidence.view_of())?
+        let graph = decode_graph(pair.statements.view_of(),pair.evidence.view_of())?
+        for n in ["0","1"] {
+            text[2] = "theorem indirect -> S(5) == $n { refl }"
+            let target = elaborate_graph(edges,text,true)?
+            graph[2].spec = target.graph[2].spec.clone()
+            let forged = encode_graph(graph)?
+            let raw = decode_graph(forged.statements.view_of(),forged.evidence.view_of())?
+            assert (try oath.core.check_graph(raw)) is .Err(oath.core.Rejection { slot: 2, reason: .TypeMismatch })
+        }
+    }
+}

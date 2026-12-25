@@ -17,6 +17,7 @@ struct Elab {
     globals: Vec<str> = []
     operators: Map<u32, str> = Map.new<u32, str>()
     slots: Map<str, u32> = Map.new<str, u32>()
+    owner: str = ""
     current: str = ""
     at: Position = Position {}
     depth: u64 = 0
@@ -96,7 +97,10 @@ fn Elab.lookup(mut e: Elab, at: Position, name: str, goal: Option<u32>) -> Typed
         }
     }
     if primitive(name) is .Some(op) { return e.constant(op)? }
-    if e.slots.get_cloned(name) is .Some(slot) { return e.global(slot)? }
+    if e.slots.get_cloned(name) is .Some(slot) {
+        if slot == AMBIGUOUS { fail e.issue(at,"name","ambiguous `$name`; use module.name",goal,.None) }
+        return e.global(slot)?
+    }
     if name == e.current {
         fail e.issue(at, "recursion", "`${name}` cannot call itself; use induction and its recursive result", goal, .None)
     }

@@ -1,5 +1,19 @@
 namespace oath.proof
 
+// No valid slot can be this large. Keep the ambiguity even after a third
+// declaration; a later import cannot silently win a name collision.
+const AMBIGUOUS: u32 = std.u32.MAX
+
+fn qualified(owner: str, name: str) -> str {
+    if owner == "" { name.clone() } else { "$owner.$name" }
+}
+
+fn register(mut slots: Map<str,u32>, owner: str, name: str, slot: u32) {
+    if owner != "" { slots.insert(qualified(owner,name),slot) }
+    let bare = if slots.contains(name) { AMBIGUOUS } else { slot }
+    slots.insert(name.clone(),bare)
+}
+
 fn primitive(s: str) -> Option<oath.core.Primitive> {
     match s {
         "Nat" => .Some(.Nat)

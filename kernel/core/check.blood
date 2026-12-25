@@ -12,7 +12,7 @@ const MAX_DEPTH: u64 = 128
 struct Kernel {
     sig: Signature
     globals: Vec<Binding> = []
-    // Only the graph checker installs a local-to-absolute slot map.
+    // At a checking boundary only check_graph installs this map.
     relocation: Option<Vec<u32>> = .None
     context: Vec<u32> = []
     fuel: u64 = 250000

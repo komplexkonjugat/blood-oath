@@ -1,5 +1,7 @@
 /// OGS1 is the consumer's complete graph. OGP1 may supply only local
 /// proof streams in that same order. No file names enter either identity.
+/// The OGS digest identifies this entire graph, including auxiliary modules.
+/// It does not identify or authorize a frozen program claim across graphs.
 namespace oath.proof
 
 pub const GRAPH_BYTES: u64 = 4194304
