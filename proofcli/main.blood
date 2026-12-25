@@ -102,6 +102,10 @@ priv fn Summary.show(r: Summary) -> str {
 priv fn execute(r: Request, mut sources: Sources, mut result: Summary) needs { std.sys.Fs }
     fails { oath.proof.Diagnostic, oath.core.BadFrame }
 {
+    if r.action == "replay" {
+        if !r.dag && r.file.ends_with(".ogs") { fail failure(r.file,"use --dag to replay graph statements") }
+        if r.dag && r.file.ends_with(".ocs") { fail failure(r.file,"omit --dag to replay standalone statements") }
+    }
     if r.dag { return execute_graph(r,mut sources,mut result)? }
     let raw = r.action == "replay" && r.file.ends_with(".ocs")
     if !raw { sources.load(r.file)? }

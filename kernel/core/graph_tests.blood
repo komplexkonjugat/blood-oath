@@ -120,3 +120,19 @@ test "graph terms keep the strict depth bound" {
     k.tick(127)?
     assert (try k.tick(128)) is .Err(.Limit)
 }
+
+test "graph sharing charges each conversion of a transparent import" {
+    let a = leaf("T",.Universe(0),.Const(.Nat))
+    a.spec.entries[0].definition = .Some(a.proofs[0].clone())
+    a.proofs.truncate(0)
+    let b = leaf("first",.Global(0),.Const(.Zero),[0])
+    let c = leaf("second",.Global(0),.Const(.Zero),[0])
+    let base = check_graph([a.clone()])?
+    let once = check_graph([a.clone(),b.clone()])?
+    let root = leaf("done",.Global(0),.Const(.Zero),[1,2])
+    let diamond = check_graph([a,b,c,root])?
+    assert diamond.declarations == 4 && diamond.nodes == 8
+    assert once.conversion_fuel > base.conversion_fuel
+    assert diamond.conversion_fuel-base.conversion_fuel == 3*(once.conversion_fuel-base.conversion_fuel)
+    assert diamond.fuel-base.fuel == 3*(once.fuel-base.fuel)
+}

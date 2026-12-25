@@ -40,8 +40,9 @@ jobs:
           tar -xzf blood-oath-*.tar.gz blood-oath/proofs
           cd blood-oath
           diff -u ../../integration/proofs.sha256 proofs/SHA256SUMS
+          diff -u ../../integration/graphs.sha256 proofs/GRAPHS.sha256
           diff -r ../bin/proofs proofs
-          sha256sum -c proofs/SHA256SUMS proofs/LINKED.sha256
+          sha256sum -c proofs/SHA256SUMS proofs/LINKED.sha256 proofs/GRAPHS.sha256
       - name: Summarize proof and replay costs
         run: |
           cat build/bench.md >> "$GITHUB_STEP_SUMMARY"
