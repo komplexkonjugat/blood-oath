@@ -13,6 +13,7 @@ inductive Expr where
   | sub (x y : Expr)
   | mul (x y : Expr)
   | div (x : Expr) (pred : Nat) -- the constant divisor is pred+1
+  | rem (x : Expr) (pred : Nat)
   | half (x : Expr)
   deriving Repr, DecidableEq
 
@@ -75,6 +76,7 @@ def Expr.atState (x : Nat → Nat) (s : Values) : Expr → Nat
   | .sub a b => a.atState x s - b.atState x s
   | .mul a b => a.atState x s * b.atState x s
   | .div a d => a.atState x s / (d+1)
+  | .rem a d => a.atState x s % (d+1)
   | .half a => a.atState x s / 2
 
 def Test.atState (x : Nat → Nat) (s : Values) : Test → Bool
@@ -130,13 +132,20 @@ def Tree.stop (o : Outcome) :=
 
 def calculate (t : Ty) (a b : Expr) : Bin → Option (Cell × Option Test)
   | .add => some (.num (.add a b),some (.fits t (.add a b)))
-  | .sub => some (.num (.sub a b),some (.le b a))
+  | .sub =>
+    let order := Test.le b a
+    let ok := if t = .i64 then Test.both order (.fits t (.sub a b)) else order
+    some (.num (.sub a b),some ok)
   | .mul => some (.num (.mul a b),some (.fits t (.mul a b)))
   | .div =>
     match b with
     | .lit (d+1) =>
       let q := if t ≠ .i64 ∧ d = 1 then Expr.half a else .div a d
       some (.num q,some (.lt (.lit 0) b))
+    | _ => none
+  | .rem =>
+    match b with
+    | .lit (d+1) => some (.num (.rem a d),some (.lt (.lit 0) b))
     | _ => none
   | .eq => some (.bit (.eq a b),none)
   | .lt => some (.bit (.lt a b),none)
@@ -148,7 +157,7 @@ def calculate (t : Ty) (a b : Expr) : Bin → Option (Cell × Option Test)
 -- exponentially large expression on export. Check before every extension.
 def Expr.depth : Expr → Nat
   | .input _ | .field _ | .lit _ => 0
-  | .half a | .div a _ => a.depth+1
+  | .half a | .div a _ | .rem a _ => a.depth+1
   | .add a b | .sub a b | .mul a b => max a.depth b.depth+1
 
 def constant (t : Ty) (v : Nat) : Option Cell :=
@@ -215,12 +224,13 @@ def explore (p : Program) (mode : Mode) (cut : Option Cut) : Nat → Frame Cell 
       let .num a ← s.get (.reg r) | none
       return .returned a
     | .trap k i => return .stop (terminal mode 0 k i)
+    | .tuple .. | .project .. | .call .. => none
 
 def trace (p : Program) (mode : Mode) := explore p mode none
 
 def reconstruct (p : Program) (mode : Mode) : Option Tree := do
   guard p.loop.isNone
-  trace p mode 128 (start p fun i => .num (.input i))
+  trace p mode 128 (initial p fun i => .num (.input i))
 
 namespace Loop
 
@@ -232,7 +242,7 @@ structure Body where
 
 def recover (p : Program) (mode : Mode) : Option Body := do
   let plan ← p.loop
-  let initial ← explore p mode (some ⟨plan,plan.preheader⟩) 128 (start p fun i => .num (.input i))
+  let initial ← explore p mode (some ⟨plan,plan.preheader⟩) 128 (initial p fun i => .num (.input i))
   let visit ← explore p mode (some ⟨plan,plan.latch⟩) 128 plan.abstractFrame
   guard (initial.uniform plan.fields && visit.uniform plan.fields)
   return ⟨plan.fields,initial,visit⟩

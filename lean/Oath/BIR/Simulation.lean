@@ -4,13 +4,13 @@ namespace Oath.BIR
 
 -- The abstract header forgets dead slots and all registers. A concrete
 -- frame may still contain them, but no symbolic read can rely on them.
-structure Agrees (x : Nat → Nat) (w : Values) (s : Frame Cell) (f : Frame Nat) : Prop where
+structure Agrees (x : Nat → Nat) (w : Values) (s : Frame Cell) (f : Frame Value) : Prop where
   block : f.block = s.block
   pc : f.pc = s.pc
-  read : ∀ {i c}, s.get i = some c → f.get i = some (c.atState x w)
+  read : ∀ {i c}, s.get i = some c → f.get i = some (.word (c.atState x w))
 
 theorem Agrees.write (h : Agrees x w s f) (d : Loc) (v : Cell) (kill : Option Loc) :
-    Agrees x w (s.write d v kill) (f.write d (v.atState x w) kill) := by
+    Agrees x w (s.write d v kill) (f.write d (.word (v.atState x w)) kill) := by
   refine ⟨h.block,congrArg Nat.succ h.pc,?_⟩
   intro i c e
   simp only [Frame.write] at e ⊢
@@ -25,18 +25,18 @@ theorem Agrees.goto (h : Agrees x w s f) (j : Nat) : Agrees x w (s.goto j) (f.go
   ⟨rfl,rfl,h.read⟩
 
 theorem agrees_start (p : Program) (x : Nat → Nat) :
-    Agrees x emptyValues (start p fun i => .num (.input i)) (start p x) := by
+    Agrees x emptyValues (initial p fun i => .num (.input i)) (initial p fun i => .word (x i)) := by
   refine ⟨rfl,rfl,?_⟩
   intro i c e
   cases i with
   | reg => contradiction
   | slot =>
-    simp only [start] at e ⊢
+    simp only [initial] at e ⊢
     split at e
     · cases e; rw [ite_eq_left ‹_›]; rfl
     · contradiction
 
-private theorem lit_sound (h : constant t n = some v) : v.atState x w = n := by
+theorem lit_sound (h : constant t n = some v) : v.atState x w = n := by
   unfold constant at h
   split at h
   · split at h <;> cases h <;> rfl
@@ -67,7 +67,24 @@ theorem calculate_sound (h : calculate t a b op = some (v,c))
     else ∃ o, m = .stop o ∧ o ≠ .stuck ∧ o.observe = .fault := by
   cases op with
   | eq | lt | le | gt | ge => cases h; rfl
-  | add | sub | mul =>
+  | sub =>
+    cases h
+    by_cases signed : t = .i64
+    · subst t
+      simp only [Option.map_some,Option.getD_some,ite_true,Test.atState,Ty.bits,
+        arithmetic,Cell.atState,Expr.atState,Bool.and_eq_true,decide_eq_true_eq]
+      split
+      · rfl
+      · exact ⟨.outsideProfile site,rfl,by nofun,rfl⟩
+    · simp only [Option.map_some,Option.getD_some,ite_eq_right signed,Test.atState,
+        arithmetic,Cell.atState,Expr.atState]
+      split
+      · rename_i h; rw [ite_eq_left (of_decide_eq_true h)]
+      · rename_i h; rw [ite_eq_right (fun p => h (decide_eq_true p))]
+        cases inf
+        · exact ⟨.trap .overflow site,rfl,by nofun,rfl⟩
+        · exact ⟨.proofGap site,rfl,by nofun,rfl⟩
+  | add | mul =>
     cases h
     simp only [Option.map_some,Option.getD_some,Test.atState,
       arithmetic,Cell.atState,Expr.atState]
@@ -88,18 +105,24 @@ theorem calculate_sound (h : calculate t a b op = some (v,c))
       split at h
       · rename_i e; cases h; rw [e.2]; rfl
       · cases h; rfl
+  | rem =>
+    cases b <;> try contradiction
+    rename_i d
+    cases d with
+    | zero => contradiction
+    | succ d => cases h; rfl
 
-def Simulates (δ : Frame Nat → Move) (s : Frame Nat) (r : Result) :=
-  ∃ o, Finishes δ s o ∧ o ≠ .stuck ∧ o.observe = r
+def Simulates (δ : State → Move) (s : Frame Value) (r : Result) :=
+  ∃ o, Finishes δ (.top s) o ∧ o ≠ .stuck ∧ o.observe = r
 
-private theorem Simulates.prepend (h : Simulates δ t r) (e : δ s = .more t) :
+private theorem Simulates.prepend (h : Simulates δ t r) (e : δ (.top s) = .more (.top t)) :
     Simulates δ s r := by
   obtain ⟨o,fin,ok,eq⟩ := h
   exact ⟨o,.more e fin,ok,eq⟩
 
 private theorem collected (h : collect s fields = some xs) (a : Agrees x w s f)
     (found : fields.lookup i = some b) :
-    f.get (.slot i) = some ((Plan.variable i b).atState x (transfer x w xs)) := by
+    f.get (.slot i) = some (.word ((Plan.variable i b).atState x (transfer x w xs))) := by
   induction fields generalizing xs with
   | nil => contradiction
   | cons field fs ih =>
@@ -150,7 +173,7 @@ private theorem finish_sound (h : Cut.finish edge s = some t) (a : Agrees x w s 
 
 -- A cut delegates only a successful continuation. Zero remaining
 -- visits signal fault; no real machine transition represents a timeout.
-def Resumes (δ : Frame Nat → Move) (x : Nat → Nat) (cut : Option Cut)
+def Resumes (δ : State → Move) (x : Nat → Nat) (cut : Option Cut)
     (k : Values → Result) :=
   ∀ edge, cut = some edge → ∀ w f, Agrees x w edge.plan.abstractFrame f →
     k w ≠ .fault → Simulates δ f (k w)
@@ -167,20 +190,22 @@ theorem explore_sound (h : explore p mode cut fuel s = some tree)
     have atPC : f.fetch p = some ins := by
       simpa only [Frame.fetch,a.pc,a.block] using fetch
     cases ins with
+    | tuple | project | call => contradiction
     | const d t n =>
       obtain ⟨v,e,r⟩ := Option.bind_eq_some_iff.mp rest
       apply (ih r (a.write _ v none) ok).prepend
-      simp only [step,atPC,lit_sound e]
+      simp only [step,Stack.top,Stack.write,atPC,lit_sound e]
     | copy d src take =>
       obtain ⟨v,e,r⟩ := Option.bind_eq_some_iff.mp rest
       apply (ih r (a.write d v _) ok).prepend
-      simp only [step,atPC,a.read e]
+      simp only [step,Stack.top,Stack.write,atPC,a.read e]
     | extend d src _ _ =>
       obtain ⟨v,e,r⟩ := Option.bind_eq_some_iff.mp rest
       apply (ih r (a.write _ v none) ok).prepend
-      simp only [step,atPC,a.read e]
+      simp only [step,Stack.top,Stack.write,atPC,a.read e]
     | jump j =>
-      have move : step p mode 0 f = .more (f.goto j) := by rw [step,atPC]
+      have move : step p mode 0 (.top f) = .more (.top (f.goto j)) := by
+        simp only [step,Stack.top,Stack.goto,atPC]
       apply Simulates.prepend _ move
       cases cut with
       | none => exact ih rest (a.goto j) ok
@@ -198,10 +223,11 @@ theorem explore_sound (h : explore p mode cut fuel s = some tree)
       | bit => contradiction
       | num v =>
         cases q
-        exact ⟨.normal (v.atState x w),.stop (by simp only [step,atPC,a.read e,Cell.atState]),by nofun,rfl⟩
+        exact ⟨.normal (v.atState x w),
+          .stop (by simp only [step,Stack.top,atPC,a.read e,Cell.atState,leave]),by nofun,rfl⟩
     | trap kind i =>
       cases rest
-      refine ⟨terminal mode 0 kind i,.stop (by rw [step,atPC]),?_,?_⟩ <;>
+      refine ⟨terminal mode 0 kind i,.stop (by simp only [step,Stack.top,atPC,List.length_nil,Nat.add_zero]),?_,?_⟩ <;>
         unfold terminal <;> split <;> first | rfl | nofun
     | branch i y n =>
       obtain ⟨v,e,r⟩ := Option.bind_eq_some_iff.mp rest
@@ -216,12 +242,12 @@ theorem explore_sound (h : explore p mode cut fuel s = some tree)
         · rename_i ec
           rw [ite_eq_left ec]
           apply (ih ey (a.goto y) ok).prepend
-          simp only [step,atPC,a.read e,Cell.atState,ec]
+          simp only [step,Stack.top,atPC,a.read e,Cell.atState,ec]
           rfl
         · rename_i ec
           rw [ite_eq_right ec]
           apply (ih en (a.goto n) ok).prepend
-          simp only [step,atPC,a.read e,Cell.atState,Bool.eq_false_iff.mpr ec]
+          simp only [step,Stack.top,atPC,a.read e,Cell.atState,Bool.eq_false_iff.mpr ec]
           rfl
     | binary d t op inf i j site =>
       obtain ⟨va,ea,r⟩ := Option.bind_eq_some_iff.mp rest
@@ -236,10 +262,10 @@ theorem explore_sound (h : explore p mode cut fuel s = some tree)
           obtain ⟨⟨v,c⟩,found,r⟩ := Option.bind_eq_some_iff.mp r
           obtain ⟨body,ebody,q⟩ := Option.bind_eq_some_iff.mp r
           cases q
-          let next := fun n => Move.more (f.write (.reg d) n)
-          have e : step p mode 0 f =
+          let next := fun n => Move.more (.top (f.write (.reg d) (.word n)))
+          have e : step p mode 0 (.top f) =
               arithmetic t op inf site (u.atState x w) (b.atState x w) next := by
-            simp only [step,atPC,a.read ea,a.read eb,Cell.atState,next]
+            simp only [step,Stack.top,Stack.write,atPC,a.read ea,a.read eb,Cell.atState,next]
           have z := calculate_sound found x w inf site next
           rw [Tree.check_run] at ok ⊢
           dsimp only at z

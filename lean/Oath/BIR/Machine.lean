@@ -1,6 +1,6 @@
 import Std
 
-/- The scalar part of Blood 0.0.22's BIR v31. No Oath syntax or symbolic
+/- The pure integer and pair fragment of Blood 0.0.22's BIR v31. No Oath syntax or symbolic
    expressions enter the transition function. Registers and slots inhabit
    separate address spaces. The decoder checks their types; in this fragment
    all stored values are nonnegative, with unit represented by zero and
@@ -8,11 +8,11 @@ import Std
 namespace Oath.BIR
 
 inductive Ty where
-  | unit | bool | u8 | u16 | u32 | u64 | i64
+  | unit | bool | u8 | u16 | u32 | u64 | i64 | pair
   deriving DecidableEq, Repr
 
 def Ty.width : Ty → Nat
-  | .unit => 0 | .bool => 1 | .u8 => 8 | .u16 => 16 | .u32 => 32
+  | .unit | .pair => 0 | .bool => 1 | .u8 => 8 | .u16 => 16 | .u32 => 32
   | .u64 | .i64 => 64
 
 def Ty.bits (t : Ty) := if t = .i64 then 63 else t.width
@@ -30,7 +30,7 @@ inductive Loc where
   deriving DecidableEq, Repr
 
 inductive Bin where
-  | add | sub | mul | div | eq | lt | le | gt | ge
+  | add | sub | mul | div | rem | eq | lt | le | gt | ge
   deriving DecidableEq, Repr
 
 abbrev Origin := Option Nat
@@ -40,6 +40,9 @@ inductive Instr where
   | copy (dst src : Loc) (take : Bool)
   | extend (dst src : Nat) (fromTy toTy : Ty)
   | binary (dst : Nat) (type : Ty) (op : Bin) (inferred : Bool) (x y : Nat) (site : Origin)
+  | tuple (dst x y : Nat)
+  | project (dst slot : Nat) (high : Bool)
+  | call (dst callee arg : Nat) (site : Origin)
   | jump (target : Nat)
   | branch (cond yes no : Nat)
   | ret (reg : Nat)
@@ -56,24 +59,37 @@ structure Plan where
   fields : List (Nat × Bool) -- slot, true for Bool and false for Nat
   deriving DecidableEq, Repr
 
+structure Function where
+  params : List Ty
+  result : Ty
+  blocks : List (List Instr)
+  deriving DecidableEq, Repr
+
 structure Program where
   name : List Nat
   params : List Ty
   result : Ty
   blocks : List (List Instr)
   loop : Option Plan
+  callees : List Function
+  recursive : Option Nat
   deriving DecidableEq, Repr
+
+def Program.lookup (p : Program) : Nat → Option Function
+  | 0 => some ⟨p.params,p.result,p.blocks⟩
+  | i+1 => p.callees[i]?
 
 structure Frame (α : Type) where
   block : Nat
   pc : Nat
   get : Loc → Option α
 
-def start (p : Program) (inputs : Nat → α) : Frame α :=
+def initial (p : Program) (inputs : Nat → α) : Frame α :=
   ⟨0,0,fun | .slot i => if i < p.params.length then some (inputs i) else none | _ => none⟩
 
-def Frame.fetch (s : Frame α) (p : Program) : Option Instr := do
-  let block ← p.blocks[s.block]?
+def Frame.fetch (s : Frame α) (p : Program) (id : Nat := 0) : Option Instr := do
+  let f ← p.lookup id
+  let block ← f.blocks[s.block]?
   block[s.pc]?
 
 def Frame.goto (s : Frame α) (b : Nat) : Frame α := {s with block := b, pc := 0}
@@ -81,11 +97,50 @@ def Frame.goto (s : Frame α) (b : Nat) : Frame α := {s with block := b, pc := 
 def Frame.write (s : Frame α) (dst : Loc) (v : α) (kill : Option Loc := none) : Frame α :=
   ⟨s.block,s.pc+1,fun i => if i = dst then some v else if some i = kill then none else s.get i⟩
 
+inductive Value where
+  | word (n : Nat)
+  | pair (a b : Nat)
+  deriving DecidableEq, Repr
+
+-- A saved frame still points at the call instruction. Returning writes
+-- exactly one destination and advances that frame to its successor.
+structure Saved (α : Type) where
+  id : Nat
+  frame : Frame α
+  dst : Nat
+
+structure Stack (α : Type) where
+  id : Nat
+  frame : Frame α
+  saved : List (Saved α)
+
+def Stack.top (f : Frame α) : Stack α := ⟨0,f,[]⟩
+
+def Stack.write (s : Stack α) (d : Loc) (v : α) (kill : Option Loc := none) :=
+  {s with frame := s.frame.write d v kill}
+
+def Stack.goto (s : Stack α) (b : Nat) := {s with frame := s.frame.goto b}
+
+def argument (v : α) : Frame α :=
+  ⟨0,0,fun | .slot 0 => some v | _ => none⟩
+
+def Stack.enter (s : Stack α) (d callee : Nat) (v : α) : Stack α :=
+  ⟨callee,argument v,⟨s.id,s.frame,d⟩ :: s.saved⟩
+
+def Saved.resume (caller : Saved α) (rest : List (Saved α)) (v : α) : Stack α :=
+  ⟨caller.id,caller.frame.write (.reg caller.dst) v,rest⟩
+
+abbrev State := Stack Value
+
+def start (p : Program) (x : Nat → Nat) : State :=
+  .top (initial p fun i => Value.word (x i))
+
 inductive Outcome where
   | normal (value : Nat)
   | denied
   | trap (kind : Trap) (site : Origin)
   | proofGap (site : Origin)
+  | outsideProfile (site : Origin)
   | stuck
   deriving DecidableEq, Repr
 
@@ -101,7 +156,7 @@ theorem denied_iff :
   split <;> simp_all
 
 inductive Move where
-  | more (next : Frame Nat)
+  | more (next : State)
   | stop (result : Outcome)
 
 def arithmetic (ty : Ty) (op : Bin) (inferred : Bool) (site : Origin)
@@ -109,55 +164,77 @@ def arithmetic (ty : Ty) (op : Bin) (inferred : Bool) (site : Origin)
   let fail := fun t => Move.stop (if inferred then .proofGap site else .trap t site)
   match op with
   | .add => if a + b < 2 ^ ty.bits then k (a+b) else fail .overflow
-  | .sub => if b ≤ a then k (a-b) else fail .overflow
+  | .sub =>
+    if ty = .i64 then
+      if b ≤ a ∧ a-b < 2^63 then k (a-b) else .stop (.outsideProfile site)
+    else if b ≤ a then k (a-b) else fail .overflow
   | .mul => if a * b < 2 ^ ty.bits then k (a*b) else fail .overflow
   | .div => if b = 0 then fail .divisionByZero else k (a/b)
+  | .rem => if b = 0 then fail .divisionByZero else k (a%b)
   | .lt => k (decide (a < b)).toNat
   | .le => k (decide (a ≤ b)).toNat
   | .gt => k (decide (b < a)).toNat
   | .ge => k (decide (b ≤ a)).toNat
   | .eq => k (decide (a = b)).toNat
 
-def step (p : Program) (mode : Mode) (depth : Nat) (s : Frame Nat) : Move :=
-  match s.fetch p with
+def leave (saved : List (Saved Value)) (v : Value) : Move :=
+  match saved with
+  | caller :: rest => .more (caller.resume rest v)
+  | [] => match v with | .word n => .stop (.normal n) | .pair .. => .stop .stuck
+
+def step (p : Program) (mode : Mode) (depth : Nat) (s : State) : Move :=
+  match s.frame.fetch p s.id with
   | none => .stop .stuck
-  | some (.const dst _ v) => .more (s.write (.reg dst) v)
+  | some (.const dst _ v) => .more (s.write (.reg dst) (.word v))
   | some (.copy dst src take) =>
-    match s.get src with
+    match s.frame.get src with
     | none => .stop .stuck
     | some v => .more (s.write dst v (if take then some src else none))
   | some (.extend dst src _ _) =>
-    match s.get (.reg src) with
+    match s.frame.get (.reg src) with
     | none => .stop .stuck
     | some v => .more (s.write (.reg dst) v)
   | some (.binary dst t op inferred a b site) =>
-    match s.get (.reg a), s.get (.reg b) with
-    | some x, some y => arithmetic t op inferred site x y fun n => .more (s.write (.reg dst) n)
+    match s.frame.get (.reg a), s.frame.get (.reg b) with
+    | some (.word x), some (.word y) =>
+      arithmetic t op inferred site x y fun n => .more (s.write (.reg dst) (.word n))
     | _, _ => .stop .stuck
+  | some (.tuple d i j) =>
+    match s.frame.get (.reg i), s.frame.get (.reg j) with
+    | some (.word a), some (.word b) => .more (s.write (.reg d) (.pair a b))
+    | _, _ => .stop .stuck
+  | some (.project d slot high) =>
+    match s.frame.get (.slot slot) with
+    | some (.pair a b) => .more (s.write (.reg d) (.word (if high then b else a)))
+    | _ => .stop .stuck
+  | some (.call d callee arg _) =>
+    match s.frame.get (.reg arg) with
+    | some (.word v) => .more (s.enter d callee (.word v))
+    | _ => .stop .stuck
   | some (.jump b) => .more (s.goto b)
   | some (.branch c y n) =>
-    match s.get (.reg c) with
-    | some 1 => .more (s.goto y)
-    | some 0 => .more (s.goto n)
+    match s.frame.get (.reg c) with
+    | some (.word 1) => .more (s.goto y)
+    | some (.word 0) => .more (s.goto n)
     | _ => .stop .stuck
   | some (.ret r) =>
-    match s.get (.reg r) with
-    | some v => .stop (.normal v)
+    match s.frame.get (.reg r) with
+    | some v => leave s.saved v
     | none => .stop .stuck
-  | some (.trap k i) => .stop (terminal mode depth k i)
+  | some (.trap k i) => .stop (terminal mode (depth + s.saved.length) k i)
 
 -- Execution has no gas parameter. A finite derivation includes the final
 -- transition. Its existence precludes every infinite path from this state.
-inductive Finishes (δ : Frame Nat → Move) : Frame Nat → Outcome → Prop where
+inductive Finishes (δ : State → Move) : State → Outcome → Prop where
   | stop : δ s = .stop o → Finishes δ s o
   | more : δ s = .more t → Finishes δ t o → Finishes δ s o
 
-inductive Reaches (δ : Frame Nat → Move) (s : Frame Nat) : Frame Nat → Prop where
+inductive Reaches (δ : State → Move) (s : State) : State → Prop where
   | start : Reaches δ s s
   | more : Reaches δ s t → δ t = .more u → Reaches δ s u
 
-def Diverges (δ : Frame Nat → Move) (s : Frame Nat) :=
-  ∃ path : Nat → Frame Nat, path 0 = s ∧ ∀ n, δ (path n) = .more (path (n+1))
+def Diverges (δ : State → Move) (s : State) :=
+  ∃ path : Nat → State, path 0 = s ∧ ∀ n, δ (path n) = .more (path (n+1))
 
 /-- From any reachable frame an execution either produces the specified
     result immediately or advances with a finite derivation of that result.
@@ -202,7 +279,7 @@ def Executes (p : Program) (mode : Mode) (x : Nat → Nat) (o : Outcome) :=
 -- A bounded observer for concrete checks. Exhausting it produces no
 -- evidence. The execution relation and the simulation use no step bound.
 def runSteps (p : Program) (mode : Mode) (depth : Nat) :
-    Nat → Frame Nat → Option Outcome
+    Nat → State → Option Outcome
   | 0, _ => none
   | n+1, s =>
     match step p mode depth s with

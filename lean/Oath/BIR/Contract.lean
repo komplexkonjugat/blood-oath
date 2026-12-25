@@ -17,7 +17,7 @@ def Expr.inScope (arity : Nat) : Expr → Bool
   | .field _ => false
   | .lit n => n ≤ 64
   | .add a b | .sub a b | .mul a b => a.inScope arity && b.inScope arity
-  | .div a d => a.inScope arity && d < 64
+  | .div a d | .rem a d => a.inScope arity && d < 64
   | .half a => a.inScope arity
 
 def Test.inScope (arity : Nat) : Test → Bool
@@ -121,7 +121,7 @@ def validate (bytes : List Nat) (m : Module) :=
   (linkRun .contract bytes).any fun (p,t) =>
     c.inScope && decide (c.shape p ∧ c.validInput c.witness.1 c.witness.2 ∧
       (c.compact = true → definitionAt m 127 = some productBody) ∧
-      (t.isLoop = true → Loop.pinned m 202 = true)) &&
+      t.extensions m 202 = true) &&
       matchesRoots m (c.entry t) (c.live t)
 
 def Returns (p : Program) (a b : Nat) :=
@@ -165,17 +165,16 @@ private theorem instance_goal (L : Library D) (h : Has D f (c.entry t))
   exact ⟨_,root⟩
 
 theorem sound {t : Computation} (L : Library D) (support : c.enc.supported D)
-    (pins : t.isLoop → Loop.Pins D 202)
+    (pins : Computation.Pins D 202 t)
     (shape : c.shape p) (bounds : c.validInput c.witness.1 c.witness.2)
     (recovers : Computation.Matches p .contract t)
     (general : Has D f (c.entry t)) (witness : Has D g (c.live t)) : c.Adequate p := by
   have u := Computation.well_formed recovers c.defined
-  have loopPins : (t.check c.defined).isLoop → Loop.Pins D 202 := by
-    rw [Computation.check_isLoop]; exact pins
+  have checked := pins.check c.defined
   have point (a b : Nat) (valid : c.validInput a b) : c.Point p a b := by
     obtain ⟨_,goalProof⟩ := c.instance_goal L general valid
     have args := arguments_denote D a b
-    obtain ⟨post,denied⟩ := Computation.correct (mode := .contract) L loopPins
+    obtain ⟨post,denied⟩ := Computation.correct (mode := .contract) L checked
       (by nofun) support args u goalProof (L.test support args c.domain)
     have ret (d : c.domainAt a b = true) : c.Returns p a b := by
       obtain ⟨_,normal,_,result⟩ := post d
@@ -188,7 +187,7 @@ theorem sound {t : Computation} (L : Library D) (support : c.enc.supported D)
       have eq := fin.2.2 _ bad.1
       contradiction
   have args := arguments_denote D c.witness.1 c.witness.2
-  have liveProof := Computation.admitted L loopPins support args u witness (L.test support args c.domain)
+  have liveProof := Computation.admitted L checked support args u witness (L.test support args c.domain)
   exact ⟨shape,point,bounds,liveProof.1,(point _ _ bounds).1 liveProof.1⟩
 
 /-- From literal BIR bytes, the checked OCS/OCP tables, and an independent
@@ -206,7 +205,7 @@ theorem checkModule_adequate (ok : checkModule fuel m ps = true)
     split
     · exact ⟨by nofun,checked_def h (mul ‹_›)⟩
     · exact ⟨by nofun,.refl⟩
-  exact ⟨p,a,c.sound l support (fun u => Loop.pins_of_checked h (pins u))
+  exact ⟨p,a,c.sound l support (Computation.pins_of_checked h pins)
     shape valid r entryProof liveProof⟩
 
 /-- If the machine denies the selected admission witness, even a freshly

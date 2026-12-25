@@ -231,7 +231,8 @@ def graphTests (r : Runner) : IO Unit := do
 def graphCorpus (r : Runner) (dir : System.FilePath) : IO Unit := do
   for (name,count,cost) in [("unsigned",6,118376),("mergesort",8,219544),("index",22,895940),
       ("examples",23,905541),("combined",27,1003600),("compute",14,1079494),
-      ("transfer",16,320650),("double",4,333995),("repeated",6,402754),("equiv",8,417621)] do
+      ("transfer",16,320650),("double",4,333995),("repeated",6,402754),("equiv",8,417621),
+      ("bisect",8,444367),("split",8,458461),("bisect-split",11,539899)] do
     let s := dir / s!"{name}.ogs"
     let p := dir / s!"{name}.ogp"
     let bytes ← Frame.graphFiles s p
@@ -269,6 +270,19 @@ def graphCorpus (r : Runner) (dir : System.FilePath) : IO Unit := do
           (5,1,"5.live_"),(6,0,"6.entry_"),(6,1,"6.live_"),(7,0,"7.equiv_")] do
         let bad := g.set part {g[part]! with proofs := g[part]!.proofs.set idx [Node.con .zero]}
         pair r s!"damaged substitution {role}" (encodeGraph bad) false false role
+    if name == "bisect" || name == "split" then
+      require name (ns == (if name == "bisect" then 18633 else 18653) &&
+        g.map Segment.deps == [[],[0],[0],[2],[1],[1,4],[1,2,3,5],[1,2,3,6]])
+      for (part,idx,role) in [(3,6,"3.rec_bound"),(3,7,"3.rec_total"),(7,0,"7.entry_"),(7,1,"7.live_")] do
+        let bad := g.set part {g[part]! with proofs := g[part]!.proofs.set idx [Node.con .zero]}
+        pair r s!"damaged recursive {name} {role}" (encodeGraph bad) false false role
+    if name == "bisect-split" then
+      require name (ns == 20317 && g.map (·.spec.length) == [202,2,17,21,4,7,10,2,12,2,1] &&
+        g[10]!.deps == [1,2,3,7,9])
+      for (part,idx,role) in [(3,2,"3.bind_ok"),(7,0,"7.entry_"),(7,1,"7.live_"),
+          (9,0,"9.entry_"),(9,1,"9.live_"),(10,0,"10.equiv_")] do
+        let bad := g.set part {g[part]! with proofs := g[part]!.proofs.set idx [Node.con .zero]}
+        pair r s!"damaged recursive substitution {role}" (encodeGraph bad) false false role
     let remaining := Segments.remainingGraph .start (Graph.layout g) Graph.maxFuel
     require s!"{name}: fuel" (remaining == some (Graph.maxFuel-cost) &&
       checkGraph cost g && !checkGraph (cost-1) g)

@@ -53,7 +53,7 @@ private def check (modules names : Array String) : IO Unit := IO.FS.withTempDir 
 
 def main (args : List String) : IO Unit := do
   let names ← roots "Audit.lean"
-  unless names.size >= 149 &&
+  unless names.size >= 160 &&
       ["Oath.action_replace","Oath.action_up","Oath.Red.betaMany","Oath.Ty.appMany",
        "Oath.checkModule_sound","Oath.consistency","Oath.module_consistency",
        "Oath.extension_consistency","Oath.checkModule_prefixes","Oath.Red.opaqueSlot",
@@ -74,11 +74,15 @@ def main (args : List String) : IO Unit := do
        "Oath.BIR.checked_def","Oath.BIR.canonical_number","Oath.BIR.canonical_bit",
        "Oath.BIR.canonical_pair","Oath.BIR.path_number","Oath.BIR.path_bit",
        "Oath.BIR.Library.tree","Oath.BIR.Library.correct","Oath.BIR.Library.onDomain",
-       "Oath.BIR.Library.product","Oath.BIR.Library.quotient","Oath.BIR.explore_sound",
+        "Oath.BIR.Library.product","Oath.BIR.Library.quotient","Oath.BIR.Library.remainder","Oath.BIR.explore_sound",
        "Oath.BIR.Loop.recover_sound","Oath.BIR.Loop.tuple_reads","Oath.BIR.Loop.pins_of_checked",
        "Oath.BIR.Loop.witness","Oath.BIR.Loop.Pins.finite","Oath.BIR.Loop.Pins.terminates",
        "Oath.BIR.Loop.Pins.exactRun","Oath.BIR.Loop.Pins.live","Oath.BIR.Loop.Pins.equalRuns",
-       "Oath.BIR.Loop.Body.denotes","Oath.BIR.Loop.normal_execution","Oath.BIR.Loop.denied_execution",
+        "Oath.BIR.Loop.Body.denotes","Oath.BIR.Loop.normal_execution","Oath.BIR.Loop.denied_execution",
+        "Oath.BIR.Calls.walk_sound","Oath.BIR.Calls.recur_sound","Oath.BIR.Calls.recover_sound",
+        "Oath.BIR.Calls.pins_of_checked","Oath.BIR.Calls.Path.sub_render","Oath.BIR.Calls.Body.sub_family",
+        "Oath.BIR.Calls.Path.denotes","Oath.BIR.Calls.Body.denotes",
+        "Oath.BIR.Calls.normal_execution","Oath.BIR.Calls.denied_execution",
        "Oath.BIR.Computation.family_denotes","Oath.BIR.Computation.correct","Oath.BIR.Computation.admitted",
        "Oath.BIR.Contract.checkModule_adequate","Oath.BIR.Frozen.checkGraph_adequate",
        "Oath.BIR.Frozen.refuse_mismatch","Oath.BIR.Equiv.sound","Oath.BIR.Equiv.checkGraph_adequate"].all names.contains do
@@ -111,6 +115,15 @@ def main (args : List String) : IO Unit := do
            ["mul_fault_checked","mul_fault_refused","back_fault_checked","back_fault_refused"].all
              controls.contains do
       throw (IO.userError "incomplete loop or fault theorem selection")
-    check #["Oath","Oath.Examples","KernelReplay","ScalarReplay","LoopReplay","LoopSemantics","FaultReplay"]
-      (names ++ pairs ++ scalar ++ runs ++ loops ++ controls)
+    let recursion := #["CallContract","CallReplay","PairReplay","CallSemantics","CallFaults"]
+    let results := (← recursion.mapM fun name => roots s!"{name}.lean").flatten
+    unless ["recede_checked","bisect_graph_checked","split_graph_checked","recursive_equiv_checked",
+            "recede_validated","bisect_validated","split_validated","recursive_equiv_validated",
+            "recede_semantics","bisect_semantics","split_semantics","recursive_equiv_semantics",
+            "rise_fault_checked","rise_fault_refused","field_fault_checked","field_fault_refused"].all
+              results.contains do
+      throw (IO.userError "incomplete recursive theorem selection")
+    check (#["Oath","Oath.Examples","KernelReplay","ScalarReplay","LoopReplay","LoopSemantics",
+             "FaultReplay"] ++ recursion)
+      (names ++ pairs ++ scalar ++ runs ++ loops ++ controls ++ results)
   | _ => throw (IO.userError "usage: lean --run External.lean [--artifacts]")

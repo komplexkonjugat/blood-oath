@@ -23,6 +23,11 @@ def countdownContract : Contract :=
   ⟨"oath_input:demo.countdown".toList.map Char.toNat, .u8,
     .lt (.lit 0) (.input 0), none, .predicate (.eq (.input 0) (.lit 0)), (1,0),true,true⟩
 
+def recedeContract : Contract :=
+  {countdownContract with
+    name := "oath_input:demo.recede".toList.map Char.toNat
+    post := .predicate (.eq (.input 0) (.lit 1))}
+
 def million := [false,false,false,false,false,false,true,false,false,true,
                 false,false,false,false,true,false,true,true,true,true]
 
@@ -32,6 +37,15 @@ def doubleClaim : Frozen :=
 
 def repeatedClaim : Frozen :=
   {doubleClaim with name := "oath_input:demo.repeated".toList.map Char.toNat, witness := 3}
+
+def bisectClaim : Frozen :=
+  {doubleClaim with name := "oath_input:demo.bisect".toList.map Char.toNat}
+
+def splitClaim : Frozen :=
+  {doubleClaim with name := "oath_input:demo.split".toList.map Char.toNat}
+
+def recursiveComparison : Oath.BIR.Equiv :=
+  ⟨doubleClaim.domain,doubleClaim.function,bisectClaim.name,splitClaim.name,5,5⟩
 
 def comparison : Oath.BIR.Equiv :=
   ⟨doubleClaim.domain,doubleClaim.function,repeatedClaim.name,doubleClaim.name,3,5⟩

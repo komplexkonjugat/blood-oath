@@ -48,7 +48,13 @@ def faultGraph (g : Graph) (name : String) : IO Graph := do
   let first := [base,Segment.mk [0] spec []]
   if name == "mul" then return first ++ [⟨[1],root,ps⟩]
   let some loops := g[2]? | throw (IO.userError "missing loop library")
-  return first ++ [loops,⟨[1,2],root,ps⟩]
+  if name == "back" then return first ++ [loops,⟨[1,2],root,ps⟩]
+  let some recursive := g[3]? | throw (IO.userError "missing recursion library")
+  return first ++ [loops,recursive,⟨[1,2,3],root,ps⟩]
+
+def faultBytes (name : String) : IO (List Nat) := do
+  let s ← IO.FS.readFile s!"Checks/{name}-bir.hex"
+  return (← unhex s.trimAscii.toString).data.toList.map UInt8.toNat
 
 -- Repack the checked x+x instruction as x*x, preserving its origin
 -- and both operand registers. Match the return as well as the operation.
@@ -65,6 +71,25 @@ def squareClaim : Frozen :=
 
 def zeroClaim : Frozen :=
   ⟨repeatedClaim.name,lam N (glob 37 ⋆ ♯0 ⋆ numeral 1),lam N Z,1⟩
+
+def riseClaim : Frozen :=
+  ⟨"oath_input:demo.rise".toList.map Char.toNat,squareClaim.domain,
+    lam N (plus (numeral 1) ♯0),5⟩
+
+def fieldClaim : Frozen :=
+  ⟨"oath_input:demo.field".toList.map Char.toNat,squareClaim.domain,lam N (numeral 1),5⟩
+
+def riseRun (guarded : Bool) : Computation :=
+  let sum := Expr.add (.input 0) (.input 2)
+  let ret := Calls.Path.yield sum (.lit 0)
+  .calls ⟨false,.call (.input 0) (.yield (.input 0) (.lit 0)),
+    .branch (.eq (.input 0) (.lit 0)) (.yield (.lit 1) (.lit 0))
+      (.call (.lit 0) (if guarded then .guard (.fits .i64 sum) ret else ret)),none⟩
+
+def fieldRun (high : Bool) : Computation :=
+  .calls ⟨true,.call (.input 0) (.yield (.input high.toNat) (.lit 0)),
+    .branch (.eq (.input 0) (.lit 0)) (.yield (.lit 1) (.lit 2))
+      (.call (.lit 0) (.yield (.input 0) (.input 1))),none⟩
 
 def squareRun (guarded : Bool) : Computation :=
   let v := Expr.mul (.input 0) (.input 0)
@@ -84,8 +109,8 @@ def repeatedRun (stale : Bool) : Computation :=
 def faultMatches (bytes : List Nat) (c : Frozen) (g : Graph) (real bad : Computation) :=
   let m := Graph.statements g
   (linkRun .frozen bytes).any fun (p,t) =>
-    t == real && bad.isLoop == real.isLoop && Frozen.libraries g t.isLoop &&
-    pinned m && signedPins m && (!t.isLoop || Loop.pinned m 204) &&
+    t == real && bad.fueled == real.fueled && bad.recursive == real.recursive &&
+    Frozen.libraries g t.fueled t.recursive && pinned m && signedPins m && t.extensions m 204 &&
     c.rootsAt g m (g.length-1) p bad
 
 -- Swap the two targets of the actual midpoint entry terminator. Match
