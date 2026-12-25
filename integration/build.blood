@@ -17,12 +17,13 @@ const ROOTS: [str; 18] = [
     "examples", "counter_sorts", "counter_search", "counter_index",
     "halves", "unsigned", "execution", "bridge", "flags", "iteration"
 ]
-const LIBRARY: [str; 18] = [
+const LIBRARY: [str; 26] = [
     "addition", "binary", "boundary", "capacity", "carry", "height", "insertion", "linear", "logic", "merge",
-    "mergesort", "midpoint", "order", "permutation", "run", "sequences", "slice", "unique"
+    "mergesort", "midpoint", "order", "permutation", "run", "sequences", "slice", "unique",
+    "bits", "product", "digits", "polynomial", "euclidean", "squares", "machine_bounds", "compute"
 ]
 const LINKED: [str; 3] = ["midpoint", "midpoint_u32", "first"]
-const GRAPHS: [str; 5] = ["unsigned", "mergesort", "index", "examples", "combined"]
+const GRAPHS: [str; 6] = ["unsigned", "mergesort", "index", "examples", "combined", "compute"]
 
 struct Error { message: str }
 

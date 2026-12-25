@@ -32,7 +32,7 @@ private def standalone (dir : System.FilePath) : IO Unit := do
       throw (IO.userError "over-budget request should be a usage error")
     if dag then graphs := graphs + 1 else count := count + 1
   unless count == 21 do throw (IO.userError s!"expected 21 exported modules, got {count}")
-  unless graphs == 5 do throw (IO.userError s!"expected 5 exported graphs, got {graphs}")
+  unless graphs == 6 do throw (IO.userError s!"expected 6 exported graphs, got {graphs}")
   IO.println s!"Standalone Lean CLI checked {count} modules and {graphs} graphs and refused all zero-fuel replays"
 
 def main (args : List String) : IO Unit := do
