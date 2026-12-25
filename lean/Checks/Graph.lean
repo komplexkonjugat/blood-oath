@@ -13,14 +13,15 @@ private def digest (tag : String) (ctx data : ByteArray) :=
 
 private def unknown := ByteArray.mk (Array.replicate 32 0)
 
-private def encodeGraph (g : Graph) (edit : Nat → ByteArray → ByteArray := fun _ p => p) :
+private def encodeGraph (g : Graph)
+    (edit : Nat → ByteArray → ByteArray → ByteArray × ByteArray := fun _ s p => (s,p)) :
     ByteArray × ByteArray := Id.run do
   let mut s := uint (ByteArray.mk #[79,71,83,1]) g.length
   let mut p := uint ByteArray.empty g.length
   let mut ids : Array ByteArray := #[]
   for part in g do
     let (a,b) := encode part.spec part.proofs
-    let b := edit ids.size b
+    let (a,b) := edit ids.size a b
     let ctx := part.deps.foldl (fun c i => c ++ ids[i]?.getD unknown) ByteArray.empty
     let id := digest "oath.module.v1" ctx a
     s := put (uint (s ++ id) part.deps.length ++ ctx) a
@@ -71,13 +72,31 @@ private def graphFrames (r : Runner) : IO Unit := do
   let huge := p ++ ByteArray.mk (Array.replicate (Frame.maxGraphBytes-p.size-s.size) 0)
   pair r "exact byte limit, trailing data" (s,huge) false true "malformed graph"
   pair r "aggregate byte overflow" (s,huge.push 0) false true "cannot read regular file"
+  -- The syntax bounds preclude a valid 512 KiB local frame. Pad inside
+  -- the local payload and repair every digest. At the limit the nested
+  -- reader must see the trailing data; one byte later the envelope fails.
+  for n in [Frame.maxBytes,Frame.maxBytes+1] do
+    for spec in [true,false] do
+      let padded := encodeGraph minimal fun _ a b =>
+        let payload := b.extract 36 (b.size-32)
+        let extend := fun (x : ByteArray) k => x ++ ByteArray.mk (Array.replicate (n-k) 0)
+        if spec then
+          let s := extend a a.size
+          (s,frame s payload)
+        else (a,frame a (extend payload b.size))
+      let label := s!"nested {if spec then "OCS" else "OCP"} at {n} bytes"
+      let .error msg := Frame.decodeGraph padded.1 padded.2 | throw (IO.userError label)
+      require label (msg == (if n > Frame.maxBytes then "invalid graph length"
+        else if spec then "malformed statements" else "malformed proofs"))
+      pair r label padded false true (if n > Frame.maxBytes then "malformed graph"
+        else if spec then "malformed statements" else "malformed evidence")
   let g := Examples.diamond
   for fix in [false,true] do
-    let bad := encodeGraph g fun i b =>
-      if i != 1 then b else
+    let bad := encodeGraph g fun i a b =>
+      if i != 1 then (a,b) else
       let changed := corrupt b 4
       let data := changed.extract 0 (b.size-32)
-      if fix then data ++ sha256 data else changed
+      (a,if fix then data ++ sha256 data else changed)
     pair r "nested OCP with repaired proof ID" bad false true
       (if fix then "different statements" else "proof checksum mismatch")
   let (a,b) := encodeGraph [leaf "a",leaf "b" [0]]
@@ -162,6 +181,15 @@ private def limits (r : Runner) : IO Unit := do
   raw r "33 modules" ((wide.set 16 (leaf "n16" (List.range 4))) ++ [leaf "extra" [31]]) false true
   let spec := fun count => (List.range count).map fun j => (⟨s!"n{j}",[.con .nat],none⟩ : Declaration)
   let zeros := fun n => List.replicate n (Node.con .zero)
+  -- The graph still has room in all three over-limit cases.
+  let single := fun n size => (⟨[],spec n,List.replicate n (zeros size)⟩ : Segment)
+  raw r "512 local declarations" [single 512 1] true
+  raw r "513 local declarations" [single 513 1] false true
+  raw r "8192 nodes in one table" [single 1 8192] true
+  raw r "8193 nodes in one table" [single 1 8193] false true
+  let localMax := single 4 8191
+  raw r "32768 local nodes" [localMax] true
+  raw r "32769 local nodes" [{localMax with proofs := localMax.proofs.set 0 (zeros 8192)}] false true
   let full := (List.range 9).map fun i =>
     let count := if i < 8 then 480 else 256
     (⟨chainDeps i,spec count,List.replicate count (zeros 63)⟩ : Segment)
