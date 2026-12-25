@@ -30,6 +30,45 @@ fn ScanFacts.resume(s: ScanFacts, mut g: Tree, c: Context, next: u32) -> u32 fai
     g.app(preserved,lt)
 }
 
+/// Strengthen scan_total's FirstHit with a written promise. Project the
+/// actual return's bound from FirstHit and use the scalar tactics on the
+/// additional goal. The progress theorem itself stays unchanged.
+priv fn scan_promise(mut g: Tree, entry: Obligation, n: u32, xs: u32, total: u32,
+                     promise: u32, mut budget: u64) -> u32 fails { Problem } {
+    let d = entry.domain
+    let valid = g.call("Total",[d,entry.run])
+    let ann = g.call("Holds",[d])
+    let result = g.call("value",[entry.run])
+    let hit = g.call("FirstHit",[n,xs,result])
+    let success = g.bind_all([ann],hit,true)
+    let fiber = g.bind_all([valid],success,false)
+    let ok = g.builtin(.First,[valid,fiber,total])
+    let first = g.builtin(.Second,[valid,fiber,total])
+    let h = g.var(entry.domains.len())
+    let found = g.app(first,h)
+    let skipped = g.call("Skipped",[n,xs,result])
+    let flag = g.app(xs,result)
+    let set = g.call("Holds",[flag])
+    let inside = g.call("Lt",[result,n])
+    let if_inside = g.bind_all([inside],set,true)
+    let rest = g.bind_all([skipped],if_inside,false)
+    let history = g.builtin(.First,[skipped,rest,found])
+    let bound = g.call("index_bound",[n,xs,result,history])
+    let le = g.call("le",[result,n])
+    let c = Context { depth: entry.domains.len()+1 }
+    c.add(mut g,le,true,bound)
+    let extra = replace(mut g,promise,h,result)
+    let check = g.args(extra,"Holds",1) ?? fail Problem { why: "expected a Boolean promise" }
+    let proof = establish(mut g,c,check[0],true,mut budget) ?? fail Problem { why: "unproved scan promise" }
+    let right = g.bind_all([hit],extra,false)
+    let pair = g.builtin(.Pair,[hit,right,found,proof])
+    let claim = g.call("And",[hit,extra])
+    let stronger = g.bind_all([ann],claim,true)
+    let family = g.bind_all([valid],stronger,false)
+    let deliver = g.bind_all([ann],pair,false)
+    g.builtin(.Pair,[valid,family,ok,deliver])
+}
+
 priv fn scan_proofs(mut g: Tree, entry: Obligation, body: u32, mut proofs: Vec<oath.core.Terms>, limit: u64)
     fails { Problem }
 {
@@ -65,10 +104,19 @@ priv fn scan_proofs(mut g: Tree, entry: Obligation, body: u32, mut proofs: Vec<o
     let ih = g.app(inv,i)
     let proof = g.bind_all([array,nat,cont,ih,resume_ty],step,false)
     proofs.push(g.close(proof)?)
-    let spec = g.args(entry.post,"FirstHit",2) ?? fail Problem { why: "expected a first-hit goal" }
+    let claim = entry.post
+    let promise: Option<u32> = .None
+    if g.nodes[claim.to_u64()] is .Lam { body: combined, .. } {
+        let parts = g.args(combined,"And",2) ?? fail Problem { why: "expected a scan conjunction" }
+        let .App { callee, .. } = g.nodes[parts[0].to_u64()] else { fail Problem { why: "missing first-hit goal" } }
+        claim = callee
+        promise = .Some(parts[1])
+    }
+    let spec = g.args(claim,"FirstHit",2) ?? fail Problem { why: "expected a first-hit goal" }
     let visit = g.call("visit",[spec[1]])
     let progress = g.call("progress",[spec[1]])
     let total = g.call("scan_total",[n,spec[1],visit,progress])
+    if promise is .Some(extra) { total = scan_promise(mut g,entry,n,spec[1],total,extra,mut budget)? }
     let instance = g.bind_all(entry.domains,total,false)
     proofs.push(g.close(instance)?)
 }

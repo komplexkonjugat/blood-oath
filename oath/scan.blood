@@ -95,12 +95,21 @@ priv fn scan_step(mut g: Tree, mut m: oath.core.Module, t: Trace) -> u32 fails {
     body
 }
 
-priv fn scan_instance(mut g: Tree, move domains: Vec<u32>, move inputs: Vec<u32>) -> Obligation {
+priv fn scan_instance(mut g: Tree, move domains: Vec<u32>, move inputs: Vec<u32>, promise: u32) -> Obligation {
     let n = g.num(inputs.len())
     let xs = g.call("no_flags",[])
     for j in 0..inputs.len() { xs = g.call("prepend",[inputs[inputs.len()-1-j],xs]) }
     let domain = g.prim(.True)
     let post = g.call("FirstHit",[n,xs])
+    // Keep FirstHit even on an ordinary scan with extra written promises.
+    // start_scan refuses entry preconditions.
+    if g.nodes[promise.to_u64()] is .Lam { body, .. } {
+        let result = g.var(domains.len())
+        let hit = g.app(post,result)
+        let claim = g.call("And",[hit,body])
+        let nat = g.prim(.Nat)
+        post = g.bind_all([nat],claim,false)
+    }
     let visit = g.call("visit",[xs])
     let fuel = g.num(inputs.len()+1)
     let zero = g.num(0)

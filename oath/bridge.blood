@@ -24,9 +24,9 @@ struct Goals {
 // graph supports a stronger theorem for every w >= 2. At the concrete
 // instance keep the doubled width symbolic as add(w,w).
 @derive(Copy)
-priv struct Widths { narrow: u64, w: u32, double: u32 }
+struct Widths { narrow: u64, w: u32, double: u32 }
 
-priv fn Widths.term(ws: Widths, mut g: Tree, width: u64) -> u32 {
+fn Widths.term(ws: Widths, mut g: Tree, width: u64) -> u32 {
     if ws.narrow != 0 && width == ws.narrow { return ws.w }
     if ws.narrow != 0 && width == 2*ws.narrow { return ws.double }
     g.num(width)
@@ -159,9 +159,10 @@ priv fn obligation(mut g: Tree, t: Trace, pol: Policy, narrow: u64, kind: Instan
             domains.push(g.call("Fits",[size,xs[i]]))
         }
     }
-    if t.scan is .Some { return scan_instance(mut g,move domains,move xs) }
-    let (domain,post) = pol.predicates(mut g,xs)
+    let (domain,defined,post) = pol.predicates(mut g,t,ws,xs,domains.len())?
+    if t.scan is .Some { return scan_instance(mut g,move domains,move xs,post) }
     let run = execution(mut g,t,ws,xs)?
+    if defined != g.prim(.True) { run = g.call("guard",[defined,run]) }
     Obligation { domains, inputs: xs, domain, post, run }
 }
 
@@ -192,6 +193,7 @@ fn reconstruct(p: Program, t: Trace, move base: oath.core.Module) -> Goals fails
         general = .Some(move o)
     }
     let entry = obligation(mut g,t,pol,narrow,.Entry)?
+    pol.select(mut g,t,entry)?
     let live = obligation(mut g,t,pol,narrow,.Witness)?
     // Two labels carry all 256 subject bits, within the 64-byte label limit.
     let key = p.key.hex()

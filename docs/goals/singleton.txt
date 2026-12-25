@@ -1,39 +1,42 @@
 base OCS SHA-256 71d0f7e6618b2c68e53ec300418fbc31ea8a3625184208c64830cc0c6de9f575
 
-entry_d184454b7ed46bf0e5c87317b9efa20d:
+entry_a478e479d12e9659d31dff542e22c9c6:
   forall (v0: Nat) ->
   forall (v1: Nat) ->
   forall (v2: Fits(8,v0)) ->
   forall (v3: Fits(8,v1)) ->
-  Correct(both(lt(v0,v1),same(sub(v1,v0),1)),AnyValue,
-    branch(lt(v0,v1),
-      guard(le(v0,v1),
-        branch(same(sub(v1,v0),1),
-          branch(le(v0,v0),
-            branch(lt(v0,v1),
-              guard(le(add(v0,v1),capacity(add(8,8))),
-                guard(lt(0,2),
-                  branch(same(v0,right_size(add(v0,v1))),
-                    returned(v0),
-                    fault))),
+  Correct(both(lt(v0,v1),same(sub(v1,v0),1)),fn (v4: Nat) =>
+  Holds(both(Choose(Bool,both(le(v0,v4),lt(v4,v1)),both(le(add(v0,v1),capacity(add(8,8))),lt(0,2)),True),both(both(le(v0,v4),lt(v4,v1)),same(v4,right_size(add(v0,v1)))))),
+    guard(Choose(Bool,lt(v0,v1),le(v0,v1),True),
+      branch(lt(v0,v1),
+        guard(le(v0,v1),
+          branch(same(sub(v1,v0),1),
+            branch(le(v0,v0),
+              branch(lt(v0,v1),
+                guard(le(add(v0,v1),capacity(add(8,8))),
+                  guard(lt(0,2),
+                    branch(same(v0,right_size(add(v0,v1))),
+                      returned(v0),
+                      fault))),
+                fault),
               fault),
-            fault),
-          denied)),
-      denied))
+            denied)),
+        denied)))
 
-live_d19af0a874826d2d48f1b2397d7116f2:
+live_9703b2ce87fe349572ebb61868a8971f:
   Admitted(both(lt(0,1),same(sub(1,0),1)),
-    branch(lt(0,1),
-      guard(le(0,1),
-        branch(same(sub(1,0),1),
-          branch(le(0,0),
-            branch(lt(0,1),
-              guard(le(add(0,1),capacity(add(8,8))),
-                guard(lt(0,2),
-                  branch(same(0,right_size(add(0,1))),
-                    returned(0),
-                    fault))),
+    guard(Choose(Bool,lt(0,1),le(0,1),True),
+      branch(lt(0,1),
+        guard(le(0,1),
+          branch(same(sub(1,0),1),
+            branch(le(0,0),
+              branch(lt(0,1),
+                guard(le(add(0,1),capacity(add(8,8))),
+                  guard(lt(0,2),
+                    branch(same(0,right_size(add(0,1))),
+                      returned(0),
+                      fault))),
+                fault),
               fault),
-            fault),
-          denied)),
-      denied))
+            denied)),
+        denied)))

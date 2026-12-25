@@ -42,6 +42,12 @@ fn Tree.call(mut g: Tree, name: str, args: Vec<u32>) -> u32 {
     f
 }
 
+fn Tree.builtin(mut g: Tree, op: oath.core.Primitive, args: Vec<u32>) -> u32 {
+    let f = g.prim(op)
+    for arg in args { f = g.app(f,arg) }
+    f
+}
+
 fn Tree.args(g: Tree, id: u32, name: str, arity: u64) -> Option<Vec<u32>> {
     let f = id
     let args: Vec<u32> = []

@@ -68,6 +68,39 @@ priv fn difference(g: Tree, n: u32) -> Option<(u32,u32)> {
     .Some((sum[0],sub[0]))
 }
 
+/// Derive 0 < n from a path that rejects n == 0 (or accepts n != 0).
+/// At zero the path equation contradicts reflexivity; at every successor
+/// the comparison reduces to True. This covers either operand order.
+priv fn nonzero(mut g: Tree, c: Context, n: u32, zero: u32) -> Option<u32> {
+    for left in [false,true] {
+        let eq = g.call("same",if left { [zero,n] } else { [n,zero] })
+        let ne = g.call("neg",[eq])
+        let negated = c.get(eq,false) is .None
+        let h = c.get(if negated { ne } else { eq },negated) ?? continue
+        let nat = g.prim(.Nat)
+        let i = g.var(c.depth)
+        let condition = g.call("same",if left { [zero,i] } else { [i,zero] })
+        if negated { condition = g.call("neg",[condition]) }
+        let ann = if negated { "Holds" } else { "Fails" }
+        let premise = g.call(ann,[condition])
+        let positive = g.call("Lt",[zero,i])
+        let ih = g.bind_all([premise],positive,true)
+        let motive = g.bind_all([nat],ih,false)
+        let truth = g.prim(.True)
+        let falsity = g.prim(.False)
+        let refl = reflexive(mut g,true)
+        let bad = if negated { i } else { g.call("clash",[truth,refl,i]) }
+        let impossible = g.call("Lt",[zero,zero])
+        let absurd = g.call("void",[impossible,bad])
+        let start = g.call(ann,[if negated { falsity } else { truth }])
+        let end = g.call(ann,[if negated { truth } else { falsity }])
+        let base = g.bind_all([start],absurd,false)
+        let step = g.bind_all([nat,ih,end],refl,false)
+        return .Some(g.builtin(.NatElim,[motive,base,step,n,h]))
+    }
+    .None
+}
+
 priv fn strict(mut g: Tree, c: Context, x: u32, y: u32) -> Option<u32> {
     let lt = g.call("lt",[x,y])
     if c.get(lt,true) is .Some(p) { return .Some(p) }
@@ -75,6 +108,7 @@ priv fn strict(mut g: Tree, c: Context, x: u32, y: u32) -> Option<u32> {
     if x == zero && g.nodes[y.to_u64()] is .App { callee, .. } && g.nodes[callee.to_u64()] is .Const(.Succ) {
         return .Some(reflexive(mut g,true))
     }
+    if x == zero && nonzero(mut g,c,y,zero) is .Some(h) { return .Some(h) }
     if difference(g,x) is .Some((a,b)) && b == y {
         let order = g.call("lt",[a,b])
         let h = c.get(order,true) ?? return .None
@@ -160,24 +194,86 @@ priv fn equality(mut g: Tree, c: Context, x: u32, y: u32) -> Option<u32> {
     .None
 }
 
-priv fn establish(mut g: Tree, c: Context, goal: u32, yes: bool) -> Option<u32> {
+/// Prove a short-circuited result or definedness test. If the branch
+/// isn't known yet, retain the deciding equation in each arm, just as
+/// `cases` does in the proof language.
+priv fn choice(mut g: Tree, c: Context, goal: u32, a: Vec<u32>, yes: bool, mut budget: u64) -> Option<u32> {
+    if budget == 0 { return .None }
+    budget -= 1
+    let b = g.prim(.Bool)
+    if a[0] != b { return .None }
+    let z = g.var(c.depth)
+    let result = g.prim(if yes { .True } else { .False })
+    let condition = a[1]
+    let eq = g.builtin(.Id,[b,condition,z])
+    let arms: Vec<u32> = []
+    for take in [true,false] {
+        let side = if take { a[2] } else { a[3] }
+        if establish(mut g,c,condition,take,mut budget) is .Some(h) {
+            let path = g.call(if take { "choose_yes" } else { "choose_no" },[b,condition,a[2],a[3],h])
+            if side == result { return .Some(path) }
+            let q = establish(mut g,c,side,yes,mut budget) ?? return .None
+            // Compose choice = side with side = result by path induction.
+            let from = g.builtin(.Id,[b,side,z])
+            let to = g.builtin(.Id,[b,goal,z])
+            let motive = g.bind_all([b,from],to,false)
+            return .Some(g.builtin(.IdElim,[b,side,motive,path,result,q]))
+        }
+    }
+    for take in [true,false] {
+        let sub = c.clone()
+        sub.add(mut g,condition,take,z)
+        sub.depth += 1
+        let side = if take { a[2] } else { a[3] }
+        let p = establish(mut g,sub,side,yes,mut budget) ?? return .None
+        let ann = g.call(if take { "Holds" } else { "Fails" },[condition])
+        arms.push(g.bind_all([ann],p,false))
+    }
+    let body = g.call("Choose",[b,z,a[2],a[3]])
+    let claim = g.builtin(.Id,[b,body,result])
+    let implication = g.bind_all([eq],claim,true)
+    let motive = g.bind_all([b],implication,false)
+    let refl = g.builtin(.Refl,[b,condition])
+    .Some(g.builtin(.BoolElim,[motive,arms[0],arms[1],condition,refl]))
+}
+
+priv fn establish(mut g: Tree, c: Context, goal: u32, yes: bool, mut budget: u64) -> Option<u32> {
     if c.get(goal,yes) is .Some(p) { return .Some(p) }
     if g.nodes[goal.to_u64()] == oath.core.Node.Const(if yes { .True } else { .False }) {
         return .Some(reflexive(mut g,yes))
     }
     if g.args(goal,"neg",1) is .Some(a) {
-        let p = establish(mut g,c,a[0],!yes) ?? return .None
+        let p = establish(mut g,c,a[0],!yes,mut budget) ?? return .None
         return .Some(g.call(if yes { "neg_true" } else { "neg_false" },[a[0],p]))
     }
     if g.args(goal,"both",2) is .Some(a) {
         if !yes {
-            if c.get(a[0],false) is .Some(h) { return .Some(g.call("both_false_left",[a[0],a[1],h])) }
-            let h = c.get(a[1],false) ?? return .None
+            if establish(mut g,c,a[0],false,mut budget) is .Some(h) { return .Some(g.call("both_false_left",[a[0],a[1],h])) }
+            let h = establish(mut g,c,a[1],false,mut budget) ?? return .None
             return .Some(g.call("both_false_right",[a[0],a[1],h]))
         }
-        let p = c.get(a[0],true) ?? return .None
-        let q = c.get(a[1],true) ?? return .None
+        let p = establish(mut g,c,a[0],true,mut budget) ?? return .None
+        let q = establish(mut g,c,a[1],true,mut budget) ?? return .None
         return .Some(g.call("both_intro",[a[0],a[1],p,q]))
+    }
+    if g.args(goal,"Choose",4) is .Some(a) { return choice(mut g,c,goal,a,yes,mut budget) }
+    if g.args(goal,"equal_bool",2) is .Some(a) {
+        if a[0] == a[1] && yes { return .Some(g.call("equal_bool_refl",[a[0]])) }
+        // The linked lowering can simplify !!b. Check the original
+        // equation on both constructors of the common Boolean operand.
+        let x = a[0]
+        let y = a[1]
+        let equal = true
+        while g.args(x,"neg",1) is .Some(v) { x = v[0]; equal = !equal }
+        while g.args(y,"neg",1) is .Some(v) { y = v[0]; equal = !equal }
+        if x != y || equal != yes { return .None }
+        let b = g.prim(.Bool)
+        let z = g.var(c.depth)
+        let instance = replace(mut g,goal,x,z)
+        let ty = g.call(if yes { "Holds" } else { "Fails" },[instance])
+        let motive = g.bind_all([b],ty,false)
+        let refl = reflexive(mut g,yes)
+        return .Some(g.builtin(.BoolElim,[motive,refl,refl,x]))
     }
     if g.args(goal,"lt",2) is .Some(a) {
         if yes { return strict(mut g,c,a[0],a[1]) }
@@ -188,21 +284,71 @@ priv fn establish(mut g: Tree, c: Context, goal: u32, yes: bool) -> Option<u32> 
     if !yes { return .None }
     if g.args(goal,"le",2) is .Some(a) { return weak_order(mut g,c,a[0],a[1]) }
     if g.args(goal,"same",2) is .Some(a) { return equality(mut g,c,a[0],a[1]) }
-    if g.args(goal,"equal_bool",2) is .Some(a) && a[0] == a[1] { return .Some(g.call("equal_bool_refl",[a[0]])) }
     .None
 }
 
-priv fn result_proof(mut g: Tree, c: Context, post: u32, n: u32) -> u32 fails { Problem } {
+/// A generated scalar postcondition has one lambda over a binder-free
+/// expression. Its level moves when decide_path introduces a hypothesis.
+priv fn replace(mut g: Tree, id: u32, before: u32, after: u32) -> u32 {
+    if id == before { return after }
+    if g.nodes[id.to_u64()] is .App { callee, argument } {
+        let f = replace(mut g,callee,before,after)
+        let x = replace(mut g,argument,before,after)
+        return g.app(f,x)
+    }
+    id
+}
+
+priv fn under_hypothesis(mut g: Tree, post: u32, depth: u64) -> u32 {
+    let .Lam { domain, body } = g.nodes[post.to_u64()] else { return post }
+    let before = g.var(depth)
+    let after = g.var(depth+1)
+    let shifted = replace(mut g,body,before,after)
+    g.bind_all([domain],shifted,false)
+}
+
+priv fn contract_proof(mut g: Tree, c: Context, body: u32, n: u32, mut budget: u64) -> u32 fails { Problem } {
+    let goal = g.args(body,"Holds",1) ?? fail Problem { why: "unsupported result predicate" }
+    let r = g.var(c.depth)
+    let missing = Problem { why: "unproved result predicate" }
+    let bit = g.args(n,"bit",1) ?? {
+        let instance = replace(mut g,goal[0],r,n)
+        return establish(mut g,c,instance,true,mut budget) ?? fail missing
+    }
+    // Transport the path proof for a Boolean return to the Nat-valued
+    // interface of Correct. For either constructor, 0 < bit(b) reduces to b.
+    let zero = g.num(0)
+    let decoded = g.call("lt",[zero,r])
+    let instance = replace(mut g,goal[0],decoded,bit[0])
+    let proof = establish(mut g,c,instance,true,mut budget) ?? fail missing
+    let b = g.prim(.Bool)
+    let input = replace(mut g,body,decoded,r)
+    let encoded = g.call("bit",[r])
+    let output = replace(mut g,body,r,encoded)
+    let implication = g.bind_all([input],output,true)
+    let motive = g.bind_all([b],implication,false)
+    let arms: Vec<u32> = []
+    for value in [true,false] {
+        let ctor = g.prim(if value { .True } else { .False })
+        let ty = replace(mut g,body,decoded,ctor)
+        arms.push(g.bind_all([ty],r,false))
+    }
+    g.builtin(.BoolElim,[motive,arms[0],arms[1],bit[0],proof])
+}
+
+priv fn result_proof(mut g: Tree, c: Context, post: u32, n: u32, mut budget: u64) -> u32 fails { Problem } {
     if c.scan is .Some(s) { return s.finish(mut g,c,n)? }
-    let a = g.args(post,"Mean",2) ?? return g.call("any_value",[n])
+    if g.nodes[post.to_u64()] is .Lam { body, .. } { return contract_proof(mut g,c,body,n,mut budget)? }
+    if g.args(post,"AnyValue",0) is .Some { return g.call("any_value",[n]) }
+    let a = g.args(post,"Mean",2) ?? fail Problem { why: "unsupported result predicate" }
     let lo = g.call("le",[a[0],n])
     let hi = g.call("lt",[n,a[1]])
     let sum = g.call("add",a)
     let half = g.call("right_size",[sum])
     let eq = g.call("same",[n,half])
-    let low = establish(mut g,c,lo,true) ?? fail Problem { why: "unproved lower bound" }
-    let high = establish(mut g,c,hi,true) ?? fail Problem { why: "unproved strict upper bound" }
-    let exact = establish(mut g,c,eq,true) ?? fail Problem { why: "unproved exact floor average" }
+    let low = establish(mut g,c,lo,true,mut budget) ?? fail Problem { why: "unproved lower bound" }
+    let high = establish(mut g,c,hi,true,mut budget) ?? fail Problem { why: "unproved strict upper bound" }
+    let exact = establish(mut g,c,eq,true,mut budget) ?? fail Problem { why: "unproved exact floor average" }
     g.call("mean_intro",[a[0],a[1],n,low,high,exact])
 }
 
@@ -215,28 +361,29 @@ priv fn solve(mut g: Tree, c: Context, d: u32, post: u32, run: u32, mut budget: 
         return s.resume(mut g,c,argument)?
     }
     if g.args(run,"returned",1) is .Some(a) {
-        let h = establish(mut g,c,d,true) ?? fail Problem { why: "unproved return domain" }
-        let p = result_proof(mut g,c,post,a[0])?
+        let h = establish(mut g,c,d,true,mut budget) ?? fail Problem { why: "unproved return domain" }
+        let p = result_proof(mut g,c,post,a[0],mut budget)?
         return g.call("done",[d,post,a[0],h,p])
     }
     if g.args(run,"denied",0) is .Some {
-        let h = establish(mut g,c,d,false) ?? fail Problem { why: "unproved exclusion or vacuous precondition" }
+        let h = establish(mut g,c,d,false,mut budget) ?? fail Problem { why: "unproved exclusion or vacuous precondition" }
         return g.call("rejected",[d,post,h])
     }
     if g.args(run,"guard",2) is .Some(a) {
-        let h = establish(mut g,c,a[0],true) ?? fail Problem { why: "unproved arithmetic or bounds guard" }
+        let h = establish(mut g,c,a[0],true,mut budget) ?? fail Problem { why: "unproved arithmetic or bounds guard" }
         let p = solve(mut g,c,d,post,a[1],mut budget,depth+1)?
         return g.call("safe_guard",[d,post,a[0],a[1],h,p])
     }
     let a = g.args(run,"branch",3) ?? fail Problem { why: "unproved fault path" }
     for yes in [true,false] {
-        if establish(mut g,c,a[0],yes) is .Some(h) {
+        if establish(mut g,c,a[0],yes,mut budget) is .Some(h) {
             let arm = if yes { a[1] } else { a[2] }
             let p = solve(mut g,c,d,post,arm,mut budget,depth+1)?
             return g.call(if yes { "take_yes" } else { "take_no" },[d,post,a[0],a[1],a[2],h,p])
         }
     }
     let args: Vec<u32> = [d,post,a[0],a[1],a[2]]
+    let shifted = under_hypothesis(mut g,post,c.depth)
     for yes in [true,false] {
         let sub = c.clone()
         let h = g.var(c.depth)
@@ -244,7 +391,7 @@ priv fn solve(mut g: Tree, c: Context, d: u32, post: u32, run: u32, mut budget: 
         sub.depth += 1
         let ty = g.call(if yes { "Holds" } else { "Fails" },[a[0]])
         let arm = if yes { a[1] } else { a[2] }
-        let p = solve(mut g,sub,d,post,arm,mut budget,depth+1)?
+        let p = solve(mut g,sub,d,shifted,arm,mut budget,depth+1)?
         args.push(g.bind_all([ty],p,false))
     }
     g.call("decide_path",args)
@@ -285,7 +432,15 @@ fn produce(goals: Goals, t: Trace, mut proofs: Vec<oath.core.Terms>, limit: u64)
     for i in 0..t.inputs {
         if t.values[i].width < 8 { continue }
         let w = g.num(t.values[i].width)
-        args.push(if goals.policy.witness[i] == 0 { g.call("zero_fits",[w]) } else { g.call("one_fits",[w,truth]) })
+        let n = goals.policy.witness[i]
+        if n == 0 { args.push(g.call("zero_fits",[w])) }
+        else if n == 1 { args.push(g.call("one_fits",[w,truth])) }
+        else {
+            let bits = 1u64
+            while maximum(bits) < n { bits += 1 }
+            let size = g.num(bits)
+            args.push(g.call("wider",[size,w,live.inputs[i],truth,truth]))
+        }
     }
     let label = goals.spec.entries[goals.spec.entries.len()-2].name
     let ok = g.call(label,args)

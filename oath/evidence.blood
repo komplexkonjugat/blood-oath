@@ -82,20 +82,48 @@ fn decode(subject: blood.Hash, bytes: [u8]) -> Claim fails { Problem } {
         catch { _ => fail Problem { why: "malformed evidence" } }
 }
 
-fn generate(p: Program, limit: u64) -> Evidence needs { std.sys.Fs } fails { Problem } {
-    let t = trace(p)?
-    if limit < t.events.len() || limit > MAX_SEARCH { fail Problem { why: "proof search budget exhausted" } }
-    if examples(t,limit)? is .Some(input) {
-        return Evidence { body: encode(p.key,move Claim.Violation(move input)) }
+fn Trace.library(t: Trace, p: Program) -> str {
+    if t.scan is .Some { "${p.base}-scan" } else { p.base.clone() }
+}
+
+fn obligations(p: Program, t: Trace) -> Goals needs { std.sys.Fs } fails { Problem } {
+    let bytes = load("${t.library(p)}.ocs")?
+    reconstruct(p,t,move parse_spec(bytes.view_of())?)?
+}
+
+/// The consumer supplies any generated definitions (currently `visit`).
+/// Only proofs for the remaining theorem slots may come from the file.
+fn attached(goal: Goals, t: Trace, text: str, template: bool) -> Vec<oath.core.Terms> fails { Problem } {
+    let start = t.base_size() + (if t.scan is .Some { 1u64 } else { 0u64 })
+    try { oath.proof.attachment(goal.spec,start,text,template)? } catch {
+        oath.proof.Diagnostic { at, message, expected, inferred, .. } => {
+            let detail = if expected == "" && inferred == "" { "" } else { " (expected $expected, inferred $inferred)" }
+            fail Problem { why: "attachment ${at.line}:${at.column}: $message$detail" }
+        }
     }
-    let path = if t.scan is .Some { "${p.base}-scan" } else { p.base.clone() }
-    let bytes = load("$path.ocs")?
-    let base = parse_spec(bytes.view_of())?
-    let lib = load("$path.ocp")?
-    let proofs = proof_tables(base,lib.view_of())?
-    let goal = reconstruct(p,t,move base)?
+}
+
+fn generate(p: Program, limit: u64, attachment: Option<str> = .None) -> Evidence needs { std.sys.Fs } fails { Problem } {
+    let t = trace(p)?
+    if attachment is .None {
+        if limit < t.events.len() || limit > MAX_SEARCH { fail Problem { why: "proof search budget exhausted" } }
+        if examples(t,limit)? is .Some(input) {
+            return Evidence { body: encode(p.key,move Claim.Violation(move input)) }
+        }
+    }
+    let goal = obligations(p,t)?
     let spec = statements(goal.spec)?
-    produce(goal,t,mut proofs,limit)?
+    let base = prefix(spec.view_of(),t)?
+    let lib = load("${t.library(p)}.ocp")?
+    let proofs = proof_tables(base,lib.view_of())?
+    if attachment is .Some(path) {
+        let bytes = std.sys.Fs.read_regular_bounded(path,oath.proof.MAX_BYTES)
+            ?? fail Problem { why: "cannot read attachment at $path (maximum ${oath.proof.MAX_BYTES} bytes)" }
+        let text = std.bytes.to_str(bytes.view_of()) ?? fail Problem { why: "expected a UTF-8 proof attachment" }
+        proofs.append_move(attached(goal,t,text,false)?)
+    } else {
+        produce(goal,t,mut proofs,limit)?
+    }
     let body = try { goal.spec.certificate(proofs)? } catch { oath.core.BadFrame { why } => fail Problem { why } }
     Evidence { spec, body }
 }

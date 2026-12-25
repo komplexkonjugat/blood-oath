@@ -82,9 +82,12 @@ priv fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64) -> Outcome fails { P
     fail Problem { why: "execution has no outcome" }
 }
 
-/// Probe corners and literal neighbors. Failure to find a counterexample
-/// never authorizes a positive result.
-fn examples(t: Trace, limit: u64) -> Option<Vec<u64>> fails { Problem } {
+priv struct Probes { choices: Vec<Vec<u64>>, total: u64, remaining: u64 }
+
+priv fn probes(t: Trace, limit: u64, numeral_only: bool) -> Probes {
+    let visits = if t.scan is .Some { t.inputs+1 } else { 1u64 }
+    let cap = 2000000u64 / ((t.values.len()+1)*visits)
+    let remaining = if limit > cap { cap } else { limit }
     let choices: Vec<Vec<u64>> = []
     let total = 1u64
     for i in 0..t.inputs {
@@ -92,31 +95,46 @@ fn examples(t: Trace, limit: u64) -> Option<Vec<u64>> fails { Problem } {
         let xs: Vec<u64> = [0]
         if hi > 0 { xs.push(1) }
         if hi > 1 {
-            for n in [2u64,3u64,hi-1,hi,hi/2,hi/2+1,hi/2+3] { xs.push(n) }
+            xs.push(2)
+            xs.push(3)
+            if !numeral_only {
+                for n in [hi-1,hi,hi/2,hi/2+1,hi/2+3] { xs.push(n) }
+            }
             for v in t.values {
                 if xs.len() >= 64 { break }
-                if v.expr is .Literal(n) && n <= hi && !xs.contains(n) {
-                    xs.push(n)
-                    if n > 0 { xs.push(n-1) }
-                    if n < hi { xs.push(n+1) }
+                if v.expr is .Literal(n) && n <= hi && (!numeral_only || n <= 64) {
+                    if !xs.contains(n) { xs.push(n) }
+                    if n > 0 && !xs.contains(n-1) { xs.push(n-1) }
+                    if n < hi && (!numeral_only || n < 64) && !xs.contains(n+1) { xs.push(n+1) }
                 }
             }
+            // Machine maxima exceed the current numeral limit. Include
+            // the highest encodable coordinate after literal neighbors.
+            if numeral_only && !xs.contains(64) { xs.push(64) }
         }
         total *= xs.len()
-        if total > limit { total = limit }
+        if total > remaining { total = remaining }
         choices.push(move xs)
     }
-    let visits = if t.scan is .Some { t.inputs+1 } else { 1u64 }
-    let cap = 2000000u64 / ((t.values.len()+1)*visits)
-    let trials = if total > cap { cap } else { total }
+    Probes { choices, total, remaining }
+}
+
+priv fn Probes.input(p: Probes, k: u64) -> Vec<u64> {
+    let index = k
+    let args: Vec<u64> = []
+    for xs in p.choices {
+        args.push(xs[index % xs.len()])
+        index /= xs.len()
+    }
+    args
+}
+
+/// Failure to find a counterexample never authorizes a positive result.
+fn examples(t: Trace, limit: u64) -> Option<Vec<u64>> fails { Problem } {
+    let p = probes(t,limit,false)
     let gap: Option<Site> = .None
-    for k in 0..trials {
-        let index = k
-        let args: Vec<u64> = []
-        for xs in choices {
-            args.push(xs[index % xs.len()])
-            index /= xs.len()
-        }
+    for k in 0..p.total {
+        let args = p.input(k)
         if t.bounded(args)? is .Some(.Fault { kind, site, .. }) {
             if kind is .Some { return .Some(move args) }
             if gap is .None { gap = .Some(site) }
@@ -124,4 +142,46 @@ fn examples(t: Trace, limit: u64) -> Option<Vec<u64>> fails { Problem } {
     }
     if gap is .Some { fail Problem { why: "compiler-inferred guard is false", site: gap } }
     .None
+}
+
+priv fn Probes.returns(mut p: Probes, t: Trace, args: Vec<u64>) -> bool fails { Problem } {
+    if p.remaining == 0 { fail Problem { why: "normal-return witness search exhausted" } }
+    p.remaining -= 1
+    t.observe(args)? is .Normal
+}
+
+/// Consumer selection is independent of the producer's search budget.
+/// A truncated product can leave later coordinates at zero throughout
+/// the search, so try each unit vector and vary each word separately.
+fn witness(t: Trace) -> Vec<u64> fails { Problem } {
+    let p = probes(t,MAX_SEARCH,true)
+    let args = Vec.filled(t.inputs,0u64)
+    if p.returns(t,args)? { return args }
+    for i in 0..t.inputs {
+        if t.values[i].width == 0 { continue }
+        args[i] = 1
+        if p.returns(t,args)? { return args }
+        args[i] = 0
+    }
+    for i in 0..t.inputs { if t.values[i].width > 0 { args[i] = 1 } }
+    if p.returns(t,args)? { return args }
+    args = Vec.filled(t.inputs,0u64)
+    for i in 0..t.inputs {
+        for n in p.choices[i].clone() {
+            if n <= 1 { continue }
+            args[i] = n
+            if p.returns(t,args)? { return args }
+        }
+        args[i] = 0
+    }
+    for i in 0..t.inputs {
+        let w = t.values[i].width
+        args[i] = if w < 8 { maximum(w) } else { 64u64 }
+    }
+    if p.returns(t,args)? { return args }
+    for k in 0..p.total {
+        let xs = p.input(k)
+        if p.returns(t,xs)? { return xs }
+    }
+    fail Problem { why: "vacuous domain or no representable normal-return witness found" }
 }
