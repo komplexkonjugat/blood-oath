@@ -16,6 +16,14 @@ pub struct Position { offset: u64 = 0, line: u64 = 1, column: u64 = 1 }
 pub struct Assumption { name: str, ty: str }
 
 @derive(std.Json)
+pub struct Budget {
+    cause: str
+    fuel_remaining: u64
+    arena_nodes_remaining: u64
+    export_nodes_remaining: Option<u64> = .None
+}
+
+@derive(std.Json)
 pub struct Diagnostic {
     at: Position
     file: str = ""
@@ -25,6 +33,10 @@ pub struct Diagnostic {
     expected: str = ""
     inferred: str = ""
     assumptions: Vec<Assumption> = []
+    @std.Json(omit_empty: true)
+    conversion_site: str = ""
+    @std.Json(omit_empty: true)
+    budget: Option<Budget> = .None
 }
 
 fn problem(at: Position, code: str, message: str) -> Diagnostic {

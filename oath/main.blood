@@ -222,15 +222,19 @@ priv fn verify_target(tool: Compiler, mut batch: Checkout, input: Capture, opt: 
             return report
         }
         let verdict = try { run(p, opt, mut report)? } catch {
-            Problem { why, site } => {
+            Problem { why, site, diagnostic } => {
                 if site is .Some(at) { report.unknown_at = .Some(locate(p, at)) }
+                report.diagnostic = move diagnostic
                 report.reason = why
                 return report
             }
         }
         finish(p,opt,move verdict,mut report)?
     } catch {
-        Problem { why } => report.reason = why
+        Problem { why, diagnostic } => {
+            report.reason = why
+            report.diagnostic = move diagnostic
+        }
     }
     report
 }

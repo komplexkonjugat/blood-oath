@@ -73,14 +73,7 @@ struct Summary {
 }
 
 priv fn Summary.show(r: Summary) -> str {
-    if r.diagnostic is .Some(d) {
-        let label = if d.declaration == "" { "" } else { " in ${d.declaration}" }
-        let out = "REJECTED  ${d.file}:${d.at.line}:${d.at.column}$label [${d.code}]: ${d.message}\n"
-        for a in d.assumptions { out = "$out  ${a.name}: ${a.ty}\n" }
-        if d.expected != "" { out = "${out}  expected  ${d.expected}\n" }
-        if d.inferred != "" { out = "${out}  inferred  ${d.inferred}\n" }
-        return out
-    }
+    if r.diagnostic is .Some(d) { return "REJECTED  ${d.describe()}\n" }
     let out = "${r.verdict}  ${r.file}  (${r.declarations} declarations, ${r.theorems.len()} theorems, 0 axioms)\n"
     if r.action == "goals" { out = "${out}  no open goals\n" }
     if r.action == "replay" { out = "${out}  checked certificate against statements only\n" }
@@ -181,8 +174,8 @@ pub fn command(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
         execute(r, mut sources, mut report)?
         0u8
     } catch {
-        oath.proof.Diagnostic { at, file, code, message, declaration, expected, inferred, assumptions } => {
-            let d = oath.proof.Diagnostic { at, file, code, message, declaration, expected, inferred, assumptions }
+        oath.proof.Diagnostic { at, file, code, message, declaration, expected, inferred, assumptions, conversion_site, budget } => {
+            let d = oath.proof.Diagnostic { at, file, code, message, declaration, expected, inferred, assumptions, conversion_site, budget }
             if d.code == "evidence" && r.action == "replay" { d.file = r.path.clone() }
             else if d.code != "evidence" { sources.locate(mut d) }
             if d.file == "" { d.file = r.file.clone() }

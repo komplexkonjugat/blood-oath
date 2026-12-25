@@ -79,7 +79,7 @@ fn Elab.rewrite_goal(mut e: Elab, tree: Syntax, at: Position, args: Vec<u64>, go
         fibers.push(fiber)
         ty = e.subst(fiber, p.right)?
     }
-    let value = e.lower(tree, args[args.len() - 1], .Some(ty))?
+    let value = e.lower(tree, args[args.len() - 1], .Some(ty), "rewritten goal")?
     for i in 0..paths.len() {
         let j = paths.len() - 1 - i
         let p = paths[j]

@@ -105,6 +105,15 @@ test "no automatic fallback, evidence substitution or ambiguous attachment modes
     std.sys.Fs.write_atomic("$dir/f.proof",template)?
     let refused = report(exe,dir,["prove","f.blood","p.f","--proof","f.proof"],2)?
     assert refused.get("verdict")?.as_str() == .Some("UNKNOWN")
+    let hole = refused.get("diagnostic")?
+    assert hole.get("file")?.as_str() == .Some("f.proof") && hole.get("code")?.as_str() == .Some("hole")
+    std.sys.Fs.write_atomic("$dir/wrong.proof",template.replace("?","True"))?
+    let bad = report(exe,dir,["prove","f.blood","p.f","--proof","wrong.proof","--budget","0"],2)?
+    let d = bad.get("diagnostic")?
+    assert d.get("file")?.as_str() == .Some("wrong.proof") && d.get("code")?.as_str() == .Some("E_GOAL_MISMATCH")
+    assert (d.get("declaration")?.as_str() ?? "").starts_with("entry_")
+    assert d.get("assumptions")?.at(0)?.get("name")?.as_str() == .Some("x")
+    assert d.get("inferred")?.as_str() == .Some("Bool") && d.get("conversion_site")?.as_str() == .Some("goal")
     let invalid_utf8: Vec<u8> = [255]
     let large = Vec.filled(262145,32u8)
     for bytes in [invalid_utf8,large] {

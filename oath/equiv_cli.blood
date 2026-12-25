@@ -102,6 +102,8 @@ struct EquivReport {
     cached: bool = false
     goals: str = ""
     reason: str = ""
+    @std.Json(omit_empty: true)
+    diagnostic: Option<oath.proof.Diagnostic> = .None
 }
 
 fn equiv_report(opt: EquivOptions) -> EquivReport {
@@ -240,7 +242,12 @@ fn equiv_command(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Env, std.sys
         let p = tool.checkout(capture_path(opt.left.file,"$dir/left")?,"$dir/db1",opt.left.target,uses_views(opt.left.manifest)?)?
         let q = tool.checkout(capture_path(opt.right.file,"$dir/right")?,"$dir/db2",opt.right.target,uses_views(opt.right.manifest)?)?
         run_equiv(p,q,opt,mut report)?
-    } catch { Problem { why } => report.reason = why }
+    } catch {
+        Problem { why, diagnostic } => {
+            report.reason = why
+            report.diagnostic = move diagnostic
+        }
+    }
     let text = if opt.json { "${std.json.encode(report)}\n" } else { report.render() }
     std.sys.Stdio.write_out(text) ?? return 2
     if report.verdict == "PROVED" { 0 } else { 2 }

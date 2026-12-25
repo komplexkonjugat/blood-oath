@@ -131,14 +131,12 @@ fn obligations(p: Program, t: Trace) -> Goals needs { std.sys.Fs } fails { Probl
 
 /// The consumer supplies any generated definitions (currently `visit`).
 /// Only proofs for the remaining theorem slots may come from the file.
-fn attached(goal: Goals, t: Trace, text: str, template: bool) -> Vec<oath.core.Terms> fails { Problem } {
+fn attached(goal: Goals, t: Trace, text: str, template: bool, path: str = "attachment") -> Vec<oath.core.Terms> fails { Problem } {
     let start = t.base_size() + (if t.scan is .Some { 1u64 } else { 0u64 })
     let notation = if t.compact() { oath.proof.Notation.Machine } else { oath.proof.Notation.Standalone }
-    try { oath.proof.attachment(goal.spec,start,text,template,notation)? } catch {
-        oath.proof.Diagnostic { at, message, expected, inferred, .. } => {
-            let detail = if expected == "" && inferred == "" { "" } else { " (expected $expected, inferred $inferred)" }
-            fail Problem { why: "attachment ${at.line}:${at.column}: $message$detail" }
-        }
+    match (try oath.proof.attachment(goal.spec,start,text,template,notation)) {
+        .Ok(proofs) => proofs
+        .Err(d) => { d.file = path.clone(); fail source_problem(d) }
     }
 }
 
@@ -162,7 +160,7 @@ fn generate(p: Program, limit: u64, attachment: Option<str> = .None) -> Evidence
         let bytes = std.sys.Fs.read_regular_bounded(path,oath.proof.MAX_BYTES)
             ?? fail Problem { why: "cannot read attachment at $path (maximum ${oath.proof.MAX_BYTES} bytes)" }
         let text = std.bytes.to_str(bytes.view_of()) ?? fail Problem { why: "expected a UTF-8 proof attachment" }
-        proofs.append_move(attached(goal,t,text,false)?)
+        proofs.append_move(attached(goal,t,text,false,path)?)
     } else {
         produce(goal,t,mut proofs,limit)?
     }

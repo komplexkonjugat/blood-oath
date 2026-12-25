@@ -13,7 +13,7 @@ pub struct Candidate {
 priv fn Elab.item(mut e: Elab, tree: Syntax, item: Item, mut output: Candidate, limit: u64 = oath.core.MAX_MODULE_NODES)
     fails { Diagnostic, oath.core.Refusal }
 {
-    if output.nodes >= limit { fail oath.core.Refusal.Limit }
+    if output.nodes >= limit { fail e.exhausted(e.at,"module node limit exceeded","export_nodes",.None,.Some(0)) }
     let frontier = e.k.sig.terms.nodes.len()
     defer e.pop_to(0)
     for param in item.parameters {
@@ -27,7 +27,7 @@ priv fn Elab.item(mut e: Elab, tree: Syntax, item: Item, mut output: Candidate, 
     output.nodes += statement.nodes.len()
     let d = oath.core.Declaration { name: item.name.text.clone(), statement }
     if item.body is .Some(id) {
-        if output.nodes >= limit { fail oath.core.Refusal.Limit }
+        if output.nodes >= limit { fail e.exhausted(e.at,"module node limit exceeded","export_nodes",.None,.Some(0)) }
         let value = e.lower(tree, id, .Some(result.term))?
         let term = e.close(0, value.term, true)?
         let table = e.export(term,limit-output.nodes)?
@@ -67,11 +67,7 @@ fn Elab.compile_items(mut e: Elab, tree: Syntax, limit: u64) -> Candidate fails 
         e.current = item.name.text.clone()
         e.at = item.name.at
         try { e.item(tree, item, mut result, limit)? } catch {
-            oath.core.Refusal.Limit => {
-                let used = e.k.sig.terms.nodes.len()
-                let why = "elaboration resource limit exceeded (${e.k.fuel} fuel left, $used arena nodes, ${result.nodes} exported nodes)"
-                fail e.issue(e.at, "limit", why, .None, .None)
-            }
+            oath.core.Refusal.Limit => fail e.exhausted(e.at,"elaboration resource limit exceeded")
             oath.core.Refusal.Malformed | oath.core.Refusal.Unbound | oath.core.Refusal.ExpectedType |
             oath.core.Refusal.ExpectedFunction | oath.core.Refusal.TypeMismatch =>
                 fail e.issue(e.at, "type", "ill-typed dependent expression", .None, .None)
@@ -142,7 +138,7 @@ pub fn attachment(m: oath.core.Module, start: u64, source: str, template: bool =
             }
         }
     } catch {
-        oath.core.Refusal.Limit => fail problem(e.at,"limit","attachment elaboration resource limit exceeded")
+        oath.core.Refusal.Limit => fail e.exhausted(e.at,"attachment elaboration resource limit exceeded")
         oath.core.Refusal.Malformed | oath.core.Refusal.Unbound | oath.core.Refusal.ExpectedType |
         oath.core.Refusal.ExpectedFunction | oath.core.Refusal.TypeMismatch =>
             fail problem(e.at,"type","ill-typed attachment")

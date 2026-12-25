@@ -63,6 +63,8 @@ struct Report {
     goals: str = ""
     cached: bool = false
     reason: str = ""
+    @std.Json(omit_empty: true)
+    diagnostic: Option<oath.proof.Diagnostic> = .None
     unknown_at: Option<Location> = .None
     proof: Option<Statistics> = .None
     counterexample: Option<Violation> = .None

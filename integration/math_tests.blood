@@ -86,7 +86,8 @@ test "incomplete goals offer local evidence and cannot produce a certificate" pr
     let a = report(exe,dir,["proof","check",append],1)?.get("diagnostic")?
     assert a.get("declaration")?.as_str() == .Some("append")
     assert a.get("inferred")?.as_str() == .Some("Vector<T, m>")
-    assert a.get("code")?.as_str() == .Some("type")
+    assert a.get("code")?.as_str() == .Some("E_GOAL_MISMATCH")
+    assert a.get("conversion_site")?.as_str() == .Some("induction base")
 }
 
 priv struct GoalCase { source: str, expected: str, assumptions: Vec<(str,str)> }

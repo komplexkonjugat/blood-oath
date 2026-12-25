@@ -88,8 +88,7 @@ fn Approved.add_recursion(mut a: Approved, move extra: oath.core.Segment) fails 
 }
 
 fn source_problem(d: oath.proof.Diagnostic) -> Problem {
-    let detail = if d.expected == "" && d.inferred == "" { "" } else { "; expected ${d.expected}, inferred ${d.inferred}" }
-    Problem { why: "${d.file}:${d.at.line}:${d.at.column} ${d.declaration}: ${d.message}$detail" }
+    Problem { why: d.describe(), diagnostic: .Some(d.clone()) }
 }
 
 fn compile_graph(s: oath.math.Sources, machine: oath.core.Segment, template: bool = false,
