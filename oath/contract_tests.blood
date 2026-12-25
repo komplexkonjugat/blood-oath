@@ -102,7 +102,7 @@ test "unsupported source syntax and ambiguous binders cannot supply positive goa
     let id = compile("fn f(x: u8) -> u8 { x }","f")?
     let e = generate(id,MAX_SEARCH)?
     for clause in ["requires if x < 5 { true } else { false }","requires x < 0x10",
-                   "requires x < 65","requires x.to_i16() > 5","requires allowed(x)",
+                   "requires x < 0x41","requires x.to_i16() > 5","requires allowed(x)",
                    "ensures { r => allowed(r) }","ensures { x => x == x }"] {
         let src = "fn allowed(x: u8) -> bool { x == x }\nfn f(x: u8) -> u8 $clause { x }"
         let p = compile(src,"f")?
@@ -118,6 +118,21 @@ test "unsupported source syntax and ambiguous binders cannot supply positive goa
     let x = g.var(0)
     let ws = Widths { narrow: 0, w: 0, double: 0 }
     assert (try pol.predicates(mut g,trace(id)?,ws,[x],1)) is .Err(Problem { why: "ambiguous or inconsistent contract widths" })
+}
+
+test "compact contracts bind every large literal and checked multiplication" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let p = compile("fn f(x: u8) -> u8 requires x < 65 { x }","f")?
+    let e = generate(p,MAX_SEARCH)?
+    assert replay(p,e)? is .Proved { admitted: "unavailable", .. }
+    assert dump(e.spec.view_of())?.contains("lt(v0,65)")
+    let q = compile("fn f(x: u8) -> u8 requires x < 66 { x }","f")?
+    assert (try replay(q,relabel(q,e)?)) is .Err(_)
+    let big = compile("fn f() -> u64 { 18446744073709551615u64 }","f")?
+    assert template(big)?.contains("returned(18446744073709551615)")
+    assert verified(big)? is .Proved
+    let square = compile("fn f(x: u8) -> u8 requires x < 10 ensures { r => x * x == r } { x * x }","f")?
+    let text = template(square)?
+    assert text.contains("guard(le(mul(x,x),capacity(8))") && text.contains("Holds(both(le(mul(x,x),capacity(8)),same(mul(x,x),r)))")
 }
 
 test "ordinary scans retain first-hit progress and their written result bound" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {

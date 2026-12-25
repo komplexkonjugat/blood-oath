@@ -4,6 +4,7 @@ test "all inferred operations have real guard events and false guards remain inc
     let rows: Vec<(str,compiler.BirBinOp,compiler.BirBinOp,u64,u64)> = [
         ("+",.IntAddChecked,.IntAddNoWrap,255,1)
         ("-",.IntSubChecked,.IntSubNoWrap,0,1)
+        ("*",.IntMulChecked,.IntMulNoWrap,128,2)
         ("/",.IntDivChecked,.IntDivNonZero,10,0)
         ("%",.IntRemChecked,.IntRemNonZero,10,0)
     ]
@@ -17,6 +18,7 @@ test "all inferred operations have real guard events and false guards remain inc
                 if inst.op is .Binary { dst, op: old, lhs, rhs, operand_ty } {
                     assert match (old,checked) {
                         (.IntAddChecked,.IntAddChecked) | (.IntSubChecked,.IntSubChecked)
+                        | (.IntMulChecked,.IntMulChecked)
                         | (.IntDivChecked,.IntDivChecked) | (.IntRemChecked,.IntRemChecked) => true
                         _ => false
                     }
@@ -44,7 +46,7 @@ test "all inferred operations have real guard events and false guards remain inc
             blood.eval.Trap { .. } => false
         }
         assert gap
-        let bytes = load("${p.base}.ocs")?
+        let bytes = load("${t.library(p)}.ocs")?
         let g = reconstruct(p,t,move prefix(bytes.view_of(),t)?)?
         let text = dump(g.spec.encode()?.view_of())?
         assert text.contains("guard(")
@@ -62,7 +64,9 @@ test "unsigned extensions, mixed widths and full u64 domains have no 32-bit sear
     }
     let mixed = compile("fn f(b: bool, x: u8, y: u32) -> u64 { if b { x.to_u64() } else { y.to_u64() } }","f")?
     assert verified(mixed)? is .Proved { admitted: "2199023255552", .. }
-    for src in ["fn f() -> u8 { 65 }","fn f(x: i32) -> i32 { x }","fn f(x: u32) -> u32 { x * x }"] {
+    assert verified(compile("fn f() -> u8 { 65 }","f")?)? is .Proved
+    assert refutation(compile("fn f(x: u32) -> u32 { x * x }","f")?)?.trap == "integer_overflow"
+    for src in ["fn f(x: i32) -> i32 { x }","fn f(x: i64) -> i64 { x }","fn f(x: u32) -> u8 { x.to_u8() }"] {
         assert (try verified(compile(src,"f")?)) is .Err(_)
     }
 }

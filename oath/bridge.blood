@@ -47,13 +47,14 @@ priv fn operation(mut g: Tree, t: Trace, ws: Widths, ids: Vec<u32>, op: compiler
             if op is .Ne { g.call("neg",[eq]) } else { eq }
         }
         .IntAddChecked | .IntAddNoWrap => g.call("add",[a,b])
+        .IntMulChecked | .IntMulNoWrap => g.call("mul",[a,b])
         .IntSubChecked | .IntSubNoWrap => g.call("sub",[a,b])
         .IntAddWrap | .IntSubWrap => {
             let w = ws.term(mut g,t.values[x].width)
             g.call(if op is .IntAddWrap { "wrap_add" } else { "wrap_sub" },[w,a,b])
         }
         .IntDivChecked | .IntDivNonZero => {
-            if t.values[y].expr is .Literal(2) { g.call("right_size",[a]) }
+            if !t.values[y].signed && t.values[y].expr is .Literal(2) { g.call("right_size",[a]) }
             else { g.call("quotient",[a,b]) }
         }
         .IntRemChecked | .IntRemNonZero => g.call("remainder",[a,b])
@@ -69,12 +70,18 @@ priv fn guard_term(mut g: Tree, t: Trace, ws: Widths, ids: Vec<u32>, i: u64) -> 
     }
     let .Binary { op, x, y } = v.expr else { fail Problem { why: "missing arithmetic operation" } }
     match op {
-        .IntAddChecked | .IntAddNoWrap => {
+        .IntAddChecked | .IntAddNoWrap | .IntMulChecked | .IntMulNoWrap => {
+            if v.signed { return g.call("I64NatBool",[ids[i]]) }
             let w = ws.term(mut g,v.width)
             let bound = g.call("capacity",[w])
             g.call("le",[ids[i],bound])
         }
-        .IntSubChecked | .IntSubNoWrap => g.call("le",[ids[y],ids[x]])
+        .IntSubChecked | .IntSubNoWrap => {
+            let order = g.call("le",[ids[y],ids[x]])
+            if !v.signed { return order }
+            let fits = g.call("I64NatBool",[ids[i]])
+            g.call("both",[order,fits])
+        }
         .IntDivChecked | .IntDivNonZero | .IntRemChecked | .IntRemNonZero => {
             let zero = g.num(0)
             g.call("lt",[zero,ids[y]])
@@ -174,8 +181,8 @@ priv fn declare(mut g: Tree, mut m: oath.core.Module, name: str, o: Obligation, 
 }
 
 fn reconstruct(p: Program, t: Trace, move base: oath.core.Module) -> Goals fails { Problem } {
+    t.contract_mode()?
     require_base(base,t)?
-    if t.values.any(|v| v.expr is .Literal(n) && n > 64) { fail Problem { why: "unsigned constant exceeds 64" } }
     let pol = policy(p,t)?
     let g = Tree {}
     for d in base.entries { g.register(d.name) }

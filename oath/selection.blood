@@ -11,6 +11,7 @@ struct Capture {
     other: Set<str> = Set.new()
     refusal: str = ""
     held: Map<str, blood_core.ContentDigest> = Map.new()
+    exports: Vec<str> = []
 }
 
 priv fn rejected(path: str, source: str, diags: Vec<blood.Diag>) -> str {
@@ -32,6 +33,16 @@ fn Capture.include(mut capture: Capture, path: str, source: str, display: str = 
             continue
         }
         let _ = capture.functions.insert(name.clone())
+        // A standalone @export needs the same symbol declaration as a
+        // checked-in package. Never grant a wildcard or enable foreign calls.
+        if capture.single_file {
+            for a in item.attrs {
+                if a.path != "export" || a.args.len() != 1 { continue }
+                let .Lit { spelling } = tree.exprs[a.args[0].value.index()].kind else { continue }
+                let symbol = blood.resolve.attr_text(spelling,a.span) ?? continue
+                if blood.export_name_ok(symbol) && !capture.exports.contains(symbol) { capture.exports.push(symbol) }
+            }
+        }
         let marked = try { blood.resolve.oath_marked(item)? } catch {
             blood.Rejected { diags } => {
                 // This is a load error for the whole checkout. Keep collecting
@@ -63,7 +74,9 @@ fn standalone(source: str, dir: str, display: str = "") -> Capture needs { std.s
     input.include("main.blood", source, display)?
     try {
         std.sys.Fs.make_dir_all(input.root)?
-        std.sys.Fs.write_atomic("${input.root}/package.blood", "Package { name: \"oath_input\" }\n")?
+        let ffi = if input.exports.len() == 0 { "" }
+            else { ", ffi: Ffi { symbols: ${std.json.encode(input.exports)} }" }
+        std.sys.Fs.write_atomic("${input.root}/package.blood", "Package { name: \"oath_input\"$ffi }\n")?
         std.sys.Fs.write_atomic("${input.root}/main.blood", source)?
     } catch { _ => fail Problem { why: "cannot create the temporary Blood package" } }
     input

@@ -5,6 +5,17 @@ namespace oath.proof
 
 const BITS_ID: str = "44737b4bda4528eec50b5b338b7befe81abe1d0dc26c064cc093fbf378c7a061"
 
+/// A linked consumer can instead supply the pinned, flattened machine
+/// library. Only install aliases into the untrusted proof producer.
+fn Elab.machine(mut e: Elab, owner: str) fails { Diagnostic } {
+    let slot = e.slots.get_cloned(qualified(owner,"bit0")) ?? fail problem(e.at,"name","missing bit0")
+    if e.slots.get_cloned(qualified(owner,"bit1")) != .Some(slot+1) {
+        fail problem(e.at,"name","missing bit1")
+    }
+    e.digits = .Some(slot)
+    e.machine_owner = .Some(owner.clone())
+}
+
 fn Elab.binary(mut e: Elab, slot: u32, n: u64) -> u32 fails { oath.core.Refusal } {
     let term = e.k.emit(.Const(.Zero))?
     let bits = [e.k.emit(.Global(slot))?,e.k.emit(.Global(slot+1))?]
@@ -43,7 +54,13 @@ priv fn Digits.literal(mut d: Digits, mut e: Elab, n: u64) -> u32 fails { oath.c
 }
 
 fn Elab.lemma(mut e: Elab, name: str, args: Vec<u32>) -> u32 fails { Diagnostic, oath.core.Refusal } {
-    let index = e.slots.get_cloned(name) ?? fail problem(e.at,"name","missing arithmetic lemma `$name`")
+    let key = name.clone()
+    if e.machine_owner is .Some(owner) {
+        for i in 0..name.len {
+            if name.byte(i) == '.' { key = qualified(owner,name[i+1..name.len].clone()); break }
+        }
+    }
+    let index = e.slots.get_cloned(key) ?? fail problem(e.at,"name","missing arithmetic lemma `$name`")
     let t = e.global(index)?.term
     for x in args { t = e.call(t,x)? }
     t

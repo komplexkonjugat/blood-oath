@@ -43,7 +43,9 @@ test "preconditions are checked in order and short-circuit" provide { std.os.Lib
 
 test "wrapping arithmetic in the body keeps checked arithmetic in a contract" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let large = compile("@overflow(wrap) fn f(x: u8) -> u8 ensures { r => x < 255 || r == 0 } { x + 1 }", "f")?
-    assert (try verified(large)) is .Err(Problem { why: "unsigned constant exceeds 64" })
+    let claim = template(large)?
+    assert claim.contains("lt(x,255)") && claim.contains("wrap_add(8,x,1)")
+    assert (try verified(large)) is .Err(Problem { why: "unproved fault path" })
     let p = compile("@overflow(wrap) fn f(x: u8) -> u8 ensures { r => r == 0 || x < r } { x + 1 }", "f")?
     let .Proved { admitted, .. } = verified(p)? else { assert false; return }
     assert admitted == "256"
@@ -57,7 +59,7 @@ test "wrapping arithmetic in the body keeps checked arithmetic in a contract" pr
     let mul = compile("@overflow(wrap) fn f(x: u8) -> u8 { x * x }","f")?
     let ops = mul.module.functions[0].function.blocks[0].insts
     assert ops.any(|i| i.op is .Binary { op: .IntMulWrap, .. })
-    assert (try verified(mul)) is .Err(Problem { why: "unsigned multiplication is unsupported" })
+    assert (try verified(mul)) is .Err(Problem { why: "unsupported wrapping arithmetic" })
 }
 
 test "body and promise comparisons do not narrow an ordered entry domain" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
@@ -86,7 +88,7 @@ test "vacuity, unsupported operations and exhausted budgets yield no certificate
     let empty = compile(midpoint_source("lo", "lo < hi && hi <= lo", ""), "demo.midpoint")?
     let .Err(problem) = (try generate(empty, MAX_SEARCH)) else { assert false; return }
     assert problem.why.contains("vacuous")
-    let unsupported = compile("fn f(x: u8) -> u8 { x * x }", "f")?
+    let unsupported = compile("fn f(x: u8) -> u8 { x ^ x }", "f")?
     assert (try generate(unsupported,MAX_SEARCH)) is .Err(_)
     let p = compile(midpoint_source(SAFE, "lo < hi", EXACT), "demo.midpoint")?
     assert (try generate(p, 1)) is .Err(_)
@@ -183,7 +185,7 @@ test "both arms and early returns pass through the postcondition" provide { std.
     let v = refutation(compile(src, "f")?)?
     assert v.trap == "ensures_violation" && v.input[0].value == 99
     let outside = compile("fn f(x: u8) -> u8 ensures { r => r == x } { if x == 99 { return 99 }; x }", "f")?
-    assert (try verified(outside)) is .Err(Problem { why: "unsigned constant exceeds 64" })
+    assert verified(outside)? is .Proved { admitted: "256", .. }
     let good = compile("fn f(x: u8) -> u8 ensures { r => r == x } { if x == 42 { return 42 }; x }", "f")?
     assert verified(good)? is .Proved { admitted: "256", .. }
 }

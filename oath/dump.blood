@@ -8,6 +8,25 @@ priv fn Display.name(out: Display, level: u64) -> str {
     out.names.get_cloned(level) ?? "v$level"
 }
 
+// Collapse only a canonical, complete Horner chain in the pinned prefix.
+// The template gets checked again against the original statement tables.
+priv fn decimal(m: oath.core.Module, g: oath.core.Terms, id: u32) -> Option<u64> {
+    let node = id
+    let n = 0u64
+    for bit in 0..64 {
+        let .App { callee, argument } = g.nodes[node.to_u64()] else { return .None }
+        let .Global(i) = g.nodes[callee.to_u64()] else { return .None }
+        if i.to_u64() >= MACHINE_SIZE || i.to_u64() >= m.entries.len() { return .None }
+        let name = m.entries[i.to_u64()].name
+        if name == "bit1" { n |= 1u64 << bit } else if name != "bit0" { return .None }
+        node = argument
+        if g.nodes[node.to_u64()] is .Const(.Zero) {
+            return if name == "bit1" && n > 64 { .Some(n) } else { .None }
+        }
+    }
+    .None
+}
+
 priv fn Display.show(mut out: Display, m: oath.core.Module, g: oath.core.Terms, id: u32,
                      depth: u64, pad: str) -> str fails { Problem }
 {
@@ -22,6 +41,7 @@ priv fn Display.show(mut out: Display, m: oath.core.Module, g: oath.core.Terms, 
         .Const(.Bool) => "Bool"
         .Const(.True) => "True"
         .Const(.False) => "False"
+        .Const(.Id) => "Id"
         .Lam { domain, body } => {
             let ty = out.show(m,g,domain,depth,pad)?
             let result = out.show(m,g,body,depth+1,pad)?
@@ -34,6 +54,7 @@ priv fn Display.show(mut out: Display, m: oath.core.Module, g: oath.core.Terms, 
             "forall (${out.name(depth)}: $ty) ->\n$pad$result"
         }
         .App { .. } => {
+            if decimal(m,g,id) is .Some(n) { return "$n" }
             let head = id
             let args: Vec<u32> = []
             while g.nodes[head.to_u64()] is .App { callee, argument } {
@@ -68,8 +89,9 @@ fn dump(spec: [u8]) -> str fails { Problem } {
     // Validate the actual prefix before displaying its digest, even if a
     // future scalar program has a long generated suffix.
     let scan = m.entries.len() > SCAN_SIZE && m.entries[SCAN_SIZE].name == "visit"
-    let digest = if scan { SCAN_SHA256 } else { BASE_SHA256 }
-    let start = if scan { SCAN_SIZE } else { BASE_SIZE }
+    let machine = m.entries.len() > MACHINE_SIZE && m.entries[BASE_SIZE].name == "bit0"
+    let digest = if scan { SCAN_SHA256 } else if machine { MACHINE_SHA256 } else { BASE_SHA256 }
+    let start = if scan { SCAN_SIZE } else if machine { MACHINE_SIZE } else { BASE_SIZE }
     if m.entries.len() <= start { fail Problem { why: "missing linked goal" } }
     let base = oath.core.Module { entries: [m.entries[i].clone() for i in 0..start] }
     require_pin(base,start,digest)?
@@ -118,7 +140,7 @@ fn template(p: Program) -> str needs { std.sys.Fs } fails { Problem } {
     let t = trace(p)?
     let goal = obligations(p,t)?
     let m = goal.spec
-    let digest = if t.scan is .Some { SCAN_SHA256 } else { BASE_SHA256 }
+    let digest = t.pin()
     let inputs = ["${p.sources[0].params[i]}=${goal.policy.witness[i]}" for i in 0..t.inputs]
     let witness = std.text.join(inputs,", ")
     let out = Display {}

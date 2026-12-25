@@ -108,6 +108,7 @@ priv fn confirm(p: Program, t: Trace, input: Vec<u64>) -> Violation fails { Prob
 /// proof is never interpreted as a refutation.
 fn replay(p: Program, e: Evidence) -> Verdict fails { Problem } {
     let t = trace(p)?
+    t.contract_mode()?
     if e.spec.len() == 0 {
         let .Violation(input) = decode(p.key,e.body.view_of())? else { fail Problem { why: "missing counterexample" } }
         return .Refuted(confirm(p,t,input)?)

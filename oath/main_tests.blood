@@ -151,8 +151,8 @@ test "a shared checkout links each marked entry independently" provide { std.os.
     assert reports.len() == 3
     assert reports[0].code() == 0 && reports[0].proof is .Some(Statistics { admitted: "4", .. })
     assert reports[1].code() == 1 && reports[1].counterexample is .Some(Violation { trap: "requires_violation", .. })
-    assert reports[2].code() == 2
-    assert reports[2].unknown_at is .Some(Location { function: "p.h", expression: "x * x", .. })
+    assert reports[2].code() == 1
+    assert reports[2].counterexample is .Some(Violation { trap: "integer_overflow", at: Location { function: "p.h", expression: "x * x", .. }, .. })
 }
 
 test "a compiler refusal leaves the other marked verdicts visible" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {

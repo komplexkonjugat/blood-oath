@@ -41,6 +41,7 @@ struct Report {
     evidence_format: str = FORMAT
     arithmetic_base: str = BASE_SHA256
     iteration_base: str = SCAN_SHA256
+    machine_base: str = MACHINE_SHA256
     platform: str = ""
     std_store: str = ""
     bir_version: u8 = compiler.WIRE_VERSION

@@ -17,10 +17,10 @@ const ROOTS: [str; 18] = [
     "examples", "counter_sorts", "counter_search", "counter_index",
     "halves", "unsigned", "execution", "bridge", "flags", "iteration"
 ]
-const LIBRARY: [str; 26] = [
+const LIBRARY: [str; 27] = [
     "addition", "binary", "boundary", "capacity", "carry", "height", "insertion", "linear", "logic", "merge",
     "mergesort", "midpoint", "order", "permutation", "run", "sequences", "slice", "unique",
-    "bits", "product", "digits", "polynomial", "euclidean", "squares", "machine_bounds", "compute"
+    "bits", "product", "digits", "polynomial", "euclidean", "squares", "machine_bounds", "compute", "machine"
 ]
 const LINKED: [str; 3] = ["midpoint", "midpoint_u32", "first"]
 const GRAPHS: [str; 6] = ["unsigned", "mergesort", "index", "examples", "combined", "compute"]
@@ -288,7 +288,7 @@ fn build(profile: str, dist: bool) needs { std.sys.Fs, std.sys.Process, std.sys.
     let _ = run(exe, ["build", "--std-store", "$dest/std-store-oath"])?
     // Install the untrusted library proofs beside the compiler. Replay of
     // linked pairs needs only the base digest compiled into the consumer.
-    for (source,file) in [("bridge","bridge"),("iteration","bridge-scan")] {
+    for (source,file) in [("bridge","bridge"),("iteration","bridge-scan"),("machine","bridge-machine")] {
         let _ = run(exe, ["proof", "export", "math/$source.proof", "--out", "$dest/$file.ocs"])?
         let _ = run(exe, ["proof", "certify", "math/$source.proof", "--out", "$dest/$file.ocp"])?
     }

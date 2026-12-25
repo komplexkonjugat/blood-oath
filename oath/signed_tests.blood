@@ -1,0 +1,94 @@
+namespace oath
+
+test "stock exported i64 entry preserves every intermediate and guard in linked order" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let src = "namespace sample\n@export(\"evaluate\") pub fn f(n: i64) -> i64 { n * (n + 1) * (2 * n + 1) / 6 }"
+    let p = compile(src,"sample.f")?
+    let t = trace(p)?
+    assert t.inputs == 1 && t.values[0].signed && t.result_signed && t.result_width == 64
+    assert t.events.len() == 7
+    for i in 0..6 {
+        let .Guard { result, .. } = t.events[i] else { assert false; return }
+        let v = t.values[result]
+        assert v.signed && v.width == 64
+        let .Binary { op, .. } = v.expr else { assert false; return }
+        assert match i {
+            0 | 3 => op is .IntAddChecked | .IntAddNoWrap
+            1 | 2 | 4 => op is .IntMulChecked | .IntMulNoWrap
+            _ => op is .IntDivChecked | .IntDivNonZero
+        }
+    }
+    assert t.events[6] is .Return
+    for (n,result) in [(0u64,0u64),(1,1),(5,55),(1000000,333333833333500000)] {
+        assert t.observe([n])? is .Normal(x) && x == result
+        confirm_return(p,t,[n])?
+    }
+    assert t.observe([1u64 << 62])? is .Fault { kind: .Some(.IntegerOverflow), .. }
+    assert (try t.observe([1u64 << 63])) is .Err(_)
+    assert (try verified(p)) is .Err(_)
+}
+
+test "nonnegative arithmetic distinguishes representation gaps from checked traps and false inferred facts" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let hi = maximum(63)
+    let rows: Vec<(str,u64,u64,compiler.BirBinOp)> = [
+        ("+ 1",hi,10,.IntAddNoWrap), ("* 2",hi,18,.IntMulNoWrap),
+        ("- 10",9,0,.IntSubNoWrap), ("/ 3",0,3,.IntDivNonZero), ("% 6",0,3,.IntRemNonZero)
+    ]
+    for (body,bad,good,inferred) in rows {
+        let p = compile("fn f(n: i64) -> i64 { n $body }","f")?
+        let t = trace(p)?
+        assert t.events.len() == 2 && t.events[0] is .Guard
+        let x = if body == "- 10" { 10u64 } else { 9u64 }
+        assert t.observe([x])? is .Normal(v) && v == good
+        confirm_return(p,t,[x])?
+        if body == "- 10" {
+            assert t.observe([bad])? is .Fault { kind: .None, .. }
+            assert execute(p,t,[bad])? is .Bits { bits: n } && n == std.u64.MAX
+            continue
+        }
+        if bad == 0 { continue }
+        assert t.observe([bad])? is .Fault { kind: .Some(.IntegerOverflow), .. }
+        for b in mut p.module.functions[0].function.blocks {
+            for inst in mut b.insts {
+                if inst.op is .Binary { dst, lhs, rhs, operand_ty, .. } {
+                    inst.op = .Binary { dst, op: inferred, lhs, rhs, operand_ty }
+                }
+            }
+        }
+        repack(mut p)?
+        let edited = trace(p)?
+        assert edited.observe([bad])? is .Fault { kind: .None, .. }
+        let gap = try {
+            let _ = execute(p,edited,[bad])?
+            false
+        } catch {
+            blood.eval.Gap { what } => what == "unsound proved arithmetic"
+            blood.eval.Trap { .. } => false
+        }
+        assert gap
+    }
+}
+
+test "signedness follows slots, casts, calls and return registers; unsafe casts and negatives fail closed" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let p = compile("fn g(y: i64) -> i64 { y + 1000000 }\nfn f(x: u32) -> i64 { g(x.to_i64()) }","f")?
+    let t = trace(p)?
+    assert !t.values[0].signed && t.result_signed && t.values.any(|v| v.signed && v.expr is .Extend)
+    confirm_return(p,t,[4294967295])?
+    for src in ["fn f(n: i64) -> i64 { -1 }","fn f(n: i64) -> u8 { n.to_u8() }",
+                "fn f(n: u64) -> i64 { n.to_i64() }","@overflow(wrap) fn f(n: i64) -> i64 { n * n }",
+                "@overflow(wrap) fn f(n: i64) -> i64 { n + 1 }"] {
+        let q = compile(src,"f")?
+        assert (try trace(q)) is .Err
+    }
+    let q = compile("fn f(n: i64) -> i64 { n + 1 }","f")?
+    for sign in [true,false] {
+        let changed = q.clone()
+        for inst in mut changed.module.functions[0].function.blocks[0].insts {
+            if inst.op is .Const { dst, value: .Scalar { .. } } {
+                let scalar = if sign { compiler.BirScalar.I64 } else { compiler.BirScalar.U64 }
+                let bits = if sign { 1u64 << 63 } else { 1u64 }
+                inst.op = .Const { dst, value: .Scalar { scalar, bits } }
+            }
+        }
+        assert (try trace(changed)) is .Err
+    }
+}

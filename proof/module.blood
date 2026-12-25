@@ -96,13 +96,21 @@ pub fn statement_sources(sources: Vec<str>) -> Candidate fails { Diagnostic } {
     compile(parse_sources(sources, true)?)?
 }
 
+@derive(Copy)
+pub enum Notation { Standalone, Machine }
+
 /// Elaborate only the required theorem suffix in a scratch copy of the
 /// consumer's environment. Return proof tables, never a modified module.
 /// A template check compares the same signatures without accepting a proof.
-pub fn attachment(m: oath.core.Module, start: u64, source: str, template: bool = false)
+pub fn attachment(m: oath.core.Module, start: u64, source: str, template: bool = false, notation: Notation = .Standalone)
     -> Vec<oath.core.Terms> fails { Diagnostic }
 {
-    let tree = parse(source,template)?
+    let tree = if notation is .Machine {
+        if source.len > MAX_BYTES { fail problem(Position {},"limit","oversized proof attachment") }
+        let p = Parser { tokens: lex(source,Position {},MAX_TOKENS)?, compact_literals: true }
+        p.file(template)?
+        move p.tree
+    } else { parse(source,template)? }
     if start >= m.entries.len() || m.entries.len() > oath.core.MAX_DECLARATIONS ||
        tree.items.len() != m.entries.len()-start || tree.operators.len() != 0 {
         fail problem(Position {},"attachment","expected exactly the requested theorems")
@@ -116,6 +124,7 @@ pub fn attachment(m: oath.core.Module, start: u64, source: str, template: bool =
             result.nodes += d.statement.nodes.len()
             if d.definition is .Some(v) { result.nodes += v.nodes.len() }
         }
+        if notation is .Machine { e.machine("")? }
         for i in 0..tree.items.len() {
             let item = tree.items[i]
             let expected = m.entries[start+i]

@@ -25,6 +25,7 @@ fn compute(op: compiler.BirBinOp, a: u64, b: u64, w: u64) -> (u64,bool) fails { 
             (a.wrapping_add(b) & mask,op is .IntAddWrap || a <= mask-b)
         .IntSubWrap | .IntSubChecked | .IntSubNoWrap =>
             (a.wrapping_sub(b) & mask,op is .IntSubWrap || a >= b)
+        .IntMulChecked | .IntMulNoWrap => (a.wrapping_mul(b) & mask,a == 0 || b <= mask/a)
         .IntDivChecked | .IntDivNonZero => (if b == 0 { 0u64 } else { a/b },b != 0)
         .IntRemChecked | .IntRemNonZero => (if b == 0 { 0u64 } else { a%b },b != 0)
         _ => fail Problem { why: "unsupported arithmetic observation" }
@@ -40,7 +41,7 @@ fn Trace.observe(t: Trace, input: Vec<u64>) -> Outcome fails { Problem } {
 priv fn Trace.bounded(t: Trace, input: Vec<u64>) -> Option<Outcome> fails { Problem } {
     if input.len() != t.inputs { fail Problem { why: "wrong witness arity" } }
     for i in 0..t.inputs {
-        if input[i] > maximum(t.values[i].width) { fail Problem { why: "witness out of range" } }
+        if input[i] > t.values[i].maximum_value() { fail Problem { why: "witness out of range" } }
     }
     let cursor = 0u64
     for _i in 0..(t.inputs+1) {
@@ -61,7 +62,7 @@ priv fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64) -> Outcome fails { P
             .Literal(n) => (n,true)
             .Extend(x) => (vs[x],true)
             .Not(x) => (1u64-vs[x],true)
-            .Binary { op, x, y } => compute(op,vs[x],vs[y],t.values[x].width)?
+            .Binary { op, x, y } => compute(op,vs[x],vs[y],if t.values[x].signed { 63u64 } else { t.values[x].width })?
         }
         vs.push(v)
         ok.push(valid)
@@ -91,7 +92,7 @@ priv fn probes(t: Trace, limit: u64, numeral_only: bool) -> Probes {
     let choices: Vec<Vec<u64>> = []
     let total = 1u64
     for i in 0..t.inputs {
-        let hi = maximum(t.values[i].width)
+        let hi = t.values[i].maximum_value()
         let xs: Vec<u64> = [0]
         if hi > 0 { xs.push(1) }
         if hi > 1 {

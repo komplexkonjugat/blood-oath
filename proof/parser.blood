@@ -7,6 +7,7 @@ struct Parser {
     tree: Syntax = Syntax {}
     slots: Map<str, u32> = Map.new<str, u32>()
     owner: str = ""
+    compact_literals: bool = false
     base: u64 = 0
     declarations: u64 = oath.core.MAX_DECLARATIONS
 }
@@ -147,7 +148,7 @@ priv fn Parser.atom(mut p: Parser) -> u64 fails { Diagnostic } {
     if name.len == 0 { fail problem(at, "syntax", "expected an expression, found end of file") }
     if std.text.is_ascii_digit(name.byte(0)) {
         let n = name.parse_u64() ?? fail problem(at, "limit", "natural literal too large")
-        if n > 64 && p.owner == "" { fail problem(at, "limit", "larger literals require modular imports and bits") }
+        if n > 64 && p.owner == "" && !p.compact_literals { fail problem(at, "limit", "larger literals require modular imports and bits") }
         p.i += 1
         return p.add(at, .Natural(n))
     }

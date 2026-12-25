@@ -22,6 +22,7 @@ test "byte arithmetic and its guards agree with wide arithmetic for every pair" 
         for b in 0..256 {
             assert compute(.IntAddNoWrap,a,b,8)? == ((a+b)%256,a+b <= 255)
             assert compute(.IntSubNoWrap,a,b,8)? == ((a+256-b)%256,a >= b)
+            assert compute(.IntMulNoWrap,a,b,8)? == ((a*b)%256,a*b <= 255)
             assert compute(.IntDivNonZero,a,b,8)? == (if b == 0 { 0u64 } else { a/b },b != 0)
             assert compute(.IntRemNonZero,a,b,8)? == (if b == 0 { 0u64 } else { a%b },b != 0)
             assert compute(.IntAddWrap,a,b,8)? == ((a+b)%256,true)
