@@ -31,6 +31,10 @@ private def uint (limit : Nat := 0xffffffff) : Read Nat := do
     if b < 128 then return n
   failure
 
+def uintAt (bytes : ByteArray) (pos limit : Nat) : Option (Nat × Nat) := do
+  let (value,c) ← (uint limit).run ⟨bytes,pos,0⟩
+  return (value,c.pos)
+
 private def prims : Array Prim := #[
   .nat,.zero,.succ,.natElim, .vector,.nil,.cons,.vecElim,
   .id,.refl,.idElim, .sigma,.pair,.first,.second,
@@ -74,14 +78,17 @@ private def declaration : Read Declaration := do
   | 1 => return ⟨name,statement,some (← terms)⟩
   | _ => failure
 
-private def tables (data : ByteArray) (start budget : Nat) (read : Read α) :
+private def tables (data : ByteArray) (start budget count : Nat) (read : Read α) :
     Option (List α × Nat) := do
-  let list : Read (List α) := do many (← uint 512) read
+  let list : Read (List α) := do many (← uint (min 512 count)) read
   let (xs,c) ← list.run ⟨data,start,budget⟩
   guard (c.pos == data.size)
   return (xs,c.remaining)
 
-def decode (ocs ocp : ByteArray) : Except String (Module × List Terms) := do
+/-- A containing graph can lower these limits before the local table
+    counts are read. It cannot raise either standalone bound. -/
+def decode (ocs ocp : ByteArray) (decls := 512) (nodes := 32768) :
+    Except String (Module × List Terms) := do
   if ocs.size > maxBytes || ocp.size > maxBytes || ocp.size < 69 then throw "invalid file size"
   unless ocs.extract 0 4 == ByteArray.mk #[79,67,83,1] do throw "expected OCS1"
   unless ocp.extract 0 4 == ByteArray.mk #[79,67,80,1] do throw "expected OCP1"
@@ -89,21 +96,21 @@ def decode (ocs ocp : ByteArray) : Except String (Module × List Terms) := do
   let payload := ocp.extract 0 stop
   unless ocp.extract stop ocp.size == sha256 payload do throw "proof checksum mismatch"
   unless ocp.extract 4 36 == sha256 ocs do throw "statement digest mismatch"
-  let some (m,remaining) := tables ocs 4 32768 declaration | throw "malformed statements"
+  let some (m,remaining) := tables ocs 4 (min 32768 nodes) decls declaration | throw "malformed statements"
   unless bounded m [] do throw "invalid module bounds or labels"
-  let some (ps,_) := tables payload 36 remaining terms | throw "malformed proofs"
+  let some (ps,_) := tables payload 36 remaining 512 terms | throw "malformed proofs"
   -- The reader charges the aggregate budget. The judgment checks the
   -- exact number and order of theorem bodies, including surplus tables.
   return (m,ps)
 
-def readFile (path : System.FilePath) : IO ByteArray :=
+def readFile (path : System.FilePath) (limit := maxBytes) : IO ByteArray :=
   IO.FS.withFile path .read fun h => do
     let mut bytes := ByteArray.empty
-    for _ in [:maxBytes+1] do
-      let chunk ← h.read (min 65536 (maxBytes+1-bytes.size)).toUSize
+    for _ in [:limit+1] do
+      let chunk ← h.read (min 65536 (limit+1-bytes.size)).toUSize
       if chunk.isEmpty then break
       bytes := bytes ++ chunk
-      if bytes.size > maxBytes then throw (IO.userError s!"{path}: file exceeds {maxBytes} bytes")
+      if bytes.size > limit then throw (IO.userError s!"{path}: file exceeds {limit} bytes")
     return bytes
 
 end Oath.Frame
