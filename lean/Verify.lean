@@ -11,9 +11,12 @@ private def run (cmd : String) (args : Array String)
 
 private def standalone (dir : System.FilePath) : IO Unit := do
   let mut count := 0
+  let mut graphs := 0
   for file in ← dir.readDir do
-    if file.path.extension != some "ocs" then continue
-    let args := #[file.path.toString, (file.path.withExtension "ocp").toString]
+    let dag := file.path.extension == some "ogs"
+    if !dag && file.path.extension != some "ocs" then continue
+    let evidence := file.path.withExtension (if dag then "ogp" else "ocp")
+    let args := (if dag then #["--dag"] else #[]) ++ #[file.path.toString,evidence.toString]
     -- Start a separate process with no inherited program search path.
     let cmd : IO.Process.SpawnArgs := {
       cmd := ".lake/build/bin/oath-replay", args, inheritEnv := false,
@@ -24,12 +27,13 @@ private def standalone (dir : System.FilePath) : IO Unit := do
     let empty ← IO.Process.output {cmd with args := args ++ #["--fuel","0"]}
     unless empty.exitCode == 1 && empty.stderr.startsWith "REJECTED (checker)" do
       throw (IO.userError s!"unexpected zero-fuel verdict for {file.fileName}")
-    let over ← IO.Process.output {cmd with args := args ++ #["--fuel","2000001"]}
+    let over ← IO.Process.output {cmd with args := args ++ #["--fuel",if dag then "16000001" else "2000001"]}
     unless over.exitCode == 2 && over.stderr.startsWith "Usage:" do
       throw (IO.userError "over-budget request should be a usage error")
-    count := count + 1
+    if dag then graphs := graphs + 1 else count := count + 1
   unless count == 21 do throw (IO.userError s!"expected 21 exported modules, got {count}")
-  IO.println s!"Standalone Lean CLI checked {count} modules and refused all zero-fuel replays"
+  unless graphs == 5 do throw (IO.userError s!"expected 5 exported graphs, got {graphs}")
+  IO.println s!"Standalone Lean CLI checked {count} modules and {graphs} graphs and refused all zero-fuel replays"
 
 def main (args : List String) : IO Unit := do
   let external := args.head? == some "--external"
