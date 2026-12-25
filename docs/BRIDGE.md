@@ -5,6 +5,9 @@ the average? It would still return an index inside every nonempty range.
 Checking only that weaker promise would miss the bug. Blood Oath
 checks the actual contract branches **and** an independent specification
 of the returned value and input domain for each published midpoint.
+For other scalar functions, the consumer can also choose an external
+[frozen domain and result function](FROZEN.md). Both modes reconstruct
+the same linked instructions and arithmetic guards.
 
 See the complete checked goals for [u8](goals/midpoint.txt),
 [u32](goals/midpoint_u32.txt), [adjacent inputs](goals/singleton.txt)
@@ -38,23 +41,30 @@ with the published dumps for the three archived pairs. The
    units without external bodies or gap stubs. Serialize and strictly decode
    Blood 0.0.22's BIR v31 envelope, including its frames. Check the entry
    and recover the source item and ordered contract sites of every linked
-   function.
+   function. For a single file the temporary package declares the export
+   symbols found in parsed `@export` attributes. This leaves the source
+   unchanged.
 2. **Rebuild the question.** Symbolically [execute](../oath/trace.blood) the
    decoded program, select the [consumer policy](../oath/policy.blood),
    [translate ordinary entry clauses](../oath/contract.blood) and
-   [construct the statements](../oath/bridge.blood). The `oath.subject.v2`
+   [construct the statements](../oath/bridge.blood). In contract mode the `oath.subject.v2`
    binding covers the Oath and Blood versions, Blood revision, compiler
-   image, model `oath-bir-v3`, checker, both library pins, standard store,
+   image, model `oath-bir-v4`, checker, all three library pins, standard store,
    empty axiom list, selected target, linked definition identities and text,
    and digest of the linked envelope. The goal includes the instructions'
    actual operands, branch conditions, failure edges and returned value.
-3. **Compare and check.** Recover the required number of declarations
+   Frozen mode [binds the independently approved Claim to the Implementation](FROZEN.md#what-identifies-the-result).
+3. **Compare and check.** For a contract, recover the required number of declarations
    from the supplied OCS, re-encode that prefix and [verify its pin](../oath/evidence.blood).
-   Append only the reconstructed suffix. [Compare the entire OCS](../oath/replay.blood#L107-L132)
+   Append only the reconstructed suffix. [Compare the entire OCS](../oath/replay.blood#L124-L150)
    byte for byte, decode the matching OCP and start
    [`check_module`](../kernel/core/module.blood) with empty globals. It
    checks all types, transparent definitions and opaque theorem proofs
    in order. Even a further *true* declaration changes the expected OCS.
+   For a frozen specification, [check the graph](../oath/frozen_replay.blood)
+   with the pinned machine prefix, consumer-selected specification and
+   reconstructed root. Private proof modules may appear between the
+   specification and the root. Every module passes `check_graph` together.
 4. **Check a concrete return.** Replay the exact admission witness in
    the symbolic model and Blood's evaluator. Check the returned type and
    value. Only then report `PROVED` and any available domain counts.
@@ -83,25 +93,38 @@ decoder rejects v29 and v30 tags at byte offset 4.
 |---|---:|---|
 | [bridge](../math/bridge.proof) | 125 | `71d0f7e6618b2c68e53ec300418fbc31ea8a3625184208c64830cc0c6de9f575` |
 | [iteration](../math/iteration.proof) | 146 | `613e28947be352f768c29c728a5c022299f3f38fb87a6fe18a2875f12978839a` |
+| [machine](../math/machine.proof) | 202 | `b4aae79a14126aacb79384417efaf79e2f90089a75e91ce09fb76200903c1c13` |
+
+`machine` extends `bridge` with binary digits, multiplication, Euclidean
+division lemmas, polynomial identities and frozen correctness. The
+[prefix selection](../oath/evidence.blood) uses it for frozen graphs and
+for unsigned scalar contracts that need a product or compact numerals,
+including an admission witness just above 64. Scans keep `iteration`.
 
 `proof replay SPEC.ocs CERT.ocp` and the [independent Lean
 replayer](../lean/README.md) check the supplied statement alone. They can
 check the same mathematical judgment without access to the source. Use
 `replay PATH FUNCTION CERT.ocp` to also establish the source binding.
+The same distinction holds between `proof replay ... --dag` and
+[`replay ... --frozen ... --expect-claim ...`](FROZEN.md#prove-and-replay).
 
 ## Control flow and arithmetic
 
 The translator accepts a pure fragment of `()`, `bool`, `u8`, `u16`,
-`u32` and `u64`, with at most **64 input bits** in total. Blood's reporting
-entry ABI further restricts parameter types. Scalars carry their widths.
+`u32`, `u64` and, in frozen mode, nonnegative `i64`, with at most
+**64 input bits** in total. Blood's reporting entry ABI further restricts
+parameter types. Scalars carry both width and signedness.
 Loads, stores, takes, copies, drops, register destinations, slot and block
 indices, scalar literal tags and values are checked locally. Uninitialized
-reads fail. Positive translation limits unsigned literals to 64; diagnostic
-evaluation can still find traps involving larger literals.
+reads fail. Word literals must be representable. Values above 64 use
+[compact binary notation](PROOFS.md#large-naturals); a signed literal
+with its high bit set is refused.
 
 Blood 0.0.22 permits [integer truncation in runtime contracts](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/check/contracts/requires.blood#L125-L135).
-The [translator](../oath/trace.blood#L214-L223) accepts only casts that
-extend an unsigned integer to a strictly wider unsigned type. A
+The [translator](../oath/trace.blood#L232-L251) accepts unsigned extension
+to a strictly wider integer. In frozen mode this includes widening a
+smaller unsigned word to `i64`. A bitcast from a represented nonnegative
+`i64` to `u64` preserves the value. The reverse bitcast is refused. A
 [regression test](../oath/bridge_tests.blood) links `u16` to `u8`
 conversions in both `requires` and `ensures` and checks that generation
 and replay refuse the `IntTrunc` instructions.
@@ -126,27 +149,31 @@ change a comparison, the returned register or an overflow check without
 moving the contract traps. The execution changes while the written
 predicate stays fixed.
 
-The [arithmetic library](../math/unsigned.proof) represents a word by
+The [arithmetic library](../math/unsigned.proof) represents an unsigned word by
 `n : Nat` with `Fits(w,n)`, meaning `n ≤ capacity(w)`. The
 [capacity lemmas](../math/capacity.proof) give `capacity(w) + 1 = 2^w`.
 A zero extension preserves the represented value. A Boolean return uses
 its bit; unit uses zero. Comparisons, Boolean negation and branches act
 on the represented operands. A guard belongs to the path reaching the
-instruction, including instructions in contract checks.
+instruction, including instructions in contract checks. For nonnegative
+`i64`, `I64Nat(n)` means `n ≤ capacity(63)`, so the effective magnitude
+width `w` in the table is 63. Its interface width remains 64.
 
 | BIR operations | Value in the model | Obligation on that path |
 |---|---|---|
 | `IntAddChecked`, `IntAddNoWrap` | `add(x,y)` | `x + y ≤ capacity(w)` |
-| `IntSubChecked`, `IntSubNoWrap` | truncated `sub(x,y)` | `y ≤ x` |
-| `IntDivChecked`, `IntDivNonZero` | `right_size(x)` for literal 2, otherwise `quotient(x,y)` | `0 < y` |
+| `IntMulChecked`, `IntMulNoWrap` | `mul(x,y)` | `x * y ≤ capacity(w)` |
+| `IntSubChecked`, `IntSubNoWrap` | truncated `sub(x,y)` | `y ≤ x`; also `sub(x,y) ≤ capacity(63)` for `i64` |
+| `IntDivChecked`, `IntDivNonZero` | `right_size(x)` for unsigned literal 2, otherwise `quotient(x,y)` | `0 < y` |
 | `IntRemChecked`, `IntRemNonZero` | `remainder(x,y)` | `0 < y` |
-| `IntAddWrap`, `IntSubWrap` | `wrap_add` subtracts the modulus on overflow; `wrap_sub` adds it before a borrow | operands already represented at `w` |
+| `IntAddWrap`, `IntSubWrap` | `wrap_add` subtracts the modulus on overflow; `wrap_sub` adds it before a borrow | represented unsigned operands in contract mode |
 
-The widening proof below uses **nonwrapping** arithmetic. Only the two
-explicit wrapping operations above have rules. Multiplication (including
-`IntMulWrap`), signed or bitwise arithmetic, arbitrary casts, mutable
-parameters, effects and unsupported control flow give `UNKNOWN`. Even in
-the translated subset, automation is incomplete and resource-bounded.
+Frozen mode requires a literal divisor for division and remainder and
+refuses all wrapping operations. A negative signed difference leaves the
+representation, even if Blood can return that value normally. It cannot
+establish a trap. `IntMulWrap`, bitwise arithmetic, arbitrary casts,
+mutable parameters, effects and unsupported control flow give `UNKNOWN`.
+Even in the translated subset, automation is incomplete and resource-bounded.
 See the [concrete limits](../kernel/RULES.md#what-the-consumer-checks).
 
 ## Domain, safety and result
@@ -159,13 +186,21 @@ following equations, `d` is the required domain predicate, `P` the result
 specification and `t` the run derived from the program:
 
 ```text
-Total(d,t)     = (normal(t) = d) ∧ (excluded(t) = ¬d)
-Correct(d,P,t) = Total(d,t) ∧ (d = True → P(value(t)))
-Admitted(d,t)  = (d = True) ∧ (normal(t) = True)
+Total(d,t)      = (normal(t) = d) ∧ (excluded(t) = ¬d)
+Correct(d,P,t)  = Total(d,t) ∧ (d = True → P(value(t)))
+OnDomain(d,P,t) = (d = True → (normal(t) = True ∧ P(value(t))))
+Admitted(d,t)   = (d = True) ∧ (normal(t) = True)
 ```
 
 `fault` satisfies neither possible classification in `Total`. An
 `Admitted` theorem on a specific assignment prevents an empty domain.
+Ordinary contract verification requires `Correct`. The
+[frozen entry](../oath/frozen.blood) requires `OnDomain` for **all**
+natural arguments, with `P(r)` the equality `r == S(x)`. Its run starts
+by guarding the representability of every input and includes all linked
+contract checks. If `D(x)` holds, even entry exclusion violates this
+obligation. Outside `D` the result and all failure behavior are unconstrained.
+Both modes require `Admitted` for a positive verdict.
 
 ### Written clauses
 
@@ -177,10 +212,10 @@ result widths. The execution term comes separately from the BIR operands,
 checks and control flow.
 
 - Use scalar parameters, an unshadowed result binder, `()`, `true`, `false`
-  and unsigned decimal literals up to 64. A bare decimal needs an operand
+  and representable unsigned decimal literals. A bare decimal needs an operand
   that determines its width. Suffixes `u8`, `u16`, `u32` and `u64` are
   supported.
-- Use `!`, `&&`, `||`, equality, inequality, unsigned order, `+`, `-`,
+- Use `!`, `&&`, `||`, equality, inequality, unsigned order, `+`, `-`, `*`,
   `/`, `%` and strictly widening `.to_u16()`, `.to_u32()` or `.to_u64()`.
   Arithmetic inside a contract stays checked under `@overflow(wrap)`.
   Calls to other functions, conditionals, statements, narrowing and
@@ -218,8 +253,9 @@ For general domains the consumer [probes](../oath/observe.blood) zero,
 unit vectors, small values, literal neighbors, representable corners and
 a bounded product of coordinates, in a fixed order. The first normal
 return determines the `live_` statement. This happens even with proof
-search disabled. A missing witness gives `UNKNOWN`: for example, `x > 64`
-admits some bytes, but every witness exceeds the current numeral limit.
+search disabled. For example, `x > 64` over a byte selects 65. Failure
+to find a witness gives `UNKNOWN`. Frozen mode takes its witness from
+the manifest and leaves all cardinalities unavailable.
 
 ### Published policies
 
@@ -339,8 +375,15 @@ steps. A failed callee precondition records caller blame and the failed
 clause separately. A gap, budget refusal, unsupported input or rejected
 proof alone gives `UNKNOWN`.
 
+For a [frozen refutation](FROZEN.md#refute-a-wrong-result), `OCV2`
+adds a checked proof that the point is in the domain. A disagreement
+also requires a proof of the expected result and a distinct, evaluator-
+confirmed normal return. A trap must agree in kind, function and origin,
+including caller blame for failed callee requirements. A real overflow
+outside the approved domain cannot refute `OnDomain`.
+
 The formal judgment concerns the reconstructed terms. Source lowering,
-identity, contract parsing and translation, BIR path coverage, the unsigned representation
+identity, contract parsing and translation, BIR path coverage, the word representation
 and arithmetic rules, and the scan's preheader, immutable frame and index
 guards are trusted translation steps. See [validation and remaining
 assumptions](PROGRESS.md) and [measured costs](BENCHMARKS.md).
