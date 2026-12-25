@@ -11,6 +11,8 @@
 > [!WARNING]
 > **Experimental, unaudited pre-alpha software.** Version `0.3.3` targets [Blood 0.0.23](https://github.com/anomalyco/blood/tree/v0.0.23) and supports a [small, pure scalar subset](#guarantees-and-trust-boundary) of Blood. Proofs establish properties of Blood's intermediate representation (BIR); source lowering and native or WebAssembly code generation remain [outside the formal proof](docs/PROGRESS.md#still-trusted).
 
+*Does all this dependent type theory talk confuse you because you just wanted an auth library? You're probably looking for [baronunread/blood-oath](https://github.com/baronunread/blood-oath).*
+
 Blood Oath checks whether a [Blood](https://github.com/anomalyco/blood) function terminates, avoids traps, and returns the promised result **on every permitted input** — or hands you a concrete counterexample and the exact expression that failed when it doesn't. Give it a function's `requires`/`ensures` contract, freeze an [independent specification](docs/FROZEN.md), or prove that two implementations return the exact same value across an entire domain.
 
 - **704-line Blood proof kernel:** Every verdict is checked from scratch by a [704-code-line (862 physical lines) dependent-type kernel](kernel/core/) with **zero package dependencies, zero capabilities, and zero user axioms** — even on `--budget 0` cache hits.
