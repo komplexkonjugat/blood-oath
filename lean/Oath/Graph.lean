@@ -16,6 +16,11 @@ abbrev Graph := List Segment
 
 namespace Graph
 
+def maxModules := 32
+def maxEdges := 128
+def maxImportDepth := 16
+def maxDeclarations := 4096
+def maxNodes := 262144
 def maxFuel := 16000000
 def allowance (gas : Nat) := min gas 2000000
 
@@ -31,19 +36,19 @@ def fromDep (prior : List Scope) (d : Nat) : List Nat :=
 
 /-- First occurrence, left to right. Permuting two direct imports can
     change the order even when their transitive closures are identical. -/
-def next (prior : List Scope) (p : Segment) : Scope :=
-  ⟨(p.deps.flatMap (fromDep prior)).eraseDups,
-   1 + p.deps.foldl (fun h d => max h (prior[d]?.getD default).depth) 0⟩
+def next (prior : List Scope) (deps : List Nat) : Scope :=
+  ⟨(deps.flatMap (fromDep prior)).eraseDups,
+   1 + deps.foldl (fun h d => max h (prior[d]?.getD default).depth) 0⟩
 
-def add (prior : List Scope) (p : Segment) := prior ++ [next prior p]
+def add (prior : List Scope) (p : Segment) := prior ++ [next prior p.deps]
 
 def history (g : Graph) := g.foldl add []
 
 def topology (g : Graph) : Bool :=
-  !g.isEmpty && g.length ≤ 32 && (g.map (·.deps.length)).sum ≤ 128 &&
+  !g.isEmpty && g.length ≤ maxModules && (g.map (·.deps.length)).sum ≤ maxEdges &&
   g.zipIdx.all (fun (p,i) => decide p.deps.Nodup && p.deps.all (· < i)) &&
   let scopes := history g
-  scopes.all (·.depth ≤ 16) &&
+  scopes.all (·.depth ≤ maxImportDepth) &&
     scopes.getLast?.any (fun s => s.imports == List.range (g.length-1))
 
 def nodes (p : Segment) :=
@@ -68,8 +73,8 @@ private def live : Nat → Module → List Terms → Option Nat
   | _, [], _ => none
 
 def admissible (g : Graph) : Bool :=
-  topology g && (g.map (·.spec.length)).sum ≤ 4096 &&
-  g.all (fun p => bounded p.spec p.proofs) && (g.map nodes).sum ≤ 262144 &&
+  topology g && (g.map (·.spec.length)).sum ≤ maxDeclarations &&
+  g.all (fun p => bounded p.spec p.proofs) && (g.map nodes).sum ≤ maxNodes &&
   decide (g.map (fun p => (p.deps,p.spec))).Nodup &&
   (g.foldlM (fun n p => live n p.spec p.proofs) 180).isSome
 
@@ -162,6 +167,40 @@ theorem chainGraph {E : Env} {v : Valid E} {b : Block} {bs : List Block}
   simp only [remainingGraph,ready,↓reduceIte,ok,le]
   exact tail (d.valid v)
 
+/-- Reuse an existing segmented kernel reduction when its entire cost
+    fits the smaller module allowance. Each boundary must match both
+    streams after relocation, down to the last proof node. -/
+abbrev ThroughBlocks (bs : List Block) (n gas : Nat) :=
+  remaining .start ((bs.take n).flatMap Block.statements)
+    ((bs.take n).flatMap Block.proofs) 2000000 = some gas
+
+theorem afterBlock {bs : List Block} {i gas left k : Nat}
+    (h : ThroughBlocks bs i gas) (g : ThroughBlocks bs (i+1) left)
+    (lt : i < bs.length) (ok : bs[i].ready ((bs.take i).flatMap Block.statements).length = true)
+    (cap : gas ≤ 2000000) (le : left ≤ gas)
+    (tail : remainingGraph (validAfter g) (bs.drop (i+1)) left = some k) :
+    remainingGraph (validAfter h) (bs.drop i) gas = some k := by
+  replace tail : ∀ w : Valid (extend [] ((bs.take (i+1)).flatMap Block.statements)
+      ((bs.take (i+1)).flatMap Block.proofs)), remainingGraph w (bs.drop (i+1)) left = some k :=
+    fun _ => tail
+  unfold ThroughBlocks at g
+  simp only [List.take_succ_eq_append_getElem lt,List.flatMap_append,List.flatMap_singleton] at g
+  have step := (resume h).mp g (validAfter h)
+  have prev := derivesAfter h
+  have ext : extend [] ((bs.take (i+1)).flatMap Block.statements)
+      ((bs.take (i+1)).flatMap Block.proofs) =
+      extend (extend [] ((bs.take i).flatMap Block.statements) ((bs.take i).flatMap Block.proofs))
+        bs[i].statements bs[i].proofs := by
+    simp only [List.take_succ_eq_append_getElem lt,List.flatMap_append,List.flatMap_singleton]
+    exact result (append prev (derivesAfter step))
+  rw [ext] at tail
+  have gasEq : allowance gas = gas := Nat.min_eq_left cap
+  rw [List.drop_eq_getElem_cons lt]
+  refine chainGraph (left := left) ?_ (by rwa [gasEq]) (by rwa [gasEq]) ?_
+  · simpa only [prev.counts.1,List.length_nil,Nat.zero_add] using ok
+  · rw [show gas - allowance gas + left = left by omega]
+    exact tail (validAfter step)
+
 theorem graphResult {E : Env} {v : Valid E} {bs : List Block}
     (h : remainingGraph v bs gas = some k) :
     k ≤ gas ∧ (∀ b ∈ bs, LocalTables b.slots.size b.part.spec b.part.proofs) ∧
@@ -199,20 +238,26 @@ theorem Derives.prefixOf (h : Derives E m ps F) : Prefix E F := by
 private theorem Prefix.last (h : Prefix (E ++ [b]) F) : F[E.length]? = some b :=
   h (by simp)
 
-theorem Derives.transparency {i : Nat} (h : Derives E m ps F) (get : m[i]? = some d) :
-    ∃ b, F[E.length+i]? = some b ∧ b.transparent = d.definition.isSome := by
+theorem Derives.binding {i : Nat} (h : Derives E m ps F) (get : m[i]? = some d) :
+    ∃ b, F[E.length+i]? = some b ∧ b.transparent = d.definition.isSome ∧
+      table (E.length+i) d.statement = some b.ty ∧
+      ∀ body, d.definition = some body → table (E.length+i) body = some b.body := by
   induction h generalizing i with
   | done => contradiction
-  | defn k _ _ _ next ih | thm k _ _ _ next ih =>
+  | defn k a t _ next ih | thm k a t _ next ih =>
     cases i with
     | zero =>
       simp at get
       subst d
       refine ⟨_,next.prefixOf.last,?_⟩
-      simp [k]
+      simp [k,a,t]
     | succ i =>
-      obtain ⟨b,e,flag⟩ := ih (i := i) get
-      exact ⟨b,by simpa [Nat.add_assoc,Nat.add_comm 1 i] using e,flag⟩
+      simpa [Nat.add_assoc,Nat.add_comm 1 i] using ih (i := i) get
+
+theorem Derives.transparency {i : Nat} (h : Derives E m ps F) (get : m[i]? = some d) :
+    ∃ b, F[E.length+i]? = some b ∧ b.transparent = d.definition.isSome := by
+  obtain ⟨b,e,flag,_⟩ := h.binding get
+  exact ⟨b,e,flag⟩
 
 def checkGraph (fuel : Nat) (g : Graph) : Bool :=
   fuel ≤ Graph.maxFuel && Graph.admissible g &&

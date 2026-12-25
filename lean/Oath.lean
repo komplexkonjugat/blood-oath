@@ -44,6 +44,28 @@ theorem checkGraph_prefixes (ok : checkGraph fuel g = true) :
   obtain ⟨_,_,E,v,d⟩ := checkGraph_sound _ _ ok
   exact ⟨E,d,fun n => module_consistency (v.take n)⟩
 
+/-- At the address of each original declaration the checked environment
+    contains its relocated type, the original transparency flag and,
+    for a definition, exactly the relocated body. -/
+theorem checkGraph_binding (ok : checkGraph fuel g = true) :
+    ∃ E, Derives [] (Graph.statements g) (Graph.proofs g) E ∧
+      ∀ ⦃i j : Nat⦄ ⦃b : Graph.Block⦄ ⦃d⦄, (Graph.layout g)[i]? = some b →
+        b.part.spec[j]? = some d →
+        ∃ v, E[Graph.start g i + j]? = some v ∧ v.transparent = d.definition.isSome ∧
+          (table (b.slots.size+j) d.statement).map (Term.reloc b.slot) = some v.ty ∧
+          ∀ body, d.definition = some body →
+            (table (b.slots.size+j) body).map (Term.reloc b.slot) = some v.body := by
+  obtain ⟨_,_,E,_,h⟩ := checkGraph_sound _ _ ok
+  refine ⟨E,h,?_⟩
+  intro i j b d get decl
+  obtain ⟨v,e,flag,ty,body⟩ := h.binding (Graph.statement_at get decl)
+  have eq := table_reloc (Graph.Block.bounds (Graph.ready_at get) j)
+  simp only [List.length_nil,Nat.zero_add,Declaration.reloc,Option.isSome_map,eq] at e flag ty body
+  refine ⟨v,e,flag,ty,?_⟩
+  intro t defn
+  rw [← eq]
+  exact body _ (by rw [defn]; rfl)
+
 /-- Neither kind of checked slot can supply a contradiction, including
     through a type that computes to the contradictory identity. -/
 theorem Derives.no_contradiction (h : Derives [] m proofs E) {i : Nat} {b : Binding}

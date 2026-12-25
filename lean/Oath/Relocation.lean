@@ -216,9 +216,9 @@ theorem table_bound {ns : Terms} (h : (table slots ns).isSome = true) (mem : Nod
     by_cases len : ns.length ≤ 8192 <;> simp only [guard,len,↓reduceIte] at h <;> contradiction
 
 /-- Success of every table at its own declaration boundary, in a module's
-    original numbering. `Derives.counts` separately gives exact arity. -/
+    original numbering. No theorem witness can spill into another module. -/
 def LocalTables : Nat → Module → List Terms → Prop
-  | _, [], _ => True
+  | _, [], ps => ps = []
   | n, d :: ds, ps =>
     (table n d.statement).isSome = true ∧
     (table n (d.definition.getD (ps.headD []))).isSome = true ∧
@@ -226,7 +226,7 @@ def LocalTables : Nat → Module → List Terms → Prop
 
 theorem Derives.tables (h : Derives E m ps F) : LocalTables E.length m ps := by
   induction h with
-  | done => trivial
+  | done => rfl
   | defn k a b _ _ ih | thm k a b _ _ ih =>
     simp [LocalTables,k,a,b]
     simpa using ih
@@ -235,7 +235,7 @@ theorem LocalTables.reflect (bounds : ∀ k i, f i < dst+k ↔ i < src+k)
     (h : LocalTables dst (m.map (Declaration.reloc f)) (ps.map (List.map (Node.reloc f)))) :
     LocalTables src m ps := by
   induction m generalizing src dst ps with
-  | nil => trivial
+  | nil => simpa [LocalTables] using h
   | cons d ds ih =>
     have now : ∀ i, f i < dst ↔ i < src := bounds 0
     have step (k i : Nat) : f i < dst+1+k ↔ i < src+1+k := by
@@ -248,6 +248,24 @@ theorem LocalTables.reflect (bounds : ∀ k i, f i < dst+k ↔ i < src+k)
     cases k : d.definition <;> simp [LocalTables,k,table_reloc now] at h ⊢
     · exact ⟨h.1,h.2.1,ih step (by rw [← tail]; exact h.2.2)⟩
     · exact ⟨h.1,h.2.1,ih step h.2.2⟩
+
+theorem LocalTables.counts (h : LocalTables n m ps) :
+    ps.length = (m.filter (·.definition.isNone)).length := by
+  induction m generalizing n ps with
+  | nil => simp [LocalTables] at h; simp [h]
+  | cons d ds ih =>
+    cases k : d.definition with
+    | some body =>
+      simp [LocalTables,k] at h
+      simpa [k] using ih h.2.2
+    | none =>
+      cases ps with
+      | nil =>
+        rw [LocalTables,k] at h
+        exact False.elim (Bool.false_ne_true h.2.1)
+      | cons t ts =>
+        simp [LocalTables,k] at h
+        simp [k,ih h.2.2]
 
 /-- Imported slots may permute. The suffix of new local declarations is
     published in order at the end of the destination prefix. -/

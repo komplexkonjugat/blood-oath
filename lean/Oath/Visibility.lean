@@ -19,7 +19,7 @@ private theorem grows (g : Graph) (a : List Scope) :
   | nil => exact ⟨[],by simp⟩
   | cons p g ih =>
     obtain ⟨r,h,l⟩ := ih (add a p)
-    exact ⟨next a p :: r,by rw [List.foldl_cons,h]; simp [add],by simp [l]⟩
+    exact ⟨next a p.deps :: r,by rw [List.foldl_cons,h]; simp [add],by simp [l]⟩
 
 theorem length_history (g : Graph) : (history g).length = g.length := by
   obtain ⟨r,h,l⟩ := grows g []
@@ -35,7 +35,7 @@ private theorem prior {g : Graph} (hi : i ≤ g.length) (hd : d < i) :
   rw [eq,List.getElem?_append_left (by simp [length_history,hi,hd] : d < (history (g.take i)).length)]
 
 private theorem at_index {g : Graph} (get : g[i]? = some p) :
-    (history g)[i]? = some (next (history (g.take i)) p) := by
+    (history g)[i]? = some (next (history (g.take i)) p.deps) := by
   have lt := (List.getElem?_eq_some_iff.mp get).choose
   rw [← prior (Nat.succ_le_of_lt lt) (Nat.lt_succ_self _),List.take_add_one,get]
   have len : (history (g.take i)).length = i := by simp [length_history,Nat.le_of_lt lt]
@@ -93,6 +93,49 @@ theorem imported_iff {g : Graph} {b : Block} (get : (layout g)[i]? = some b) :
   have lt := (List.getElem?_eq_some_iff.mp h).choose
   simp only [List.mem_toArray,List.mem_flatMap,imports_iff lt,addresses,List.mem_range'_1]
 
+/-- Give each imported index a symbolic address: the module's index in
+    this graph and the declaration's index within that module. -/
+def owners (g : Graph) (i : Nat) : List (Nat × Nat) :=
+  ((history g)[i]?.getD default).imports.flatMap fun j =>
+    (List.range ((g[j]?.map (·.spec.length)).getD 0)).map (j,·)
+
+theorem imported_at {g : Graph} {b : Block} {i k : Nat} (get : (layout g)[i]? = some b)
+    (atSlot : (owners g i)[k]? = some (j,n)) : b.slot k = start g j + n := by
+  let addr := fun p : Nat × Nat => start g p.1 + p.2
+  have eq : b.slots.toList = (owners g i).map addr := by
+    simp only [layout,List.getElem?_mapIdx] at get
+    obtain ⟨_,_,rfl⟩ := Option.map_eq_some_iff.mp get
+    simp only [owners,List.map_flatMap,List.map_map,Function.comp_def,addr]
+    congr 1
+    funext j
+    exact List.range'_eq_map_range
+  have h := congrArg (fun l : List Nat => l[k]?) eq
+  simp only [Array.getElem?_toList,List.getElem?_map,atSlot] at h
+  rw [Block.slot,h]
+  rfl
+
+/-- Splitting at a module boundary in the relocated sequence yields the
+    original declaration with only its global references translated. -/
+theorem statement_at {g : Graph} {b : Block} {i j : Nat} (get : (layout g)[i]? = some b)
+    (decl : b.part.spec[j]? = some d) :
+    (statements g)[start g i + j]? = some (d.reloc b.slot) := by
+  have len : (((layout g).take i).flatMap Block.statements).length = start g i := by
+    rw [List.length_flatMap,List.map_take,start,List.map_take]
+    congr 2
+    apply List.ext_getElem?
+    intro k
+    simp only [layout,List.getElem?_map,List.getElem?_mapIdx]
+    cases g[k]? <;> simp [Block.statements]
+  obtain ⟨lt,e⟩ := List.getElem?_eq_some_iff.mp get
+  have cut : layout g = (layout g).take i ++ b :: (layout g).drop (i+1) := by
+    rw [← e,← List.drop_eq_getElem_cons lt,List.take_append_drop]
+  have bound : j < b.statements.length := by
+    simpa [Block.statements] using (List.getElem?_eq_some_iff.mp decl).choose
+  rw [statements,cut,List.flatMap_append,List.flatMap_cons,
+    List.getElem?_append_right (by omega),len,Nat.add_sub_cancel_left,
+    List.getElem?_append_left bound,Block.statements,List.getElem?_map,decl]
+  rfl
+
 theorem root_reaches {g : Graph} (ok : topology g = true) (h : i < g.length-1) :
     Reaches g (g.length-1) i := by
   have root : g.length-1 < g.length := by omega
@@ -140,18 +183,24 @@ private theorem disjoint (g : Graph) (ne : i ≠ j) (x : Nat) (hx : x ∈ addres
   · have := before g gt
     omega
 
+theorem ready_at {g : Graph} {b : Block} {i : Nat} (get : (layout g)[i]? = some b) :
+    b.ready (start g i) = true := by
+  refine Bool.and_eq_true_iff.mpr ⟨?_,Array.all_eq_true.mpr ?_⟩
+  · simp only [layout,List.getElem?_mapIdx] at get
+    obtain ⟨_,_,rfl⟩ := Option.map_eq_some_iff.mp get
+    simp
+  · intro k lt
+    obtain ⟨j,r,_,hi⟩ := (imported_iff get).mp ⟨k,lt,rfl⟩
+    simpa [Block.slot,lt] using Nat.lt_of_lt_of_le hi (before g r.earlier)
+
 /-- No two translated indices coincide, including across module
     boundaries or at the start of the local suffix. -/
 theorem slot_injective {g : Graph} {b : Block} {i : Nat} (get : (layout g)[i]? = some b)
     (eq : b.slot x = b.slot y) : x = y := by
   have early (k) (lt : k < b.slots.size) : b.slot k < b.base := by
-    obtain ⟨j,r,_,hi⟩ := (imported_iff get).mp ⟨k,lt,rfl⟩
-    have base : b.base = start g i := by
-      simp only [layout,List.getElem?_mapIdx] at get
-      obtain ⟨_,_,rfl⟩ := Option.map_eq_some_iff.mp get
-      rfl
+    have base := eq_of_beq (Bool.and_eq_true_iff.mp (ready_at get)).1
     rw [base]
-    exact Nat.lt_of_lt_of_le hi (before g r.earlier)
+    exact (Block.bounds (ready_at get) 0 k).mpr lt
   have late (k) (le : ¬ k < b.slots.size) : b.slot k = b.base + (k - b.slots.size) := by
     simp [Block.slot,Array.getElem?_eq_none (Nat.le_of_not_lt le)]
   by_cases hx : x < b.slots.size <;> by_cases hy : y < b.slots.size
