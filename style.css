@@ -23,6 +23,13 @@
 }
 
 @font-face {
+  font-family: "IM Fell English";
+  src: url(fonts/im-fell-english.woff2) format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
   font-family: Anton;
   src: url(fonts/anton.woff2) format("woff2");
   font-display: swap;
@@ -132,53 +139,72 @@ header > * + * {
 
 .wordmark {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   gap: 0;
   color: var(--red);
-  font: 400 96px / 0.92 Anton, Impact, sans-serif;
+  font: 400 156px / 1 "IM Fell English", Georgia, serif;
   letter-spacing: 0.01em;
-  text-transform: uppercase;
   text-decoration: none;
+  white-space: nowrap;
 }
 
 .wordmark:hover {
   color: var(--red);
 }
 
+.wordmark-text {
+  filter: url(#ink);
+  -webkit-text-stroke: 1.4px var(--red);
+  paint-order: stroke fill;
+}
+
 .wordmark-gap {
   display: inline-block;
-  width: 26px;
+  width: 28px;
   flex-shrink: 0;
 }
 
 .wordmark-o {
-  width: 73px;
-  height: 90px;
+  width: 101px;
+  height: 124px;
   display: inline-block;
   flex-shrink: 0;
-  margin: 0 -1px 0 0;
-  transform: translateY(-2px);
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
+  margin: 0 2px 0 0;
+  transform: translateY(4px);
 }
 
-@media (max-width: 600px) {
+@media (max-width: 760px) {
   .wordmark {
-    font-size: 56px;
+    font-size: 112px;
+  }
+  .wordmark-text {
+    -webkit-text-stroke: 1px var(--red);
   }
   .wordmark-gap {
-    width: 15px;
+    width: 20px;
   }
   .wordmark-o {
-    width: 44px;
-    height: 54px;
-    transform: translateY(-1px);
-    image-rendering: auto;
+    width: 72px;
+    height: 88px;
+    transform: translateY(3px);
   }
 }
 
-.wordmark-text {
-  filter: url(#ink);
+@media (max-width: 520px) {
+  .wordmark {
+    font-size: 74px;
+  }
+  .wordmark-text {
+    -webkit-text-stroke: 0.7px var(--red);
+  }
+  .wordmark-gap {
+    width: 13px;
+  }
+  .wordmark-o {
+    width: 48px;
+    height: 59px;
+    transform: translateY(2px);
+  }
 }
 
 .deck {
