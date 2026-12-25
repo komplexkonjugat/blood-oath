@@ -1,5 +1,6 @@
 import Oath.Consistency
 import Oath.Module
+import Oath.Chunks
 import Oath.Visibility
 import Oath.BIR.Contract
 import Oath.BIR.Equiv

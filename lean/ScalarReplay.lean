@@ -7,11 +7,6 @@ import Checks.Translator
    and compares both theorem statements and the pinned definitions. -/
 open Oath Oath.BIR Checks
 
-elab "oathBir% " file:str : term => do
-  let some root ← IO.getEnv "OATH_PROOFS" | throwError "set OATH_PROOFS to the release proofs directory"
-  let bytes ← Oath.Frame.readFile (System.FilePath.mk root / s!"{file.getString}.bir") 65536
-  return Lean.toExpr (bytes.data.toList.map UInt8.toNat)
-
 def remainingBIR : List Nat := oathBir% "remaining"
 def midpointBIR : List Nat := oathBir% "midpoint_u32"
 def doubleBIR : List Nat := oathBir% "double"

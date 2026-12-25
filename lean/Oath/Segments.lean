@@ -164,6 +164,42 @@ theorem table_stack (slots : Nat) (ns : Terms) : table slots ns = stackTable slo
   exact congrArg (fun x => guard (ns.length ≤ 8192) >>= fun _ => x)
     (readNodes_eq slots ns #[]).symm
 
+/- A long table can also exhaust the kernel's memory just looking up
+   distant operands. Check groups of nodes, passing the entire stack to
+   the next group. This includes nodes unreachable from the final term. -/
+def readPart (slots : Nat) : Terms → Nat → List Term → Option (List Term)
+  | [], _, stack => some stack
+  | n :: ns, size, stack => do
+    let t ← readNode slots size stack n
+    readPart slots ns (size+1) (t :: stack)
+
+theorem afterPart (h : readPart slots ns size stack = some next)
+    (k : readPart slots tail (size + ns.length) next = some out) :
+    readPart slots (ns ++ tail) size stack = some out := by
+  induction ns generalizing size stack with
+  | nil => cases h; exact k
+  | cons n ns ih =>
+    simp only [readPart,Option.bind_eq_bind,Option.bind_eq_some_iff] at h
+    obtain ⟨t,a,b⟩ := h
+    rw [List.cons_append,readPart,a]
+    exact ih b (by simpa only [List.length_cons,Nat.add_right_comm size 1,
+      Nat.add_assoc] using k)
+
+theorem finishParts (h : readPart slots ns 0 [] = some (t :: rest))
+    (bound : decide (ns.length ≤ 8192) = true) : table slots ns = some t := by
+  have finish {size stack} (a : readPart slots ns size stack = some (t :: rest)) :
+      readNodes slots ns size stack = some t := by
+    clear h bound
+    induction ns generalizing size stack with
+    | nil => cases a; rfl
+    | cons n ns ih =>
+      simp only [readPart,Option.bind_eq_bind,Option.bind_eq_some_iff] at a
+      obtain ⟨_,v,w⟩ := a
+      rw [readNodes,v]
+      exact ih w
+  rw [table_stack]
+  simp [stackTable,guard,of_decide_eq_true bound,finish h]
+
 -- Reconstruct only as much of the checked prefix as `declare` demands.
 -- Thread the slot number instead of appending to a growing environment.
 def bindings : Nat → Module → List Terms → Env
