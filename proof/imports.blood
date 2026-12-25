@@ -58,7 +58,8 @@ pub fn elaborate_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: 
                        machine: Option<oath.core.Segment> = .None,
                        extension: Option<oath.core.Segment> = .None,
                        recursion: Option<oath.core.Segment> = .None,
-                       views: Option<oath.core.Segment> = .None)
+                       views: Option<oath.core.Segment> = .None,
+                       goals: oath.core.Module = oath.core.Module {})
     -> GraphCandidate fails { Diagnostic }
 {
     let origin = Position {}
@@ -126,8 +127,10 @@ pub fn elaborate_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: 
         let syntax = Syntax {}
         lib.open_imports(imports,s.order,mut e,mut syntax,origin)?
         e.owner = entry.name.clone()
+        let attachment = i+1 == imports.len() && goals.entries.len() != 0
         let p = Parser {
             tokens: lex(texts[i],origin,tokens,true)?, tree: syntax, owner: entry.name.clone()
+            attachment
             slots: e.slots.clone(), base: e.globals.len(), declarations: std.num.min(declarations,oath.core.MAX_DECLARATIONS)
         }
         p.file(statements_only)?
@@ -137,7 +140,8 @@ pub fn elaborate_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: 
         origin.offset += 1
         origin.line += 1
         origin.column = 1
-        let c = e.compile_items(p.tree,std.num.min(nodes,oath.core.MAX_MODULE_NODES))?
+        let limit = std.num.min(nodes,oath.core.MAX_MODULE_NODES)
+        let c = if attachment { e.compile_items(p.tree,limit,goals)? } else { e.compile_items(p.tree,limit)? }
         nodes -= c.nodes
         declarations -= c.statements.entries.len()
         lib.out.elaboration.fuel += c.elaboration.fuel

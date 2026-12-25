@@ -134,6 +134,10 @@ test "no automatic fallback, evidence substitution or ambiguous attachment modes
     let _ = invoke(exe,dir,["prove","f.blood","p.f","--proof","id.proof","--budget","0","--out","id.ocp"],0)?
     assert std.sys.Fs.read("$dir/f.ocs")? == std.sys.Fs.read("$dir/id.ocs")?
     assert std.sys.Fs.read("$dir/f.ocp")? != std.sys.Fs.read("$dir/id.ocp")?
+    let short = "attach entry := fn(x,_) => $entry\nattach live := pair(refl,refl)"
+    std.sys.Fs.write_atomic("$dir/short.proof",short)?
+    let _ = invoke(exe,dir,["prove","f.blood","p.f","--proof","short.proof","--budget","0","--out","short.ocp"],0)?
+    for ext in ["ocs","ocp"] { assert std.sys.Fs.read("$dir/id.$ext")? == std.sys.Fs.read("$dir/short.$ext")? }
     let invalid: Vec<Vec<str>> = [
         ["prove","f.blood","--proof","f.proof"],
         ["prove","f.blood","p.f","--proof","f.proof","--dump-obligations"],

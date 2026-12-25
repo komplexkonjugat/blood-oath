@@ -10,7 +10,8 @@ pub struct Candidate {
     elaboration: oath.core.Usage = oath.core.Usage {}
 }
 
-priv fn Elab.item(mut e: Elab, tree: Syntax, item: Item, mut output: Candidate, limit: u64 = oath.core.MAX_MODULE_NODES)
+priv fn Elab.item(mut e: Elab, tree: Syntax, item: Item, mut output: Candidate, limit: u64 = oath.core.MAX_MODULE_NODES,
+                  provided: Option<oath.core.Terms> = .None)
     fails { Diagnostic, oath.core.Refusal }
 {
     if output.nodes >= limit { fail e.exhausted(e.at,"module node limit exceeded","export_nodes",.None,.Some(0)) }
@@ -21,14 +22,20 @@ priv fn Elab.item(mut e: Elab, tree: Syntax, item: Item, mut output: Candidate, 
         let a = e.sort(tree, ann)?
         e.push(param.name, a.term)?
     }
-    let result = e.sort(tree, item.result)?
-    let ty = e.close(0, result.term, false)?
+    // An attachment supplies the entire term, including all lambdas. Load
+    // the consumer's closed type in this prefix without installing the
+    // theorem itself. Only earlier globals are visible to the body.
+    let result = if item.result is .Some(id) { e.sort(tree,id)?.term } else {
+        let goal = provided ?? fail problem(e.at,"attachment","missing reconstructed goal")
+        e.k.load(goal)?
+    }
+    let ty = e.close(0, result, false)?
     let statement = e.export(ty,limit-output.nodes)?
     output.nodes += statement.nodes.len()
     let d = oath.core.Declaration { name: item.name.text.clone(), statement }
     if item.body is .Some(id) {
         if output.nodes >= limit { fail e.exhausted(e.at,"module node limit exceeded","export_nodes",.None,.Some(0)) }
-        let value = e.lower(tree, id, .Some(result.term))?
+        let value = e.lower(tree, id, .Some(result))?
         let term = e.close(0, value.term, true)?
         let table = e.export(term,limit-output.nodes)?
         output.nodes += table.nodes.len()
@@ -57,7 +64,9 @@ priv fn compile(tree: Syntax) -> Candidate fails { Diagnostic } {
     e.compile_items(tree,oath.core.MAX_MODULE_NODES)?
 }
 
-fn Elab.compile_items(mut e: Elab, tree: Syntax, limit: u64) -> Candidate fails { Diagnostic } {
+fn Elab.compile_items(mut e: Elab, tree: Syntax, limit: u64, goals: oath.core.Module = oath.core.Module {})
+    -> Candidate fails { Diagnostic }
+{
     let start = e.k.fuel
     for op in ["+", "-", "*"] {
         if tree.operators.get_cloned(op) is .Some(slot) { e.operators.insert(slot, op.clone()) }
@@ -66,7 +75,15 @@ fn Elab.compile_items(mut e: Elab, tree: Syntax, limit: u64) -> Candidate fails 
     for item in tree.items {
         e.current = item.name.text.clone()
         e.at = item.name.at
-        try { e.item(tree, item, mut result, limit)? } catch {
+        let provided: Option<oath.core.Terms> = .None
+        if item.result is .None {
+            let i = result.statements.entries.len()
+            if i >= goals.entries.len() || goals.entries[i].name != e.current || goals.entries[i].definition is .Some {
+                fail e.issue(e.at,"attachment","unexpected or out-of-order role `${e.current}`",.None,.None)
+            }
+            provided = .Some(goals.entries[i].statement.clone())
+        }
+        try { e.item(tree, item, mut result, limit, provided)? } catch {
             oath.core.Refusal.Limit => fail e.exhausted(e.at,"elaboration resource limit exceeded")
             oath.core.Refusal.Malformed | oath.core.Refusal.Unbound | oath.core.Refusal.ExpectedType |
             oath.core.Refusal.ExpectedFunction | oath.core.Refusal.TypeMismatch =>
@@ -98,17 +115,17 @@ pub enum Notation { Standalone, Machine }
 /// Elaborate only the required theorem suffix in a scratch copy of the
 /// consumer's environment. Return proof tables, never a modified module.
 /// A template check compares the same signatures without accepting a proof.
-pub fn attachment(m: oath.core.Module, start: u64, source: str, template: bool = false, notation: Notation = .Standalone)
+pub fn attachment(m: oath.core.Module, start: u64, source: str, template: bool = false, notation: Notation = .Standalone,
+                  roles: Vec<str> = [])
     -> Vec<oath.core.Terms> fails { Diagnostic }
 {
-    let tree = if notation is .Machine {
-        if source.len > MAX_BYTES { fail problem(Position {},"limit","oversized proof attachment") }
-        let p = Parser { tokens: lex(source,Position {},MAX_TOKENS)?, compact_literals: true }
-        p.file(template)?
-        move p.tree
-    } else { parse(source,template)? }
+    if source.len > MAX_BYTES { fail problem(Position {},"limit","oversized proof attachment") }
+    let p = Parser { tokens: lex(source,Position {},MAX_TOKENS)?, compact_literals: notation is .Machine, attachment: true }
+    p.file(template)?
+    let tree = move p.tree
     if start >= m.entries.len() || m.entries.len() > oath.core.MAX_DECLARATIONS ||
-       tree.items.len() != m.entries.len()-start || tree.operators.len() != 0 {
+       tree.items.len() != m.entries.len()-start || tree.operators.len() != 0 ||
+       (roles.len() != 0 && roles.len() != tree.items.len()) {
         fail problem(Position {},"attachment","expected exactly the requested theorems")
     }
     let e = Elab { k: oath.core.Kernel { sig: oath.core.signature(), fuel: oath.core.MODULE_FUEL } }
@@ -124,12 +141,15 @@ pub fn attachment(m: oath.core.Module, start: u64, source: str, template: bool =
         for i in 0..tree.items.len() {
             let item = tree.items[i]
             let expected = m.entries[start+i]
-            if !item.theorem || expected.definition is .Some || item.name.text != expected.name {
-                fail problem(item.name.at,"attachment","expected theorem ${expected.name}")
+            let short = item.result is .None
+            let label = if short && roles.len() != 0 { roles[i] } else { expected.name }
+            if !item.theorem || expected.definition is .Some || item.name.text != label {
+                fail problem(item.name.at,"attachment","expected theorem $label")
             }
             e.current = item.name.text.clone()
             e.at = item.name.at
-            e.item(tree,item,mut result)?
+            let provided: Option<oath.core.Terms> = if short { .Some(expected.statement.clone()) } else { .None }
+            e.item(tree,item,mut result,oath.core.MAX_MODULE_NODES,provided)?
             // Producers may share identical syntax differently. Compare
             // de Bruijn syntax after interning, without conversion or reduction.
             let ty = expected.statement

@@ -1,0 +1,12 @@
+import spec
+import suffix
+
+attach entry := fn(a,b,h) =>
+    let legal = both(both(words32(a),le(length(Nat,a),capacity(64))),
+        both(both(words32(b),le(length(Nat,b),capacity(64))),True));
+    loop_total(Nat,Matched(a,b),rest(a,b),PrefixLength(a,b),suffix.scan(a,b),
+        suffix.progress(a,b,both_right(legal,FitsIndex(a,b),h)),0,pair(refl,refl))
+
+attach live :=
+    let ok = goal.entry(Link(Nat,1,Link(Nat,3,Empty(Nat))),Link(Nat,1,Link(Nat,2,Empty(Nat))),refl);
+    pair(fst(ok),pair(refl,fst(snd(ok))))

@@ -1,0 +1,56 @@
+namespace oath.proof
+
+test "only consumer attachments can omit a role signature, in the designated order" {
+    let prefix = "def z -> Nat { 0 } theorem same(x: Nat) -> x == x { refl }"
+    let long = "theorem entry(x: Nat) -> x == x { same(x) } theorem live -> z == z { entry(z) }"
+    let m = statements("$prefix $long")?.statements
+    let entry = "attach entry := fn(x) => same(x)"
+    let live = "attach live := entry(z)"
+    let short = "$entry;\n$live"
+    let ps = attachment(m,2,short)?
+    assert ps == attachment(m,2,long)?
+    let both = elaborate(prefix)?.proofs
+    both.append_move(move ps)
+    let _ = oath.core.check_module(m,both)?
+    for bad in ["",entry.clone(),live.clone(),"$live $entry","$entry $entry","$short $live","$short theorem hidden -> Nat { 0 }",
+        "attach domain := same $live","attach swap := same $live","attach entry(x: Nat) := refl $live",
+        "attach entry := ? $live","attach entry := True $live","attach entry := live $live",
+        "attach entry := entry $live","$entry attach live := entry(True)","$entry attach live := missing",
+        "attach entry := fn(x: Bool) => refl $live","$entry theorem live -> 0 == 0 { refl }"] {
+        assert (try attachment(m,2,bad)) is .Err
+    }
+    assert (try attachment(m,2,short,true)) is .Err
+    assert (try elaborate(short)) is .Err(Diagnostic { code: "attachment" })
+    assert (try statements(short)) is .Err(Diagnostic { code: "attachment" })
+    let .Err(d) = try attachment(m,2,"$entry\nattach live := True") else { assert false; return }
+    assert d.code == "E_GOAL_MISMATCH" && d.declaration == "live" && d.at.line == 2
+    assert d.expected == "z == z" && d.inferred == "Bool"
+}
+
+priv fn attached_graph(helper: str, root: str, goals: oath.core.Module) -> GraphCandidate fails { Diagnostic } {
+    let imports: Vec<Imports> = [
+        Imports { name: "spec" },Imports { name: "helper", deps: [0] },Imports { name: "goal", deps: [0,1] }
+    ]
+    elaborate_graph(imports,["def value -> Nat { 0 }",helper.clone(),root.clone()],false,.None,.None,.None,.None,goals)?
+}
+
+test "graph roles see checked helpers and earlier roles but never leak into imported modules" {
+    let helper = "theorem identity(n: Nat) -> n == n { refl }"
+    let long = "theorem domain -> value == value { helper.identity(value) }
+                theorem expected -> value == 0 { goal.domain }"
+    let original = attached_graph(helper,long,oath.core.Module {})?
+    let goals = original.graph[2].spec
+    let short = "attach domain := helper.identity(value)\nattach expected := goal.domain"
+    let c = attached_graph(helper,short,goals)?
+    let _ = oath.core.check_graph(c.graph)?
+    let a = encode_graph(original.graph)?
+    let b = encode_graph(c.graph)?
+    assert a.statements == b.statements && a.evidence == b.evidence
+    assert (try attached_graph(helper,short,oath.core.Module {})) is .Err
+    assert (try attached_graph(short,long,goals)) is .Err(Diagnostic { code: "attachment" })
+    for bad in ["goal.domain","goal.expected","helper.missing","missing.identity(value)","identity(True)"] {
+        assert (try attached_graph(helper,short.replace("helper.identity(value)",bad),goals)) is .Err
+    }
+    let next = short.replace("attach domain","attach entry")
+    assert (try attached_graph(helper,next,goals)) is .Err(Diagnostic { code: "attachment" })
+}

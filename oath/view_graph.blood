@@ -30,10 +30,10 @@ fn ViewSpec.check_roles(a: ViewSpec, graph: Vec<oath.core.Segment>, i: u64, root
     }
 }
 
-fn ViewSpec.attach(a: ViewSpec, path: str) -> Vec<oath.core.Segment> needs { std.sys.Fs } fails { Problem } {
+fn ViewSpec.attach(a: ViewSpec, path: str, roots: Roots) -> Vec<oath.core.Segment> needs { std.sys.Fs } fails { Problem } {
     let sources = a.sources.clone()
     if (try sources.attach(path)) is .Err(d) { fail source_problem(d) }
-    compile_views(sources,a.prefix)?
+    compile_views(sources,a.prefix,false,roots.goals())?
 }
 
 fn artifact_of(graph: Vec<oath.core.Segment>) -> Artifact fails { Problem } {
@@ -92,9 +92,11 @@ fn ViewSide.attachment(s: ViewSide, p: Program, file: str, budget: u64, proof: O
     -> Artifact needs { std.sys.Fs } fails { Problem }
 {
     let a = s.approved
-    let graph = a.attach(file)?
+    let roots = a.roles(s.trace,s.key)?
+    let graph = a.attach(file,roots)?
     let i = graph.len()-1
-    let roots = a.roles(s.trace,s.key,.None,graph[i].spec.entries.len() == 3)?
+    // A caller can additionally offer the explicit all-domain swap theorem.
+    if graph[i].spec.entries.len() == 3 { roots = a.roles(s.trace,s.key,.None,true)? }
     seal_roles(roots,mut graph[i])?
     a.check_roles(graph,i,roots)?
     if s.leaf is .Some(l) {

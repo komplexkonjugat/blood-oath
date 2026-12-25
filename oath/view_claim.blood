@@ -46,11 +46,12 @@ priv fn observation_id(m: oath.core.Module, ids: Vec<Option<[u8;32]>>, name: str
     fail Problem { why: "no definition `$name` in the selected specification module" }
 }
 
-fn compile_views(s: oath.math.Sources, library: Vec<oath.core.Segment>, template: bool = false)
+fn compile_views(s: oath.math.Sources, library: Vec<oath.core.Segment>, template: bool = false,
+                 goals: oath.core.Module = oath.core.Module {})
     -> Vec<oath.core.Segment> fails { Problem }
 {
     require_views(library)?
-    compile_graph(s,library[0],template,.Some(library[1].clone()),.None,.Some(library[2].clone()))?
+    compile_graph(s,library[0],template,.Some(library[1].clone()),.None,.Some(library[2].clone()),goals)?
 }
 
 fn approve_views(path: str, move request: ViewRequest, library: Vec<oath.core.Segment>)

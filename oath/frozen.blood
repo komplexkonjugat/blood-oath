@@ -93,10 +93,10 @@ fn source_problem(d: oath.proof.Diagnostic) -> Problem {
 
 fn compile_graph(s: oath.math.Sources, machine: oath.core.Segment, template: bool = false,
                  loops: Option<oath.core.Segment> = .None, recursion: Option<oath.core.Segment> = .None,
-                 views: Option<oath.core.Segment> = .None)
+                 views: Option<oath.core.Segment> = .None, goals: oath.core.Module = oath.core.Module {})
     -> Vec<oath.core.Segment> fails { Problem }
 {
-    let c = match (try oath.proof.elaborate_graph(s.imports,s.texts,template,.Some(machine.clone()),loops,recursion,views)) {
+    let c = match (try oath.proof.elaborate_graph(s.imports,s.texts,template,.Some(machine.clone()),loops,recursion,views,goals)) {
         .Ok(result) => result
         .Err(d) => {
             s.locate(mut d)
@@ -162,6 +162,14 @@ fn Approved.tree(a: Approved) -> Tree {
 struct Roots {
     spec: oath.core.Module = oath.core.Module {}
     roles: Vec<str> = []
+}
+
+// Only source-level role names are in scope while elaborating. The
+// consumer reapplies its own full labels and statement tables in seal_roles.
+fn Roots.goals(r: Roots) -> oath.core.Module {
+    let goals = r.spec.clone()
+    for i in 0..r.roles.len() { goals.entries[i].name = r.roles[i].clone() }
+    goals
 }
 
 fn Roots.add(mut roots: Roots, g: Tree, role: str, suffix: str, term: u32) fails { Problem } {
@@ -265,7 +273,7 @@ fn seal_roles(roots: Roots, mut part: oath.core.Segment) fails { Problem } {
 fn attachment_graph(a: Approved, roots: Roots, path: str) -> oath.proof.GraphFrames needs { std.sys.Fs } fails { Problem } {
     let sources = a.sources.clone()
     if (try sources.attach(path)) is .Err(d) { fail source_problem(d) }
-    let graph = compile_graph(sources,a.prefix[0],false,a.loops,a.recursion)?
+    let graph = compile_graph(sources,a.prefix[0],false,a.loops,a.recursion,.None,roots.goals())?
     let last = graph.len()-1
     seal_roles(roots,mut graph[last])?
     require_roots(a,roots,graph)?

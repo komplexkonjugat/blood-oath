@@ -134,7 +134,8 @@ fn obligations(p: Program, t: Trace) -> Goals needs { std.sys.Fs } fails { Probl
 fn attached(goal: Goals, t: Trace, text: str, template: bool, path: str = "attachment") -> Vec<oath.core.Terms> fails { Problem } {
     let start = t.base_size() + (if t.scan is .Some { 1u64 } else { 0u64 })
     let notation = if t.compact() { oath.proof.Notation.Machine } else { oath.proof.Notation.Standalone }
-    match (try oath.proof.attachment(goal.spec,start,text,template,notation)) {
+    let roles: Vec<str> = if goal.general is .Some { ["all_widths","entry","live"] } else { ["entry","live"] }
+    match (try oath.proof.attachment(goal.spec,start,text,template,notation,roles)) {
         .Ok(proofs) => proofs
         .Err(d) => { d.file = path.clone(); fail source_problem(d) }
     }

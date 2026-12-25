@@ -60,7 +60,7 @@ fn run_views(p: Program, path: str, opt: Options, mut report: Report) -> Option<
         if opt.obligations { return .None }
         if src is .None {
             let file = opt.attachment ?? fail Problem { why: "supply --proof for the checked point" }
-            let parts = a.attach(file)?
+            let parts = a.attach(file,roots)?
             seal_roles(roots,mut parts[parts.len()-1])?
             artifact = artifact_of(parts)?
             graph = artifact.decode()?
