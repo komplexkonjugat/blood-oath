@@ -9,14 +9,28 @@
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-  <main class="wrap hero" style="min-height:80vh; display:flex; flex-direction:column; justify-content:center;">
-    <div class="eyebrow">404 · Page Not Found</div>
-    <h1>UNKNOWN</h1>
-    <p class="lead">No page exists at this path. Head back to the Blood Oath documentation or browse the repository directly.</p>
-    <div class="actions">
-      <a class="btn btn-primary" href="./">Back to Blood Oath</a>
-      <a class="btn" href="https://github.com/komplexkonjugat/blood-oath">GitHub Repository</a>
-    </div>
-  </main>
+  <svg class="filters" aria-hidden="true">
+    <filter id="ink" x="-6%" y="-6%" width="112%" height="112%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.025 0.0325" numOctaves="2" seed="3" result="noise"/>
+      <feDisplacementMap in="SourceGraphic" in2="noise" scale="1.9" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+    <filter id="stamp-3" x="-12%" y="-25%" width="124%" height="150%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.055 0.085" numOctaves="2" seed="31" result="noise"/>
+      <feDisplacementMap in="SourceGraphic" in2="noise" scale="3.4" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </svg>
+  <div class="ink-grain" aria-hidden="true"></div>
+
+  <header style="margin-top:clamp(48px,12vh,120px);">
+    <a class="wordmark" href="./">
+      <span>404</span>
+    </a>
+    <p class="deck"><mark class="unknown">unknown</mark> &nbsp;exit 2 — page not found.</p>
+    <p class="lead">no page exists at this path. head back to the Blood Oath documentation or browse the repository directly.</p>
+    <p class="links">
+      <a href="./">back to blood-oath.bloodpkgs.org</a>
+      <a href="https://github.com/komplexkonjugat/blood-oath">github repository</a>
+    </p>
+  </header>
 </body>
 </html>
