@@ -25,6 +25,41 @@ fn compile(source: str, target: str) -> Program
     tool.checkout(standalone(source, dir)?, "$dir/db", target)?
 }
 
+test "a valid seed store cannot stand in for the verifier's own store" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs } {
+    let dir = blood.drive_core.scratch_work_dir("oath-image")?
+    defer { std.os.remove_all(dir) ?? () }
+    let seed = test_compiler(dir)?
+    assert seed.lib.image != seed.id.image
+    let env = std.sys.Env.snapshot().set("BLOOD_STD_STORE",seed.lib.dir)?
+    provide { std.sys.Env.Fixed(move env) } {
+        let .Err(problem) = (try Compiler.open(dir)) else { assert false; return }
+        assert problem.why.contains("mismatched std-store")
+    }
+}
+
+test "a marker cannot extend an external package's namespace" {
+    let pkg = blood.PkgMeta {
+        id: blood.PackageId.of_root("vendor/lib"), root: "vendor/lib", name: "lib",
+        entry: "", trust: .User, allow_ffi: false, is_external: true
+    }
+    for ns in ["lib", "lib.child", "lib_extra", "app"] {
+        let unit = blood.ingest.SourceUnit {
+            path: "vendor/lib/main.blood", batch: "lib",
+            text: "namespace $ns\n@oath pub fn id(x: u8) -> u8 { x }"
+        }
+        let delta = blood.ingest.IngestDelta { pkgs: [pkg.clone()], ops: [.Upsert { unit }] }
+        let staged = blood.ingest.stage_projected(delta, .WhenClean, 1)?
+        if ns == "lib" || ns == "lib.child" {
+            assert staged.faults.len() == 0 && staged.moves.len() == 1
+        } else {
+            assert staged.moves.len() == 0 && staged.faults.len() == 1
+            let fault = staged.faults[0].diags[0]
+            assert fault.code is .Syntax
+            assert fault.args[0] is .Word { text } && text.contains("external package 'lib' cannot declare")
+        }
+    }
+}
+
 test "named entry, linked callees and original clauses" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let src = "namespace p;\nfn decoy(x: u8) -> u8 { x }\nfn inc(x: u8) -> u8 requires x < 255 ensures { r => r > x } { x + 1 }\nfn call(x: u8) -> u8 { inc(x) }\n"
     let p = compile(src, "p.call")?
@@ -202,6 +237,7 @@ test "a batch cannot prove a namesake from another package" provide { std.os.Lib
 }
 
 test "read the target project's toolchain pin before compiling or reusing a proof" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    assert blood.drive_core.OLDEST_CHECKOUT_PIN == blood.BLOOD_VERSION
     let dir = blood.drive_core.scratch_work_dir("oath-pinned")?
     defer { std.os.remove_all(dir) ?? () }
     let tool = test_compiler(dir)?
@@ -221,7 +257,7 @@ test "read the target project's toolchain pin before compiling or reusing a proo
         assert before.len() == 1 && before[0].code() == 0 && !before[0].cached
         // Even a previous compiler with the same BIR version cannot authorize a cache hit.
         opt.budget = 0
-        for pin in ["0.0.20","0.0.21"] {
+        for pin in ["0.0.20","0.0.21","0.0.22"] {
             std.sys.Fs.write_atomic(path, "$prefix, toolchain: \"$pin\" }")?
             let after = verify_batch(mut tool, input, "$root/db2", opt, input.marked)
             assert after.len() == 1 && after[0].code() == 2 && !after[0].cached

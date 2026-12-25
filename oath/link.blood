@@ -99,7 +99,8 @@ priv fn describe(sites: blood.drive.ImportSites, name: blood_core.DefName, singl
         let body = ctx.item_text[span.lo.to_u64()..span.hi.to_u64()]
         clauses.push("$tag $body")
     }
-    let locations = blood.drive.query_source(ctx, .Traps).expr_locs
+    let unit = blood.drive.query_unit_source(sites, name, .Traps) ?? fail Problem { why: "missing trap locations for $full" }
+    let locations = unit.expr_locs
     let text = ctx.item_text[ctx.smap.prefix_bytes.to_u64()..ctx.item_text.len].clone()
     let file = if single_file && name.pkg == "oath_input" { "" } else { ctx.path.clone() }
     let checks = clause_sites(tree,ctx.smap.prefix_bytes) ?? fail Problem { why: "missing clause positions" }

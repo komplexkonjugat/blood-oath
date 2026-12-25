@@ -39,9 +39,9 @@ test "prove and replay the example in independent processes" provide { std.sys.S
     let _ = invoke(exe, dir, ["test", "--engine", "native"], 0)?
     let info = report(exe, dir, ["--version"], 0)?
     let .Some(release) = info.get("version")?.as_str() else { assert false; return }
-    assert release == "0.2.3"
-    assert info.get("blood_version")?.as_str() == .Some("0.0.22")
-    assert info.get("blood_revision")?.as_str() == .Some("0d07ddcf89721ce27cff19f8a346029fc0f28937")
+    assert release == "0.3.3"
+    assert info.get("blood_version")?.as_str() == .Some("0.0.23")
+    assert info.get("blood_revision")?.as_str() == .Some("f3fc22cb0beab5bef698feaf274a7d472deb61af")
     assert info.get("bir_version")?.as_u64() == .Some(31u64)
     assert invoke(exe, dir, ["-V"], 0)?.stdout.starts_with("blood-oath $release ")
     let batch = report(exe, dir, ["prove", "--cache", "cache"], 0)?
@@ -111,6 +111,8 @@ test "prove and replay the example in independent processes" provide { std.sys.S
     assert replayed.get("counterexample")? == example
     assert example.get("trap")?.as_str() == .Some("integer_overflow")
     assert example.get("at")?.get("expression")?.as_str() == .Some("(lo + hi)")
+    assert example.get("at")?.get("line")?.as_u64() == .Some(16u64)
+    assert example.get("at")?.get("column")?.as_u64() == .Some(5u64)
     let caller = invoke(exe, dir, ["prove", "midpoint.blood", "example.caller"], 1)?
     assert caller.stdout.contains("singleton(200u8, 250u8)") && caller.stdout.contains("lo < hi && hi - lo == 1")
     let exhausted = report(exe, dir, ["prove", ".", "example.naive", "--budget", "0", "--out", "missing.oath"], 2)?
@@ -190,6 +192,86 @@ test "an ordinary project runs unchanged with either compiler" provide { std.sys
     let empty = invoke(exe, dir, ["prove"], 2)?
     assert empty.stdout.contains("no @oath functions found")
     assert std.sys.Fs.read_text("$dir/main.blood")? == source
+}
+
+test "ordinary dot calls require a visible implementation with either compiler" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-dot")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    for sub in ["app","lib"] { std.sys.Fs.make_dir_all("$dir/$sub")? }
+    std.sys.Fs.write_atomic("$dir/workspace.blood", "Workspace { members: [\"app\",\"lib\"] }")?
+    std.sys.Fs.write_atomic("$dir/lib/package.blood", "Package { name: \"lib\" }")?
+    std.sys.Fs.write_atomic("$dir/lib/helper.blood", "namespace lib\npub trait Keep { fn keep_byte(x: Self) -> u8 }\nimpl Keep for u8 { fn keep_byte(x: u8) -> u8 { x } }")?
+    std.sys.Fs.write_atomic("$dir/app/main.blood", "namespace app\nfn selected(x: u8) -> u8 { x.keep_byte() }")?
+    for tool in ["blood",exe.clone()] {
+        // Change just the manifest and reuse the same workspace store.
+        for field in ["deps","","test_deps","deps"] {
+            let dep = if field == "" { "" } else { ", $field: [Dep { name: \"lib\" }]" }
+            std.sys.Fs.write_atomic("$dir/app/package.blood", "Package { name: \"app\"$dep }")?
+            if field == "deps" {
+                let _ = invoke(tool,dir,["check"],0)?
+            } else {
+                let failure = report(tool,dir,["check"],1)?
+                assert failure.get("diagnostics")?.at(0)?.as_str() is .Some(msg) && msg.contains("dot_call") && msg.contains("keep_byte")
+                if tool == exe {
+                    let r = report(exe,dir,["prove",".","app.selected"],2)?
+                    assert r.get("verdict")?.as_str() == .Some("UNKNOWN")
+                    assert r.get("reason")?.as_str() is .Some(why) && why.contains("dot_call")
+                }
+            }
+        }
+    }
+}
+
+test "Blood workspace stores stay outside the checkout and separate from proof replay" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let .Some(stock) = std.sys.which("blood", .BinaryOnly) else { assert false; return }
+    let temp = std.r#test.TempDir.with_prefix("oath-cache")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let root = "$dir/project"
+    std.sys.Fs.make_dir_all(root)?
+    std.sys.Fs.write_atomic("$root/package.blood", "Package { name: \"app\" }")?
+    std.sys.Fs.write_atomic("$root/main.blood", "namespace app\nfn id(x: u8) -> u8 { x }")?
+    for (name,tool) in [("stock",stock),("oath",exe.clone())] {
+        let cmd = std.sys.command(tool)
+        std.sys.in_dir(mut cmd,root)
+        cmd.args = ["check","--json"]
+        let cache = "BLOOD_CACHE_DIR=$dir/$name"
+        cmd.env = .Some([cache.clone()])
+        assert std.sys.Process.run_status(cmd)?.status is .Code { code: 0 }
+        assert std.sys.Fs.exists("$dir/$name/v1/ws")? && !std.sys.Fs.exists("$root/.blood")?
+        cmd.env = .Some([cache.clone(),"BLOOD_DB=$dir/$name-db"])
+        assert std.sys.Process.run_status(cmd)?.status is .Code { code: 0 }
+        assert std.sys.Fs.exists("$dir/$name-db")?
+        let invalid: Vec<Vec<str>> = [["BLOOD_CACHE_DIR=$root/cache"],[cache.clone(),"BLOOD_DB=$root/db"]]
+        for override in invalid {
+            cmd.env = .Some(override.clone())
+            let bad = std.sys.Process.run_status(cmd)?
+            assert bad.status is .Code { code: 2 } && bad.stdout.contains("cache_inside_checkout")
+        }
+    }
+    // Blood can memoize the executable in v1/bin-id before refusing a
+    // workspace store. No rejected path may hold a workspace database.
+    assert !std.sys.Fs.exists("$root/cache/v1/ws")? && !std.sys.Fs.exists("$root/db")?
+    // Proof commands use a temporary checkout. Change both compiler paths
+    // between invocations; only the explicit evidence cache should be reused.
+    let cmd = std.sys.command(exe)
+    std.sys.in_dir(mut cmd,root)
+    cmd.env = .Some(["BLOOD_CACHE_DIR=$dir/first","BLOOD_DB=$dir/db1"])
+    cmd.args = ["prove",".","app.id","--cache","evidence","--json"]
+    let first = std.sys.Process.run_status(cmd)?
+    assert first.status is .Code { code: 0 }
+    assert std.json.Value.parse(first.stdout)?.get("cached")?.as_bool() == .Some(false)
+    cmd.env = .Some(["BLOOD_CACHE_DIR=$dir/second","BLOOD_DB=$dir/db2"])
+    cmd.args.append_move(["--budget","0"])
+    let hit = std.sys.Process.run_status(cmd)?
+    assert hit.status is .Code { code: 0 }
+    let result = std.json.Value.parse(hit.stdout)?
+    assert result.get("cached")?.as_bool() == .Some(true)
+    assert result.get("subject")? == std.json.Value.parse(first.stdout)?.get("subject")?
+    for path in ["first/v1/ws","second/v1/ws","db1","db2"] { assert !std.sys.Fs.exists("$dir/$path")? }
 }
 
 @timeout(secs: 120)

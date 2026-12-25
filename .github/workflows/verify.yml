@@ -15,29 +15,31 @@ jobs:
     timeout-minutes: 90
     env:
       BLOOD_NO_VERDICT_CACHE: "1"
+      OATH_ARCHIVE: blood-oath-0.3.3-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-      - name: Install Blood 0.0.22 and native tools
+      - name: Install Blood 0.0.23 and native tools
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends clang-21 lld-21 libclang-rt-21-dev
           cd "$RUNNER_TEMP"
           curl --proto '=https' -fsSL --retry 3 --max-time 600 \
-            -o blood.tar.gz https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-x86_64.tar.gz
-          echo 'f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b  blood.tar.gz' | sha256sum -c -
+            -o blood.tar.gz https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz
+          echo '22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a  blood.tar.gz' | sha256sum -c -
           mkdir blood-toolchain
           tar -xzf blood.tar.gz -C blood-toolchain
           echo "$RUNNER_TEMP/blood-toolchain" >> "$GITHUB_PATH"
           echo /usr/lib/llvm-21/bin >> "$GITHUB_PATH"
+          echo "BLOOD_CACHE_DIR=$RUNNER_TEMP/blood-cache" >> "$GITHUB_ENV"
       - name: Build, replay, lint, test both engines and benchmark
         run: blood run integration/verify.blood
       - name: Verify the archive and all three proof manifests
         run: |
           cd build
-          sha256sum -c blood-oath-*.tar.gz.sha256
-          tar -xzf blood-oath-*.tar.gz blood-oath/proofs
+          sha256sum -c "$OATH_ARCHIVE.sha256"
+          tar -xzf "$OATH_ARCHIVE" blood-oath/proofs
           cd blood-oath
           diff -u ../../integration/proofs.sha256 proofs/SHA256SUMS
           diff -u ../../integration/graphs.sha256 proofs/GRAPHS.sha256

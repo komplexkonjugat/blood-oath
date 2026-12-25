@@ -64,6 +64,18 @@ test "distribution proof and replay require the bundled standard library" provid
     }
 
     let root = "$stage/unpacked/blood-oath"
+    let report = std.sys.Fs.read_text("$root/midpoint.json")?
+    let mid = std.json.Value.parse(report)?
+    let version = std.json.Value.parse(checked(bundled_command(root,["--version","--json"])?)?)?
+    assert version.get("version")? == mid.get("oath_version")?
+    assert version.get("compiler_image")? == mid.get("compiler_image")?
+    assert mid.get("compiler_image")?.len() == 64 && mid.get("std_store")?.len() == 64
+    for name in ["midpoint_u32","first","remaining","countdown","recede","double","repeated","equiv","bisect","split","bisect-split"] {
+        let other = std.json.Value.parse(std.sys.Fs.read_text("$root/$name.json")?)?
+        for field in ["oath_version","blood_version","blood_revision","bir_version","platform","compiler_image","std_store"] {
+            assert other.get(field)? == mid.get(field)?
+        }
+    }
     assert std.sys.Fs.read_text("$root/math/index.proof")? == std.sys.Fs.read_text("math/index.proof")?
     assert std.sys.Fs.read_text("$root/proofs/SHA256SUMS")?.contains("  proofs/index.ocp\n")
     let linked = std.sys.Fs.read_text("$root/proofs/LINKED.sha256")?

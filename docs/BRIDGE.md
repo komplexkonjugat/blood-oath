@@ -13,7 +13,7 @@ See the complete checked goals for [u8](goals/midpoint.txt),
 [u32](goals/midpoint_u32.txt), [adjacent inputs](goals/singleton.txt)
 and the [first-true scan](goals/first.txt).
 To print the goals for your own build, run from the repository root after
-the [distribution build](../README.md#replay-a-proof-offline):
+`blood run integration/build.blood -- --dist` or [full verification](../README.md#reproduce-full-verification):
 
 ```sh
 build/bin/blood-oath replay examples example.midpoint build/bin/proofs/midpoint.ocp --dump
@@ -40,9 +40,11 @@ with the published dumps for both midpoints and `first`. The
    must observe that snapshot. Marked functions can share a read-only
    checkout. For each target, [link](../oath/link.blood) the actual reachable
    units without external bodies or gap stubs. Serialize and strictly decode
-   Blood 0.0.22's BIR v31 envelope, including its frames. Check the entry
+   Blood 0.0.23's BIR v31 envelope, including its frames. Check the entry
    and recover the source item and ordered contract sites of every linked
-   function. For a single file the temporary package declares the export
+   function. [Trap coordinates](https://github.com/anomalyco/blood/blob/v0.0.23/compiler/drive/qv2/import.blood#L948-L978)
+   come from the same import sites and definition name as the source text.
+   For a single file the temporary package declares the export
    symbols found in parsed `@export` attributes. This leaves the source
    unchanged.
 2. **Rebuild the question.** Symbolically [execute](../oath/trace.blood) the
@@ -83,9 +85,9 @@ during generation; the verifier can replay without them. The 32-bit
 dependency graph. Neither a diagram verdict nor a legacy `OATH1` file
 can authorize a proof.
 
-In v31 each [slot](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/bir/types.blood#L96-L97)
-has an optional `pres_local` field. Blood uses [run-length encoding](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/bir/types.blood#L763-L845)
-for ownership states at block entry and [bounds their expansion](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/bir/bir.blood#L365-L381)
+In v31 each [slot](https://github.com/anomalyco/blood/blob/v0.0.23/compiler/bir/types.blood#L96-L97)
+has an optional `pres_local` field. Blood uses [run-length encoding](https://github.com/anomalyco/blood/blob/v0.0.23/compiler/bir/types.blood#L792-L861)
+for ownership states at block entry and [bounds their expansion](https://github.com/anomalyco/blood/blob/v0.0.23/compiler/bir/bir.blood#L365-L381)
 when decoding. Oath hashes the entire envelope and derives the program
 from the decoded functions. The [mutation fixtures](../oath/bridge_tests.blood)
 read each frame to its end, preserve the ownership annotations, update
@@ -224,8 +226,8 @@ reads fail. Word literals must be representable. Values above 64 use
 [compact binary notation](PROOFS.md#large-naturals); a signed literal
 with its high bit set is refused.
 
-Blood 0.0.22 permits [integer truncation in runtime contracts](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/check/contracts/requires.blood#L125-L135).
-The [translator](../oath/trace.blood#L232-L251) accepts unsigned extension
+Blood 0.0.23 permits [integer truncation in runtime contracts](https://github.com/anomalyco/blood/blob/v0.0.23/compiler/check/contracts/requires.blood#L119-L124).
+The [translator](../oath/trace.blood#L260-L279) accepts unsigned extension
 to a strictly wider integer. In frozen mode this includes widening a
 smaller unsigned word to `i64`. A bitcast from a represented nonnegative
 `i64` to `u64` preserves the value. The reverse bitcast is refused. A
@@ -568,7 +570,7 @@ The array stays separate and immutable: projected writes, array drops,
 projected ownership drops and extra loop-carried state are refused.
 Every indexed read requires a guard on the **actual index**, including
 `.Proved` bounds. The translator refuses `.IndexMax`: the
-[Blood evaluator](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/eval/interp_place.blood#L177-L192)
+[Blood evaluator](https://github.com/anomalyco/blood/blob/v0.0.23/compiler/eval/interp_place.blood#L184-L190)
 also requires the index to respect the stated maximum. For example, a read
 at index 1 of an eight-element array with `max: 0` produces an evaluator
 gap. Such a gap cannot establish a counterexample.
@@ -618,4 +620,4 @@ and arithmetic rules, and the scan's
 preheader, immutable frame and index guards. The [independent scalar
 check](#independent-scalar-validation) proves coverage and agreement with
 its own machine for the selected programs. See the [trust boundaries](../DESIGN.md#trust-boundaries)
-and the 0.2.3 [verification report](PROGRESS.md) and [measured costs](BENCHMARKS.md).
+and the 0.3.3 [verification report](PROGRESS.md) and [measured costs](BENCHMARKS.md).
