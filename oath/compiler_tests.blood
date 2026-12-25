@@ -152,21 +152,30 @@ test "a workspace resolves imported predicates and invalidates their clients" pr
     std.sys.Fs.write_atomic("$dir/workspace.blood", "Workspace { members: [\"app\", \"lib\"] }")?
     std.sys.Fs.write_atomic("$dir/app/package.blood", "Package { name: \"app\", deps: [Dep { name: \"lib\" }] }")?
     std.sys.Fs.write_atomic("$dir/lib/package.blood", "Package { name: \"lib\" }")?
-    let client = "namespace app\n@oath fn next(x: u8) -> u8 requires lib.valid(x) { x - 1 }\n"
+    let client = "namespace app\n@oath fn next(x: u8) -> u8 requires lib.valid(x) { x - 1 }\n
+        fn checked(x: u8) -> u8 requires x > 0 { assert lib.valid(x); x - 1 }"
     std.sys.Fs.write_atomic("$dir/app/main.blood", client)?
     let predicate = "namespace lib\npub fn valid(x: u8) -> bool { x > 0 }"
     std.sys.Fs.write_atomic("$dir/lib/check.blood", predicate)?
     let tool = test_compiler(dir)?
     let src = capture_path(dir, dir)?
     assert src.marked.len() == 1 && src.marked[0].file == "app/main.blood"
-    let good = tool.checkout(src, "$dir/one", "app.next")?
+    // Calls in source clauses have no independent contract translation.
+    // The same imported predicate in the body still has a linked proof.
+    let call = tool.checkout(src, "$dir/call", "app.next")?
+    assert (try generate(call,MAX_SEARCH)) is .Err(Problem { why: "unsupported contract expression" })
+    let good = tool.checkout(src, "$dir/one", "app.checked")?
     let bytes = generate(good,MAX_SEARCH)?
     assert replay(good,bytes)? is .Proved { admitted: "255", .. }
     std.sys.Fs.write_atomic("$dir/lib/check.blood", "namespace lib\npub fn valid(x: u8) -> bool { x < 1 }")?
     let .Err(problem) = (try tool.checkout(src, "$dir/stale", "app.next")) else { assert false; return }
     assert problem.why.contains("source changed")
-    let now = tool.checkout(capture_path(dir, dir)?, "$dir/two", "app.next")?
-    assert now.key != good.key && (try replay(now,bytes)) is .Err(_)
+    let updated = capture_path(dir, dir)?
+    let changed = tool.checkout(updated, "$dir/changed", "app.checked")?
+    assert changed.key != good.key && (try replay(changed,bytes)) is .Err(_)
+    assert refutation(changed)?.trap == "assertion_failed"
+    let now = tool.checkout(updated, "$dir/two", "app.next")?
+    assert now.key != call.key
     let v = refutation(now)?
     assert v.input[0].value == 0 && v.trap == "integer_overflow"
 }

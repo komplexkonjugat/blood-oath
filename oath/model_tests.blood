@@ -26,11 +26,16 @@ test "a helper's false precondition cannot exclude the caller's input" provide {
 
 test "preconditions are checked in order and short-circuit" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let p = compile("fn f(x: u8) -> u8 requires x > 0 && 1 / x <= 1 { x }", "f")?
-    let .Proved { admitted, .. } = verified(p)? else { assert false; return }
-    assert admitted == "255"
     let q = compile("fn f(x: u8) -> u8 requires x > 0 requires 1 / x <= 1 { x }", "f")?
-    let .Proved { admitted: n, .. } = verified(q)? else { assert false; return }
-    assert n == "255"
+    for program in [p,q] {
+        assert verified(program)? is .Proved { admitted: "unavailable", excluded: "unavailable", total: "256", .. }
+        let t = trace(program)?
+        assert t.observe([0])? is .Excluded
+        for i in 1..256 {
+            assert t.observe([i])? is .Normal(n) && n == i
+            confirm_return(program,t,[i])?
+        }
+    }
     let reversed = compile("fn f(x: u8) -> u8 requires 1 / x <= 1 && x > 0 { x }", "f")?
     let v = refutation(reversed)?
     assert v.trap == "division_by_zero" && v.input[0].value == 0
@@ -60,12 +65,12 @@ test "body and promise comparisons do not narrow an ordered entry domain" provid
     for tail in ["{ if hi - lo == 1 { lo } else { hi } }",
                  "ensures { r => hi - lo == 1 || r == lo } { lo }"] {
         let p = compile("$head $tail","f")?
-        assert policy(p,trace(p)?)?.domain is .Ordered
+        assert obligations(p,trace(p)?)?.policy.domain is .Ordered
         assert verified(p)? is .Proved { admitted: "32640", .. }
     }
     for clause in ["requires hi - lo == 1","&& hi - lo == 1"] {
         let q = compile("$head $clause { lo }","f")?
-        assert policy(q,trace(q)?)?.domain is .Adjacent
+        assert obligations(q,trace(q)?)?.policy.domain is .Adjacent
         assert verified(q)? is .Proved { admitted: "255", .. }
     }
 }

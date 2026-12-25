@@ -1,0 +1,244 @@
+namespace oath
+
+test "count recognition sees the entire written domain and all promises" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    for pre in ["x > 0 && x < 10","x > 0 requires x < 10"] {
+        let p = compile("fn f(x: u8) -> u8 requires $pre ensures { r => r == x } ensures { v => v < 10 } { x }","f")?
+        let t = trace(p)?
+        let goal = obligations(p,t)?
+        assert goal.policy.domain is .Generic && goal.policy.witness == [1u64]
+        let text = template(p)?
+        assert text.contains("Correct(both(lt(0,x),lt(x,10)),fn (r: Nat)")
+        assert text.contains("Holds(both(same(r,x),lt(r,10)))")
+        assert verified(p)? is .Proved { admitted: "unavailable", excluded: "unavailable", total: "256", .. }
+        for x in 0..256 {
+            if x > 0 && x < 10 { confirm_return(p,t,[x])? }
+            else { assert t.observe([x])? is .Excluded }
+        }
+    }
+    for pre in ["x < y && y - x == 1 && x > 0","x < y requires y - x == 1 requires x > 0"] {
+        let q = compile("fn f(x: u8, y: u8) -> u8 requires $pre { y }","f")?
+        assert obligations(q,trace(q)?)?.policy.domain is .Generic
+        assert verified(q)? is .Proved { admitted: "unavailable", total: "65536", .. }
+    }
+}
+
+test "short-circuit definedness distinguishes guard failure from domain exclusion" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let p = compile("fn f(x: u8) -> u8 requires x > 0 && 1 / x <= 1 { x }","f")?
+    let text = template(p)?
+    assert text.contains("both(lt(0,x),le(quotient(1,x),1))")
+    assert text.contains("guard(Choose(Bool,lt(0,x),lt(0,x),True)")
+    let q = compile("fn f(x: u8) -> u8 requires 1 / x <= 1 && x > 0 { x }","f")?
+    assert template(q)?.contains("guard(lt(0,x),")
+    assert refutation(q)?.trap == "division_by_zero"
+    let or_else = compile("fn f(x: u8) -> u8 ensures { r => r == 0 || 1 / r <= 1 } { x }","f")?
+    let post = template(or_else)?
+    assert post.contains("Choose(Bool,same(r,0),True,lt(0,r))")
+    assert post.contains("Choose(Bool,same(r,0),True,le(quotient(1,r),1))")
+    assert verified(or_else)? is .Proved { admitted: "256", .. }
+    for pre in ["x == 0 || 1 / x <= 1","0 == x || 1 % x < x","x != 0 && 1 / x <= 1","0 != x && 1 % x < x"] {
+        let safe = compile("fn f(x: u8) -> u8 requires $pre { x }","f")?
+        assert verified(safe)? is .Proved { admitted: "unavailable", .. }
+        let t = trace(safe)?
+        if pre.contains("||") { confirm_return(safe,t,[0])? } else { assert t.observe([0])? is .Excluded }
+        confirm_return(safe,t,[1])?
+    }
+    let wrap = compile("@overflow(wrap) fn f(x: u8) -> u8 ensures { r => r == x + 1 } { x + 1 }","f")?
+    let guarded = template(wrap)?
+    assert guarded.contains("Holds(both(le(add(x,1),capacity(8)),same(r,add(x,1))))")
+    assert guarded.contains("wrap_add(8,x,1)")
+}
+
+test "a wrapping BIR edit cannot erase checked arithmetic in either source predicate" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    // Both comparisons are true for every natural and for every byte.
+    // Only the written arithmetic's definedness can catch the changed run.
+    for (clause,operand) in [("requires x + 1 >= 0","x"),("ensures { r => r + 1 >= 0 }","r")] {
+        let p = compile("@overflow(wrap) fn f(x: u8) -> u8 $clause { x }","f")?
+        let v = refutation(p)?
+        assert v.trap == "integer_overflow" && v.input[0].value == 255
+        let changed = false
+        for b in mut p.module.functions[0].function.blocks {
+            for inst in mut b.insts {
+                if inst.op is .Binary { op: .IntAddChecked, dst, lhs, rhs, operand_ty } {
+                    inst.op = .Binary { op: .IntAddWrap, dst, lhs, rhs, operand_ty }
+                    changed = true
+                }
+            }
+        }
+        repack(mut p)?
+        let t = trace(p)?
+        assert changed && !t.events.any(|e| e is .Guard)
+        confirm_return(p,t,[255])?
+        let text = template(p)?
+        assert text.contains("branch(le(0,wrap_add(8,x,1))")
+        assert text.contains("le(add($operand,1),capacity(8))")
+        assert (try verified(p)) is .Err(_)
+        // Keep the entire linked run and clause span. The weaker source
+        // predicate has a real proof, even for the altered instruction.
+        let weak = p.clone()
+        weak.sources[0].text = p.sources[0].text.replace(" + 1","    ")
+        repack(mut weak)?
+        let e = generate(weak,MAX_SEARCH)?
+        assert weak.bir == p.bir && replay(weak,e)? is .Proved
+        assert (try replay(p,relabel(p,e)?)) is .Err(Problem { why: "evidence does not match reconstructed statements or subject" })
+        let .Err(error) = try replay(p,rebind(p,e)?) else { assert false; return }
+        assert error.why.contains("core rejected")
+    }
+}
+
+test "Boolean and unit results bind a fresh value even when execution simplifies a test" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let unit = compile("fn f(x: u8) ensures { r => r == () && x == x } {}","f")?
+    assert template(unit)?.contains("Holds(both(same(r,0),same(x,x)))")
+    assert verified(unit)? is .Proved
+    for (post,body) in [("r == x","x"),("r != x","!x"),("r == !!x","x"),("r || !r","x")] {
+        let p = compile("fn f(x: bool) -> bool ensures { r => $post } { $body }","f")?
+        let text = template(p)?
+        assert text.contains("lt(0,r)") && text.contains("returned(bit(") && !text.contains("AnyValue")
+        assert verified(p)? is .Proved { admitted: "2", total: "2", .. }
+        for b in 0..2 { confirm_return(p,trace(p)?,[b])? }
+    }
+}
+
+test "unsupported source syntax and ambiguous binders cannot supply positive goals" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let id = compile("fn f(x: u8) -> u8 { x }","f")?
+    let e = generate(id,MAX_SEARCH)?
+    for clause in ["requires if x < 5 { true } else { false }","requires x < 0x10",
+                   "requires x < 65","requires x.to_i16() > 5","requires allowed(x)",
+                   "ensures { r => allowed(r) }","ensures { x => x == x }"] {
+        let src = "fn allowed(x: u8) -> bool { x == x }\nfn f(x: u8) -> u8 $clause { x }"
+        let p = compile(src,"f")?
+        assert (try template(p)) is .Err(_)
+        assert (try verified(p)) is .Err(_)
+        assert (try replay(p,relabel(p,e)?)) is .Err(_)
+    }
+    // Both sides are bare numerals. Check the translator directly even
+    // when the compiler itself would refuse this expression first.
+    let tree = blood.parse("fn f(x: u8) -> u8 requires 2 == 2 { x }")?
+    let pol = Policy { mean: false, clauses: .Some(move tree), witness: [0] }
+    let g = Tree {}
+    let x = g.var(0)
+    let ws = Widths { narrow: 0, w: 0, double: 0 }
+    assert (try pol.predicates(mut g,trace(id)?,ws,[x],1)) is .Err(Problem { why: "ambiguous or inconsistent contract widths" })
+}
+
+test "ordinary scans retain first-hit progress and their written result bound" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let source = std.sys.Fs.read_text("examples/first.blood")?.replace("namespace example","namespace other")
+    let p = compile(source,"other.first")?
+    let text = template(p)?
+    assert text.contains("// provided definition visit") && text.contains("theorem progress(")
+    assert text.contains("And(FirstHit(") && text.contains("Holds(le(r,8))")
+    assert verified(p)? is .Proved { admitted: "256", .. }
+    let broken = compile(source.replace("i < 8","i < 7"),"other.first")?
+    assert (try verified(broken)) is .Err(_)
+    let bad_promise = compile(source.replace("result <= 8","result < 8"),"other.first")?
+    assert refutation(bad_promise)?.trap == "ensures_violation"
+}
+
+test "generic witnesses use literal neighbors and template names cannot capture globals" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let p = compile("fn f(x: u8) -> u8 requires x > 5 { x }","f")?
+    let t = trace(p)?
+    assert obligations(p,t)?.policy.witness == [6u64]
+    assert verified(p)? is .Proved { admitted: "unavailable", .. }
+    let many = compile("fn f(a: u8, b: u8, c: u8, d: u8, e: u8, f: u8, g: u8, h: u8) -> u8 requires h == 5 { h }","f")?
+    assert obligations(many,trace(many)?)?.policy.witness == [0u64,0,0,0,0,0,0,5]
+    let corner = compile("fn f(x: u8) -> u8 requires x > 63 { x }","f")?
+    assert obligations(corner,trace(corner)?)?.policy.witness == [64u64]
+    assert verified(corner)? is .Proved { admitted: "unavailable", .. }
+    let high = compile("fn f(x: u8) -> u8 requires x > 64 { x }","f")?
+    assert trace(high)?.observe([65])? is .Normal(65)
+    assert (try template(high)) is .Err(_)
+    let q = compile("fn f(add: u8, r: u8) -> u8 ensures { v => v == r } { r }","f")?
+    let text = template(q)?
+    assert text.contains("(add_: Nat, r: Nat,") && text.contains("fn (r_: Nat)") && text.contains("same(r_,r)")
+    for src in ["fn f(x: u8) -> u8 requires x < 0 { x }",
+                "fn f(x: u8) -> u8 requires x > 5 && x <= 5 { x }"] {
+        let empty = compile(src,"f")?
+        assert (try template(empty)) is .Err(_)
+        assert (try verified(empty)) is .Err(_)
+    }
+}
+
+priv fn count_pairs(p: Program, low: u64) -> u64 fails { Problem, blood.eval.Gap, blood.eval.Trap } {
+    let t = trace(p)?
+    let heap = blood.eval.heap_new()
+    let admitted = 0u64
+    for x in 0..256 {
+        for y in 0..256 {
+            let observed = t.observe([x,y])?
+            let args: Vec<blood.eval.Val> = [.Bits { bits: x },.Bits { bits: y }]
+            let how = blood.eval.EvalRun { budget: blood.eval.Budget { max_steps: 300 } }
+            try {
+                let result = blood.eval.eval_run(p.module,0,args,mut heap,move how)?
+                let n = blood.eval.eval_bits(result.value)?
+                assert x >= low && x+y <= 60 && n+x+y == 60
+                assert observed is .Normal(value) && value == n
+                admitted += 1
+            } catch {
+                blood.eval.Trap { kind: .RequiresViolation, func: 0 } => assert (x < low || x+y > 60) && observed is .Excluded
+                _ => ?
+            }
+        }
+    }
+    admitted
+}
+
+test "real linked byte pairs agree with both independent remaining contracts" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let source = std.sys.Fs.read_text("examples/remaining.blood")?
+    let restricted = std.sys.Fs.read_text("examples/restricted.blood")?
+    assert count_pairs(compile(source,"demo.remaining")?,0)? == 1891
+    assert count_pairs(compile(restricted,"restricted.remaining")?,5)? == 1596
+    let buggy = compile(source.replace("(60 - x) - y","60 - x"),"demo.remaining")?
+    let v = refutation(buggy)?
+    assert v.trap == "ensures_violation" && v.input[0].value == 0 && v.input[1].value == 1
+}
+
+test "ordered contract sites alone cannot justify altered comparisons or result registers" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let p = compile("fn f(x: u8) -> u8 requires x < 5 ensures { r => r == x } { x }","f")?
+    let e = generate(p,MAX_SEARCH)?
+    let tree = blood.parse(p.sources[0].text)?
+    for change_return in [true,false] {
+        let q = p.clone()
+        let changed = false
+        let five = std.u32.MAX
+        for b in mut q.module.functions[0].function.blocks {
+            for inst in mut b.insts {
+                if inst.op is .Const { dst, value: .Scalar { bits: 5, .. } } { five = dst }
+                if !change_return && inst.op is .Binary { op: .Lt, dst, lhs, rhs, operand_ty } {
+                    inst.op = .Binary { op: .Le, dst, lhs, rhs, operand_ty }
+                    changed = true
+                }
+            }
+            if change_return && b.term is .Return { origin, .. } {
+                assert five != std.u32.MAX
+                b.term = .Return { value: five, origin }
+                changed = true
+            }
+        }
+        repack(mut q)?
+        assert changed && p.key != q.key && contract_traps_match(q.module.functions[0].function,tree,0,q.sources[0].spans)
+        let t = trace(q)?
+        let input: Vec<u64> = if change_return { [0] } else { [5] }
+        assert t.observe(input)? is .Normal(5)
+        confirm_return(q,t,input)?
+        let text = template(q)?
+        assert text.contains("Correct(lt(x,5),fn (r: Nat)") && text.contains("Holds(same(r,x))")
+        assert text.contains(if change_return { "returned(5)" } else { "branch(le(x,5)" })
+        assert (try verified(q)) is .Err(_)
+        assert (try replay(q,relabel(q,e)?)) is .Err(Problem { why: "evidence does not match reconstructed statements or subject" })
+        let .Err(error) = try replay(q,rebind(q,e)?) else { assert false; return }
+        assert error.why.contains("core rejected")
+    }
+    // Give the adversary an actual proof of a weaker predicate on the
+    // *same* run, then even the correct subject labels and checksums.
+    let weaker = p.clone()
+    weaker.sources[0].text = p.sources[0].text.replace("r == x","x == x")
+    repack(mut weaker)?
+    assert weaker.key != p.key && weaker.bir == p.bir
+    let valid = generate(weaker,MAX_SEARCH)?
+    assert replay(weaker,valid)? is .Proved
+    let forged = relabel(p,valid)?
+    let m = parse_spec(forged.spec.view_of())?
+    let _ = oath.core.replay_module(m,forged.body.view_of())?
+    assert (try replay(p,forged)) is .Err(Problem { why: "evidence does not match reconstructed statements or subject" })
+    let .Err(error) = try replay(p,rebind(p,valid)?) else { assert false; return }
+    assert error.why.contains("core rejected")
+}

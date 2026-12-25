@@ -54,6 +54,15 @@ test "proof commands distinguish marked targets and named replay" {
     assert options(["prove", ".", "f", "--budget", "0", "--budget", "1"]) is .None
     assert options(["replay", ".", "f", "--json"]) is .None
     assert options(["replay", ".", "f", "in.oath", "--budget", "10"]) is .None
+    assert options(["prove",".","f","--dump-obligations"]) is .Some(Options { obligations: true })
+    assert options(["prove",".","f","--proof","p.proof","--budget","0","--cache","c"]) is .Some(Options { attachment: .Some("p.proof") })
+    assert options(["prove",".","--proof","p.proof"]) is .None
+    assert options(["prove",".","--dump-obligations"]) is .None
+    assert options(["prove",".","f","--proof","p.proof","--dump-obligations"]) is .None
+    assert options(["prove",".","f","--dump-obligations","--proof","p.proof"]) is .None
+    assert options(["replay",".","f","p.ocp","--proof","p.proof"]) is .None
+    assert options(["replay",".","f","p.ocp","--dump-obligations"]) is .None
+    assert options(["prove",".","f","--proof","p.proof","--proof","q.proof"]) is .None
 }
 
 test "a cache hit needs valid evidence and a miss never claims an output" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {

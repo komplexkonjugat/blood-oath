@@ -1,77 +1,78 @@
-/// Consumer policy. The published examples have an independent minimum
-/// claim, even when the submitted source changes its contract. For ordinary
-/// programs infer a candidate domain from the first tests. Every candidate
-/// must be proved equivalent to the entire execution, in both directions.
+/// The published targets have an independent minimum claim. Ordinary
+/// scalar claims come from the complete source contract, never from a
+/// prefix of the executable branch conditions.
 namespace oath
 
 @derive(Copy)
-enum Domain { All, Ordered, Adjacent, Positive(u64), Below { input: u64, limit: u64 }, Flag { input: u64, set: bool } }
-struct Policy { domain: Domain, mean: bool, witness: Vec<u64> }
-
-priv fn candidate_domain(p: Program, t: Trace) -> Domain fails { Problem } {
-    if !p.sources[0].checks.any(|c| !c.promise) { return .All }
-    for condition in t.entry_tests {
-        if condition < t.inputs { return .Flag { input: condition, set: true } }
-        if t.values[condition].expr is .Not(i) && i < t.inputs { return .Flag { input: i, set: false } }
-        if t.values[condition].expr is .Literal(1) { return .All }
-        let .Binary { op, x, y } = t.values[condition].expr else { break }
-        let (a,b) = if op is .Gt { (y,x) } else if op is .Lt { (x,y) } else { break }
-        if a == 0 && b == 1 && t.inputs == 2 && t.values[0].width == t.values[1].width {
-            for id in t.entry_tests {
-                if t.values[id].expr is .Binary { op: .Eq, x: diff, y: one } &&
-                   t.values[diff].expr is .Binary { op: .IntSubChecked | .IntSubNoWrap, x: 1, y: 0 } &&
-                   t.values[one].expr is .Literal(1) { return .Adjacent }
-            }
-            return .Ordered
-        }
-        if b < t.inputs && t.values[a].expr is .Literal(0) { return .Positive(b) }
-        if a < t.inputs && t.values[b].expr is .Literal(limit) { return .Below { input: a, limit } }
-        break
-    }
-    fail Problem { why: "unsupported or vacuous entry domain" }
+enum Domain { Generic, All, Ordered, Adjacent, Positive(u64), Below { input: u64, limit: u64 }, Flag { input: u64, set: bool } }
+struct Policy {
+    mean: bool
+    clauses: Option<blood.Surface> = .None
+    domain: Domain = .All
+    witness: Vec<u64>
 }
 
 fn policy(p: Program, t: Trace) -> Policy fails { Problem } {
-    if p.target == "example.first" && (t.scan is .None || t.inputs != 8) {
+    let first = p.target == "example.first"
+    if first && (t.scan is .None || t.inputs != 8) {
         fail Problem { why: "expected the published eight-flag scan" }
     }
     let mean = p.target == "example.midpoint" || p.target == "example.midpoint_u32"
+    let pol = Policy { mean, witness: Vec.filled(t.inputs,0u64) }
     if mean {
         let w = if p.target == "example.midpoint" { 8u64 } else { 32u64 }
         if t.inputs != 2 || t.values[0].width != w || t.values[1].width != w || t.result_width != w {
             fail Problem { why: "expected the published midpoint signature" }
         }
+    } else if !first {
+        let source = p.sources[0]
+        let tree = try { blood.parse(source.text)? } catch { _ => fail Problem { why: "cannot parse entry contract" } }
+        if tree.items.len() != 1 || clause_sites(tree,0) != .Some(source.checks) {
+            fail Problem { why: "inconsistent entry clauses" }
+        }
+        if tree.items[0].contracts.len() != 0 { pol.clauses = .Some(move tree) }
     }
-    let domain = if mean { Domain.Ordered } else { candidate_domain(p,t)? }
-    let witness = Vec.filled(t.inputs,0u64)
-    match domain {
-        .Ordered | .Adjacent => witness[1] = 1
-        .Positive(i) => witness[i] = 1
-        .Flag { input, set: true } => witness[input] = 1
-        _ => ()
-    }
-    Policy { domain, mean, witness }
+    pol
 }
 
-fn Policy.predicates(pol: Policy, mut g: Tree, xs: Vec<u32>) -> (u32,u32) {
+/// This recognizer chooses counts and a witness only. The statement
+/// already contains the full predicate and all its definedness checks.
+priv fn shape(mut g: Tree, t: Trace, o: Obligation) -> Domain {
+    let d = o.domain
+    if d == g.prim(.True) { return .All }
+    let xs = o.inputs
     let zero = g.num(0)
-    let one = g.num(1)
-    let d = match pol.domain {
-        .All => g.prim(.True)
-        .Flag { input, set } => if set { xs[input] } else { g.call("neg",[xs[input]]) }
-        .Positive(i) => g.call("lt",[zero,xs[i]])
-        .Below { input, limit } => {
-            let bound = g.num(limit)
-            g.call("lt",[xs[input],bound])
+    if t.inputs == 2 && t.values[0].width >= 8 && t.values[0].width == t.values[1].width {
+        let ordered = g.call("lt",[xs[0],xs[1]])
+        if d == ordered { return .Ordered }
+        let diff = g.call("sub",[xs[1],xs[0]])
+        let one = g.num(1)
+        let adjacent = g.call("same",[diff,one])
+        if d == g.call("both",[ordered,adjacent]) { return .Adjacent }
+    }
+    for i in 0..t.inputs {
+        if t.values[i].width == 1 {
+            if d == xs[i] { return .Flag { input: i, set: true } }
+            if d == g.call("neg",[xs[i]]) { return .Flag { input: i, set: false } }
         }
-        .Ordered => g.call("lt",[xs[0],xs[1]])
-        .Adjacent => {
-            let ordered = g.call("lt",[xs[0],xs[1]])
-            let diff = g.call("sub",[xs[1],xs[0]])
-            let adjacent = g.call("same",[diff,one])
-            g.call("both",[ordered,adjacent])
+        if t.values[i].width < 8 { continue }
+        if d == g.call("lt",[zero,xs[i]]) { return .Positive(i) }
+        if g.args(d,"lt",2) is .Some(a) && a[0] == xs[i] {
+            for n in 1..65 {
+                if a[1] == g.num(n) { return .Below { input: i, limit: n } }
+            }
         }
     }
-    let post = if pol.mean { g.call("Mean",[xs[0],xs[1]]) } else { g.call("AnyValue",[]) }
-    (d,post)
+    .Generic
+}
+
+fn Policy.select(mut pol: Policy, mut g: Tree, t: Trace, entry: Obligation) fails { Problem } {
+    pol.domain = shape(mut g,t,entry)
+    match pol.domain {
+        .Ordered | .Adjacent => pol.witness[1] = 1
+        .Positive(i) => pol.witness[i] = 1
+        .Flag { input, set: true } => pol.witness[input] = 1
+        .Generic => pol.witness = witness(t)?
+        _ => ()
+    }
 }

@@ -2,8 +2,11 @@
 /// Expand sharing for readability. Refuse an oversized rendering in full.
 namespace oath
 
-@derive(Copy)
-priv struct Display { remaining: u64 = 32768 }
+priv struct Display { remaining: u64 = 32768, names: Vec<str> = [] }
+
+priv fn Display.name(out: Display, level: u64) -> str {
+    out.names.get_cloned(level) ?? "v$level"
+}
 
 priv fn Display.show(mut out: Display, m: oath.core.Module, g: oath.core.Terms, id: u32,
                      depth: u64, pad: str) -> str fails { Problem }
@@ -12,7 +15,7 @@ priv fn Display.show(mut out: Display, m: oath.core.Module, g: oath.core.Terms, 
     out.remaining -= 1
     let node = g.nodes[id.to_u64()]
     match node {
-        .Var(i) => "v${depth-1-i.to_u64()}"
+        .Var(i) => out.name(depth-1-i.to_u64())
         .Global(i) => m.entries[i.to_u64()].name.clone()
         .Const(.Zero) => "0"
         .Const(.Nat) => "Nat"
@@ -22,13 +25,13 @@ priv fn Display.show(mut out: Display, m: oath.core.Module, g: oath.core.Terms, 
         .Lam { domain, body } => {
             let ty = out.show(m,g,domain,depth,pad)?
             let result = out.show(m,g,body,depth+1,pad)?
-            "fn (v$depth: $ty) =>\n$pad$result"
+            "fn (${out.name(depth)}: $ty) =>\n$pad$result"
         }
         .Pi { domain, body } => {
             let ty = out.show(m,g,domain,depth,pad)?
             let result = out.show(m,g,body,depth+1,pad)?
             if g.nodes[body.to_u64()] is .Const | .Global { return "($ty -> $result)" }
-            "forall (v$depth: $ty) ->\n$pad$result"
+            "forall (${out.name(depth)}: $ty) ->\n$pad$result"
         }
         .App { .. } => {
             let head = id
@@ -81,5 +84,68 @@ fn dump(spec: [u8]) -> str fails { Problem } {
             text = "$text  := $body\n"
         }
     }
+    text
+}
+
+priv fn Display.bind(mut out: Display, g: Tree, hint: str) {
+    let name = if oath.proof.binder_name(hint) { hint.clone() } else { "arg${out.names.len()}" }
+    let next = out.names.len()
+    while out.names.contains(name) || g.slots.contains(name) {
+        next += 1
+        name = if name.len >= 64 { "arg$next" } else { "${name}_" }
+    }
+    out.names.push(move name)
+}
+
+priv fn Display.parameters(mut out: Display, p: Program, t: Trace, g: Tree, label: str) {
+    out.names.truncate(0)
+    if label == "progress" { out.bind(g,"xs"); return }
+    if label.starts_with("live_") { return }
+    if label == "all_widths" { out.bind(g,"w"); out.bind(g,"wide") }
+    for i in 0..t.inputs {
+        if t.values[i].width != 0 { out.bind(g,p.sources[0].params[i]) }
+    }
+    for i in 0..t.inputs {
+        if t.values[i].width >= 8 { out.bind(g,"fits_${p.sources[0].params[i]}") }
+    }
+    out.bind(g,"r")
+}
+
+/// Render the exact signature before proof search. Parse it back against
+/// the same module, so a name collision or source limit cannot silently
+/// produce an unusable or shortened template.
+fn template(p: Program) -> str needs { std.sys.Fs } fails { Problem } {
+    let t = trace(p)?
+    let goal = obligations(p,t)?
+    let m = goal.spec
+    let digest = if t.scan is .Some { SCAN_SHA256 } else { BASE_SHA256 }
+    let inputs = ["${p.sources[0].params[i]}=${goal.policy.witness[i]}" for i in 0..t.inputs]
+    let witness = std.text.join(inputs,", ")
+    let out = Display {}
+    let text = "// base OCS SHA-256 $digest\n// subject ${p.key.hex()}\n// witness ($witness)\n"
+    for i in t.base_size()..m.entries.len() {
+        let d = m.entries[i]
+        let ty = d.statement
+        let root = (ty.nodes.len()-1).to_u32()
+        if d.definition is .Some(v) {
+            let sig = out.show(m,ty,root,0,"  ")?
+            let body = out.show(m,v,(v.nodes.len()-1).to_u32(),0,"  ")?
+            let comment = "provided definition ${d.name}: $sig := $body"
+            text = "$text\n// ${comment.replace("\n","\n// ")}\n"
+            continue
+        }
+        out.parameters(p,t,goal.tree,d.name)
+        let args: Vec<str> = []
+        while ty.nodes[root.to_u64()] is .Pi { domain, body } {
+            let depth = args.len()
+            let a = out.show(m,ty,domain,depth,"  ")?
+            args.push("${out.name(depth)}: $a")
+            root = body
+        }
+        let params = if args.len() == 0 { "" } else { "(${std.text.join(args,", ")})" }
+        let claim = out.show(m,ty,root,args.len(),"  ")?
+        text = "$text\ntheorem ${d.name}$params ->\n  $claim {\n    ?\n}\n"
+    }
+    let _ = attached(goal,t,text,true)?
     text
 }

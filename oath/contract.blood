@@ -1,0 +1,196 @@
+/// Lower written clauses independently of the instructions that check them.
+/// Widths follow the trace (unit 0, Boolean 1, unsigned 8..64). A bare
+/// decimal with no suffix needs the width of its other operand.
+namespace oath
+
+@derive(Copy)
+priv struct ExpressionValue {
+    width: u64
+    value: u32
+    defined: u32
+    literal: Option<u64> = .None
+}
+
+priv fn ExpressionValue.unsized(v: ExpressionValue) -> bool { v.width == 0 && v.literal is .Some }
+
+priv fn literal(mut g: Tree, s: str) -> ExpressionValue fails { Problem } {
+    let truth = g.prim(.True)
+    if s == "()" { return ExpressionValue { width: 0, value: g.num(0), defined: truth } }
+    if s == "true" || s == "false" {
+        return ExpressionValue { width: 1, value: g.prim(if s == "true" { .True } else { .False }), defined: truth }
+    }
+    let i = 0u64
+    while i < s.len && std.text.is_ascii_digit(s.byte(i)) { i += 1 }
+    let n = s[0..i].parse_u64() ?? fail Problem { why: "unsupported contract literal" }
+    if n > 64 { fail Problem { why: "unsigned constant exceeds 64" } }
+    let w = match s[i..s.len] {
+        "" => 0u64, "u8" => 8, "u16" => 16, "u32" => 32, "u64" => 64
+        _ => fail Problem { why: "expected a decimal unsigned contract literal" }
+    }
+    ExpressionValue { width: w, value: g.num(n), defined: truth, literal: .Some(n) }
+}
+
+priv fn conjunction(mut g: Tree, a: u32, b: u32) -> u32 {
+    let truth = g.prim(.True)
+    if a == truth { return b }
+    if b == truth { return a }
+    g.call("both",[a,b])
+}
+
+/// Keep the test itself even for a constant operand. Only the guard of
+/// the selected operand is required. Separate clauses have && semantics.
+priv fn boolean(mut g: Tree, a: ExpressionValue, b: ExpressionValue, either: bool) -> ExpressionValue fails { Problem } {
+    if a.width != 1 || b.width != 1 { fail Problem { why: "expected Boolean contract operands" } }
+    let ty = g.prim(.Bool)
+    let truth = g.prim(.True)
+    let value = if either { g.call("Choose",[ty,a.value,truth,b.value]) } else { g.call("both",[a.value,b.value]) }
+    let defined = a.defined
+    if b.defined != truth {
+        let next = if either { g.call("Choose",[ty,a.value,truth,b.defined]) }
+            else { g.call("Choose",[ty,a.value,b.defined,truth]) }
+        defined = conjunction(mut g,defined,next)
+    }
+    ExpressionValue { width: 1, value, defined }
+}
+
+priv fn binary(mut g: Tree, ws: Widths, op: std.meta.BinOp, a: ExpressionValue, b: ExpressionValue)
+    -> ExpressionValue fails { Problem }
+{
+    if op is .And | .Or { return boolean(mut g,a,b,op is .Or)? }
+    let w = if a.unsized() { b.width } else { a.width }
+    if (!b.unsized() && b.width != w) || (w < 8 && (a.unsized() || b.unsized())) {
+        fail Problem { why: "ambiguous or inconsistent contract widths" }
+    }
+    if w < 8 && !(op is .Eq | .Ne) {
+        fail Problem { why: "expected equality on unit or Boolean values" }
+    }
+    let x = a.value
+    let y = b.value
+    let defined = conjunction(mut g,a.defined,b.defined)
+    let value = match op {
+        .Lt => g.call("lt",[x,y])
+        .Le => g.call("le",[x,y])
+        .Gt => g.call("lt",[y,x])
+        .Ge => g.call("le",[y,x])
+        .Eq | .Ne => {
+            let eq = g.call(if w == 1 { "equal_bool" } else { "same" },[x,y])
+            if op is .Ne { g.call("neg",[eq]) } else { eq }
+        }
+        .Add => g.call("add",[x,y])
+        .Sub => g.call("sub",[x,y])
+        .Div => if b.literal == .Some(2) { g.call("right_size",[x]) } else { g.call("quotient",[x,y]) }
+        .Rem => g.call("remainder",[x,y])
+        _ => fail Problem { why: "unsupported binary contract operator" }
+    }
+    // Contract arithmetic is checked even in a wrapping function.
+    let guard = match op {
+        .Add => {
+            let size = ws.term(mut g,w)
+            let bound = g.call("capacity",[size])
+            g.call("le",[value,bound])
+        }
+        .Sub => g.call("le",[y,x])
+        .Div | .Rem => { let zero = g.num(0); g.call("lt",[zero,y]) }
+        _ => return ExpressionValue { width: 1, value, defined }
+    }
+    ExpressionValue { width: w, value, defined: conjunction(mut g,defined,guard) }
+}
+
+priv struct ClauseScope {
+    names: Vec<str>
+    values: Vec<ExpressionValue>
+    widths: Widths
+}
+
+priv fn ClauseScope.lower(s: ClauseScope, mut g: Tree, tree: blood.Surface, id: blood.SurfaceExprId, depth: u64)
+    -> ExpressionValue fails { Problem }
+{
+    if depth >= oath.core.MAX_DEPTH { fail Problem { why: "contract expression too deep" } }
+    match tree.exprs[id.index()].kind {
+        .Block { stmts, tail: .Some(next) } if stmts.len() == 0 => s.lower(mut g,tree,next,depth+1)?
+        .Path { name } => {
+            for i in 0..s.names.len() { if s.names[i] == name { return s.values[i] } }
+            fail Problem { why: "unbound contract name: $name" }
+        }
+        .Lit { spelling } => literal(mut g,spelling)?
+        .Unary { op: .Not, operand } => {
+            let x = s.lower(mut g,tree,operand,depth+1)?
+            if x.width != 1 { fail Problem { why: "expected Boolean negation" } }
+            ExpressionValue { width: 1, value: g.call("neg",[x.value]), defined: x.defined }
+        }
+        .Binary { op, lhs, rhs } => {
+            let a = s.lower(mut g,tree,lhs,depth+1)?
+            let b = s.lower(mut g,tree,rhs,depth+1)?
+            binary(mut g,s.widths,op,a,b)?
+        }
+        .DotCall { recv, member, type_args, args, .. } if type_args.len() == 0 && args.len() == 0 => {
+            let x = s.lower(mut g,tree,recv,depth+1)?
+            let w = match member {
+                "to_u16" => 16u64, "to_u32" => 32, "to_u64" => 64
+                _ => fail Problem { why: "unsupported contract call" }
+            }
+            if x.width < 8 || x.width >= w { fail Problem { why: "expected a strictly widening unsigned cast" } }
+            ExpressionValue { width: w, value: x.value, defined: x.defined }
+        }
+        _ => fail Problem { why: "unsupported contract expression" }
+    }
+}
+
+/// D has a separate definedness guard on the entire execution. An
+/// undefined precondition must not be discharged by proving exclusion.
+/// P binds a fresh Nat, decoding a Boolean return from its bit.
+fn Policy.predicates(pol: Policy, mut g: Tree, t: Trace, ws: Widths, xs: Vec<u32>, depth: u64)
+    -> (u32,u32,u32) fails { Problem }
+{
+    let truth = g.prim(.True)
+    if pol.mean {
+        let ordered = g.call("lt",[xs[0],xs[1]])
+        return (ordered,truth,g.call("Mean",[xs[0],xs[1]]))
+    }
+    let tree = pol.clauses ?? return (truth,truth,g.call("AnyValue",[]))
+    let .Fn { params, .. } = tree.items[0].kind else { fail Problem { why: "expected an entry function" } }
+    if params.len() != xs.len() { fail Problem { why: "contract parameter count mismatch" } }
+    let scope = ClauseScope { names: [], values: [], widths: ws }
+    for i in 0..params.len() {
+        let name = params[i].name
+        if scope.names.contains(name) { fail Problem { why: "ambiguous contract parameter" } }
+        scope.names.push(name.clone())
+        scope.values.push(ExpressionValue { width: t.values[i].width, value: xs[i], defined: truth })
+    }
+    let pre: Option<ExpressionValue> = .None
+    let post: Option<ExpressionValue> = .None
+    for clause in tree.items[0].contracts {
+        let id = clause.cond
+        if clause.promise {
+            let .Closure { params: binders, body, ret: .None } = tree.exprs[id.index()].kind
+                else { fail Problem { why: "expected a result binder" } }
+            if binders.len() != 1 || binders[0].ty is .Some || !(binders[0].binder is .View) ||
+               scope.names.contains(binders[0].name) {
+                fail Problem { why: "unsupported or shadowed result binder" }
+            }
+            let r = g.var(depth)
+            if t.result_width == 1 { let zero = g.num(0); r = g.call("lt",[zero,r]) }
+            scope.names.push(binders[0].name.clone())
+            scope.values.push(ExpressionValue { width: t.result_width, value: r, defined: truth })
+            id = body
+        }
+        let v = scope.lower(mut g,tree,id,0)?
+        if v.width != 1 { fail Problem { why: "expected a Boolean clause" } }
+        if clause.promise {
+            scope.names.truncate(xs.len())
+            scope.values.truncate(xs.len())
+            post = .Some(if post is .Some(prev) { boolean(mut g,prev,v,false)? } else { v })
+        } else {
+            if post is .Some { fail Problem { why: "requires after ensures" } }
+            pre = .Some(if pre is .Some(prev) { boolean(mut g,prev,v,false)? } else { v })
+        }
+    }
+    let d = pre ?? ExpressionValue { width: 1, value: truth, defined: truth }
+    let predicate = if post is .Some(p) {
+        let ok = conjunction(mut g,p.defined,p.value)
+        let holds = g.call("Holds",[ok])
+        let nat = g.prim(.Nat)
+        g.bind_all([nat],holds,false)
+    } else { g.call("AnyValue",[]) }
+    (d.value,d.defined,predicate)
+}

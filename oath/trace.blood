@@ -36,8 +36,6 @@ struct Trace {
     result_width: u64
     values: Vec<Scalar> = []
     unit: Option<u64> = .None
-    // Include short-circuit operands while the entry requires is pending.
-    entry_tests: Vec<u64> = []
     events: Vec<Event> = []
     scan: Option<Scan> = .None
 }
@@ -304,9 +302,6 @@ fn trace(p: Program) -> Trace fails { Problem } {
             .Branch { cond, then_bb, else_bb, .. } => {
                 let condition = read(frame.regs,cond)?
                 if t.values[condition].width != 1 { fail Problem { why: "non-Boolean branch" } }
-                if frame.caller is .None && frame.checked < source.checks.len() && !source.checks[frame.checked].promise {
-                    t.entry_tests.push(condition)
-                }
                 if else_bb.to_u64() >= f.blocks.len() { fail Problem { why: "invalid branch index" } }
                 let failure = f.blocks[else_bb.to_u64()]
                 if failure.term is .Trap { kind, origin } && (kind is .RequiresViolation | .EnsuresViolation) {

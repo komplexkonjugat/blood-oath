@@ -11,6 +11,7 @@ struct Statistics { admitted: str, excluded: str, total: str, nodes: u64, fuel: 
 fn Policy.counts(pol: Policy, t: Trace) -> (str,str,str) {
     let total = if t.bits == 64 { "18446744073709551616" } else { "${1u64 << t.bits}" }
     let admitted = match pol.domain {
+        .Generic => return ("unavailable","unavailable",total)
         .All => return (total.clone(),"0",total)
         .Ordered => {
             let last = maximum(t.values[0].width)
@@ -108,7 +109,11 @@ fn Report.render(r: Report) -> str {
         for clause in contract.clauses { out = "$out              $clause\n" }
     }
     if r.proof is .Some(p) {
-        out = "$out  proof       ${p.admitted} of ${p.total} inputs admitted; ${p.excluded} excluded\n"
+        if p.admitted == "unavailable" {
+            out = "$out  proof       ${p.total} inputs; exact admitted and excluded counts unavailable\n"
+        } else {
+            out = "$out  proof       ${p.admitted} of ${p.total} inputs admitted; ${p.excluded} excluded\n"
+        }
         out = "$out  core        ${p.nodes} nodes, ${p.fuel} fuel, ${p.peak_nodes} peak; ${p.ocs} OCS / ${p.ocp} OCP bytes\n"
     }
     if r.counterexample is .Some(v) {

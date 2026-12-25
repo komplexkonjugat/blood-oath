@@ -1,12 +1,14 @@
 namespace oath
 
-priv const USAGE: str = "Blood Oath verification:\n  blood-oath prove PATH FUNCTION [--out FILE.ocp] [--cache DIR] [--budget N] [--dump] [--json]\n  blood-oath prove [PATH] [--cache DIR] [--budget N] [--dump] [--json]\n  blood-oath replay PATH FUNCTION EVIDENCE [--dump] [--json]\nPATH is a Blood file, package or workspace (default: current directory).\nOmit FUNCTION to select every @oath function. --budget bounds proof search (0 to 200000).\nProofs use a sibling .ocs file. --dump prints the checked linked goals.\nExit: 0 proved, 1 refuted, 2 unknown or invalid usage.\n"
+priv const USAGE: str = "Blood Oath verification:\n  blood-oath prove PATH FUNCTION --dump-obligations\n  blood-oath prove PATH FUNCTION [--proof FILE.proof] [--out FILE.ocp] [--cache DIR] [--budget N] [--dump] [--json]\n  blood-oath prove [PATH] [--cache DIR] [--budget N] [--dump] [--json]\n  blood-oath replay PATH FUNCTION EVIDENCE [--dump] [--json]\nPATH is a Blood file, package or workspace (default: current directory).\nOmit FUNCTION to select every @oath function. --budget bounds proof search (0 to 200000).\n--dump-obligations prints a proof template without verification. --proof bypasses search and cache reads.\nProofs use a sibling .ocs file. --dump prints the checked linked goals.\nExit: 0 proved or template printed, 1 refuted, 2 unknown or invalid usage.\n"
 
 struct Options {
     file: str
     target: str = ""
     marked: bool = false
     evidence: Option<str> = .None
+    attachment: Option<str> = .None
+    obligations: bool = false
     output: Option<str> = .None
     cache: Option<str> = .None
     budget: u64 = MAX_SEARCH
@@ -35,6 +37,10 @@ fn options(args: Vec<str>) -> Option<Options> {
         }
     }
     let has_budget = false
+    if !opt.marked && opt.evidence is .None && args.len() == i+1 && args[i] == "--dump-obligations" {
+        opt.obligations = true
+        return .Some(move opt)
+    }
     while i < args.len() {
         let flag = args[i]
         i += 1
@@ -45,6 +51,9 @@ fn options(args: Vec<str>) -> Option<Options> {
         if value == "" || value.starts_with("--") { return .None }
         i += 1
         if flag == "--out" && !opt.marked && opt.output is .None { opt.output = .Some(value.clone()) }
+        else if flag == "--proof" && !opt.marked && opt.attachment is .None && value.ends_with(".proof") {
+            opt.attachment = .Some(value.clone())
+        }
         else if flag == "--cache" && opt.cache is .None { opt.cache = .Some(value.clone()) }
         else if flag == "--budget" && !has_budget {
             has_budget = true
@@ -66,7 +75,7 @@ priv fn validate_output(source: str, dest: str) needs { std.sys.Fs } fails { Pro
         fail Problem { why: "refusing to overwrite dependency lockfile: $dest" }
     }
     try {
-        if dest.ends_with(".blood") || std.sys.Fs.resolve(source)? == std.sys.Fs.resolve(dest)? {
+        if dest.ends_with(".blood") || dest.ends_with(".proof") || std.sys.Fs.resolve(source)? == std.sys.Fs.resolve(dest)? {
             fail Problem { why: "refusing to overwrite the input source" }
         }
         if std.sys.Fs.exists(dest)? && !(std.sys.Fs.stat(dest)?.kind is .File) {
@@ -113,7 +122,7 @@ fn run(p: Program, opt: Options, mut report: Report) -> Verdict needs { std.sys.
     if opt.evidence is .Some(path) {
         return check_file(p, opt, path, mut report)?
     }
-    if opt.cache is .Some(dir) {
+    if opt.attachment is .None && opt.cache is .Some(dir) {
         for ext in ["ocp","ocv"] {
             let path = "$dir/${p.key.hex()}.$ext"
             let exists = try { std.sys.Fs.exists(path)? }
@@ -125,7 +134,7 @@ fn run(p: Program, opt: Options, mut report: Report) -> Verdict needs { std.sys.
             return verdict
         }
     }
-    let e = generate(p,opt.budget)?
+    let e = generate(p,opt.budget,opt.attachment)?
     let verdict = replay(p,e)?
     if opt.dump && verdict is .Proved { report.goals = dump(e.spec.view_of())? }
     if opt.cache is .Some(dir) {
@@ -153,6 +162,10 @@ priv fn verify_target(tool: Compiler, mut batch: Checkout, input: Capture, opt: 
             fail Problem { why: "the selected definition is not the @oath function in ${target.file}" }
         }
         report.identify(p)
+        if opt.obligations {
+            report.goals = template(p)?
+            return report
+        }
         let verdict = try { run(p, opt, mut report)? } catch {
             Problem { why, site } => {
                 if site is .Some(at) { report.unknown_at = .Some(locate(p, at)) }
@@ -238,6 +251,10 @@ pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs,
     }
     let reports = verify(opt)
     if reports.len() == 0 { return 2 }
+    if opt.obligations && reports[0].goals != "" {
+        std.sys.Stdio.write_out(reports[0].goals) ?? return 2
+        return 0
+    }
     if opt.json {
         let text = if opt.marked { std.json.encode(reports) } else { std.json.encode(reports[0]) }
         std.sys.Stdio.write_out("$text\n") ?? return 2

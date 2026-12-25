@@ -25,7 +25,7 @@ We are building Blood Oath so humans and coding agents can write fast systems co
 | [`kernel/core/`](kernel/core/) | The 621-line Blood dependent-type proof kernel and certificate checker |
 | [`oath/`](oath/) | Linked BIR bridge, contract reconstruction, counterexample confirmation, and `blood-oath` CLI |
 | [`proof/`](proof/) & [`math/`](math/) | Dependent `.proof` language, elaborator, and pure mathematical library |
-| [`examples/`](examples/) | Linked Blood functions (`midpoint`, `midpoint_u32`, `singleton`, `first`, `naive`) |
+| [`examples/`](examples/) | Linked Blood functions, including two [`remaining` proofs](docs/PROOFS.md#attaching-a-proof-to-a-blood-function) |
 | [`lean/`](lean/README.md) | Independent Lean 4 metatheory, standalone replay executable, and `nanoda` audit |
 | [`docs/`](docs/PROGRESS.md) | Verification report, [benchmarks](docs/BENCHMARKS.md), [BIR bridge](docs/BRIDGE.md), and [proof guide](docs/PROOFS.md) |
 
@@ -164,13 +164,22 @@ The [build script](integration/build.blood) verifies the pinned Blood 0.0.22 sou
 - **[`midpoint`](docs/goals/midpoint.txt) (`u8`) and [`midpoint_u32`](docs/goals/midpoint_u32.txt) (`u32`):** Exact admission (`lo < hi`), safe exclusion, overflow-free intermediate arithmetic, and floor-average correctness across all 2⁶⁴ `u32` pairs.
 - **[`singleton`](docs/goals/singleton.txt):** Single-element ranges where returning `lo` is exact (255 admitted pairs).
 - **[`first`](docs/goals/first.txt):** A [bounded scan loop](examples/first.blood) over a local 8-element Boolean array with a proof of progress, termination, and first-true index.
+- **[`remaining`](examples/remaining.blood):** Under `x + y ≤ 60`, both byte subtractions in `(60 - x) - y` are safe and the result plus `x` and `y` is exactly 60. A [second version](examples/restricted.blood) also requires `x ≥ 5`.
 - **[`naive`](examples/midpoint.blood#L12-L17):** Evaluator-confirmed refutation pinpointing `integer_overflow` on `(2, 254)`.
+
+To write your own proof, start with the obligations for one named function:
+
+```sh
+blood-oath prove examples/remaining.blood demo.remaining --dump-obligations
+```
+
+This prints a `.proof` template with holes. It makes no verification claim. The [attachment guide](docs/PROOFS.md#attaching-a-proof-to-a-blood-function) shows how to fill the holes, pass `--proof FILE.proof` and replay both examples with search disabled. The verifier derives the statements from the [written contract and linked execution](docs/BRIDGE.md#domain-safety-and-result).
 
 ### Pure mathematics (`math/`)
 
 <a id="types-that-depend-on-values"></a>
 
-The same `oath.core` kernel checks a standalone [dependent `.proof` language](docs/PROOFS.md) (not yet connected to executable Blood compilation):
+The same `oath.core` kernel checks standalone [dependent `.proof` modules](docs/PROOFS.md). These results concern the mathematical definitions in the files:
 
 - **Length-indexed vectors ([`foundations.proof`](math/foundations.proof)):** `Vector<T, n>`, `append` returning `Vector<T, n + m>`, rejection of [off-by-one implementations](math/rejected/append_length.proof), and ordered fold laws.
 - **Stable sorting and binary search ([`sorting.proof`](math/sorting.proof), [`search.proof`](math/search.proof)):** Insertion and merge sort over arbitrary finite lists preserving duplicate order, plus lower/upper bounds proved to make at most `ceil(log₂(n + 1))` pivot comparisons.
@@ -230,6 +239,7 @@ If the trusted base holds, you can rely on a `PROVED` result **without reading t
 
 **Current scope and what remains trusted:**
 - **Supported linked fragment:** Pure scalar programs over `()`, `bool`, `u8`–`u64` (up to 64 input bits), branches, acyclic direct calls, guarded arithmetic, unsigned widening, explicit unsigned wrapping add/sub, and [one bounded loop](docs/BRIDGE.md#one-bounded-loop) over an immutable local Boolean array. Recursion, multiplication, signed integers, and general loops return `UNKNOWN`.
+- **Entry contracts:** [Supported clauses](docs/BRIDGE.md#written-clauses) include ordered `requires` and `ensures`, comparisons, Boolean short-circuiting and checked arithmetic. Ordinary calls inside clauses are unsupported. Proof search and witness selection are bounded. A proof can establish exact admission and exclusion even when their counts are unavailable.
 - **Proved relative to Lean:** Calculus metatheory, consistency, soundness of the formalized Lean checker, and kernel-reduced acceptance of ten literal modules.
 - **Tested, not proved:** Agreement between the Blood and Lean checkers (1,256 differential cases), forged-certificate and subject-mutation rejection, and native execution vs. evaluator checks (589,824 exhaustive `u8` midpoint executions + native runs).
 - **Still trusted:** Lean's kernel, the Blood implementation of `oath.core`, certificate decoding, Blood source lowering, contract matching, BIR-to-logic translation, Blood's evaluator/runtime, and LLVM/native codegen. See the complete [trust report](docs/PROGRESS.md#still-trusted).

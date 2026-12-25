@@ -53,3 +53,12 @@ fn reserved(name: str) -> bool {
         _ => false
     }
 }
+
+/// Can a source name be reused as a .proof binder?
+pub fn binder_name(name: str) -> bool {
+    if name.len == 0 || name.len > 64 || !starts_name(name.byte(0)) || reserved(name) { return false }
+    for i in 1..name.len {
+        if !starts_name(name.byte(i)) && !std.text.is_ascii_digit(name.byte(i)) { return false }
+    }
+    true
+}
