@@ -15,8 +15,10 @@ test "published goals permit just the two current subject labels to change" {
 }
 
 test "replay budgets constrain every deterministic cost" {
-    let w = Work { nodes: 8400, fuel: 290000, peak_nodes: 7400, ocs: 8800, ocp: 16200 }
-    for name in ["midpoint","midpoint_u32"] {
+    let mid = Work { nodes: 8400, fuel: 159000, peak_nodes: 3100, ocs: 8800, ocp: 16200 }
+    let first = Work { nodes: 9600, fuel: 177000, peak_nodes: 3800, ocs: 10000, ocp: 18700 }
+    let index = Work { nodes: 30000, fuel: 905000, peak_nodes: 12200, ocs: 28500, ocp: 67700 }
+    for (name,w) in [("midpoint",mid),("midpoint_u32",mid),("first",first),("index",index)] {
         gate(name,w)?
         for i in 0..5 {
             let bad = w
@@ -30,6 +32,6 @@ test "replay budgets constrain every deterministic cost" {
             assert (try gate(name,bad)) is .Err(_)
         }
     }
-    assert (try gate("first",w)) is .Err(_)
-    assert (try gate("unlisted",w)) is .Err(_)
+    assert (try gate("first",index)) is .Err(_)
+    assert (try gate("unlisted",mid)) is .Err(_)
 }

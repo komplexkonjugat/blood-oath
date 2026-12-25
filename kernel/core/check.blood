@@ -31,6 +31,11 @@ fn Kernel.emit(mut k: Kernel, node: Node) -> u32 fails { Refusal } {
 
 fn Kernel.at(k: Kernel, id: u32) -> Node { k.sig.terms.nodes[id.to_u64()] }
 
+/// Drop scratch nodes only. Fuel spent and the high-water mark survive.
+fn Kernel.truncate(mut k: Kernel, frontier: u64) {
+    k.sig.terms.nodes.truncate(frontier)
+}
+
 fn Kernel.load(mut k: Kernel, terms: Terms) -> u32 fails { Refusal } {
     if terms.nodes.len() == 0 { fail Refusal.Malformed }
     if terms.nodes.len() > MAX_SOURCE { fail Refusal.Limit }
@@ -68,7 +73,7 @@ fn Kernel.load(mut k: Kernel, terms: Terms) -> u32 fails { Refusal } {
 fn Kernel.sort(mut k: Kernel, expr: u32, depth: u64) -> u32 fails { Refusal } {
     // Only a universe level escapes this judgment, never an arena index.
     let frontier = k.sig.terms.nodes.len()
-    defer k.sig.terms.nodes.truncate(frontier)
+    defer k.truncate(frontier)
     let ty = k.infer(expr, depth + 1)?
     let wh = k.weak(ty, depth + 1)?
     let .Universe(level) = k.at(wh) else { fail Refusal.ExpectedType }
@@ -76,6 +81,13 @@ fn Kernel.sort(mut k: Kernel, expr: u32, depth: u64) -> u32 fails { Refusal } {
 }
 
 fn Kernel.infer(mut k: Kernel, expr: u32, depth: u64) -> u32 fails { Refusal } {
+    let args: Vec<u32> = []
+    k.synth(expr, depth, mut args, false)?
+}
+
+/// A callee may return a syntactic Pi with its earlier arguments still
+/// pending. All other judgments start with an independent, empty batch.
+priv fn Kernel.synth(mut k: Kernel, expr: u32, depth: u64, mut args: Vec<u32>, more: bool) -> u32 fails { Refusal } {
     k.tick(depth)?
     let term = k.at(expr)
     match term {
@@ -103,16 +115,18 @@ fn Kernel.infer(mut k: Kernel, expr: u32, depth: u64) -> u32 fails { Refusal } {
             }
         }
         .App { callee, argument } => {
-            let ty = k.infer(callee, depth + 1)?
+            let ty = k.synth(callee, depth + 1, mut args, true)?
             let wh = k.weak(ty, depth + 1)?
             let .Pi { domain, body } = k.at(wh) else { fail Refusal.ExpectedFunction }
             // Only the original argument enters the result. Its inferred
             // type and the scratch used to synthesize it are temporary.
             let frontier = k.sig.terms.nodes.len()
+            let expected = k.instantiate(domain, args.view_of(), depth + 1)?
             let actual = k.infer(argument, depth + 1)?
-            k.equal(actual, domain, depth + 1)?
-            k.sig.terms.nodes.truncate(frontier)
-            k.rewrite(body, .Substitute(argument), 0, depth + 1)?
+            k.equal(actual, expected, depth + 1)?
+            k.truncate(frontier)
+            let delay = more && k.at(body) is .Pi { .. }
+            k.bind_argument(body, argument, mut args, delay, depth + 1)?
         }
     }
 }

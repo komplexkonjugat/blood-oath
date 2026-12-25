@@ -1,6 +1,6 @@
 Package {
     name: "oath_math"
-    version: "0.2.2"
+    version: "0.2.3"
     entry: "oath.math.main"
     caps: [.Env, .Fs, .Stdio]
     deps: [Dep { name: "oath_kernel" }, Dep { name: "oath_proof" }]

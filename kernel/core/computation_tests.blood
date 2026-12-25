@@ -143,7 +143,7 @@ test "compound substitution lifts free variables over two binders but not their 
     let inner = k.emit(.Lam { domain: vy, body: z })?
     let outer = k.emit(.Lam { domain: vx, body: inner })?
     let arg = k.emit(.App { callee: s, argument: x })?
-    let result = k.rewrite(outer,.Substitute(arg),0,0)?
+    let result = k.instantiate(outer,[arg],0)?
     let sy = k.emit(.App { callee: s, argument: y })?
     let sz = k.emit(.App { callee: s, argument: z })?
     let a = k.emit(.App { callee: vn, argument: arg })?

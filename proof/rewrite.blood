@@ -74,7 +74,7 @@ fn Elab.rewrite_goal(mut e: Elab, tree: Syntax, at: Position, args: Vec<u64>, go
             _ => fail e.issue(tree.nodes[args[i]].at, "motive",
                 "rewriting would invalidate a dependent type; give an explicit transport", .Some(ty), .None)
         }
-        e.k.sig.terms.nodes.truncate(frontier)
+        e.k.truncate(frontier)
         paths.push(p)
         fibers.push(fiber)
         ty = e.subst(fiber, p.right)?

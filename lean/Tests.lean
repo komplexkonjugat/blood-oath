@@ -136,6 +136,10 @@ private def corpus (r : Runner) (dir : System.FilePath) : IO Unit := do
     let some (⟨E,valid⟩,left) := (checkDecls [] .start m ps).run 2000000
       | throw (IO.userError s!"{name}: prefix check failed")
     let cost := 2000000-left
+    if name == "counter_index" then
+      -- Keep the release regression bound separate from the milestone budget.
+      require "counter_index fuel regression" (cost ≤ 976000)
+      require "counter_index fuel ceiling" (checkModule 1100000 m ps)
     require s!"{name}: exact fuel" (checkModule cost m ps && !checkModule (cost-1) m ps)
     if let some (lean,_) := r.executables then
       for (fuel,code) in [(cost,0),(cost-1,1)] do

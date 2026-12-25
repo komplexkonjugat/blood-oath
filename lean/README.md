@@ -1,6 +1,6 @@
 # Independent certification of `oath.core`
 
-Blood Oath 0.2.2 uses Lean 4.37.1 and its standard library in this
+Blood Oath 0.2.3 uses Lean 4.37.1 and its standard library in this
 standalone project. The
 [toolchain](lean-toolchain) and [CI archive](../.github/workflows/lean.yml)
 are pinned. There are no package dependencies. The ordinary Blood Oath
@@ -50,9 +50,9 @@ uses Blood 0.0.22 to generate the corpus, verifies the archive, compares
 the mathematical pairs to [pinned hashes](../integration/proofs.sha256)
 and checks the compiler-specific `proofs/LINKED.sha256` manifest.
 
-The local 0.2.2 run compared **1,218** pairs, including 13 matching-digest
-forgeries. The audit covered **1,187** declarations in the imported Oath
-modules, with **39** named formal results and **22** additional reports
+The local 0.2.3 run compared **1,256** pairs, including 13 matching-digest
+forgeries. The audit covered **1,254** declarations in the imported Oath
+modules, with **43** named formal results and **22** additional reports
 for kernel replay. The only dependencies reported as axioms were
 `propext`, `Classical.choice` and `Quot.sound` in Lean. The Oath modules
 themselves contain no axiom declaration.
@@ -98,6 +98,30 @@ axiom. [Examples](Oath/Examples.lean) include kernel-computed acceptance,
 opaque unfolding refusal, an unused cyclic edge, a wrong vector index and
 an ill-typed unchosen Boolean branch.
 
+### Simultaneous substitution
+
+The [rewrite algorithm](Oath/Rewrite.lean) keeps a term and its pending
+arguments in `Batch P`. Its erased proof establishes `P` for the term
+after substitution. `pushMany` specifies the mapping from de Bruijn
+indices to terms, newest argument first. `action_replace` proves the
+mapping at cutoff zero, and `action_up` proves its behavior under a
+binder. The executable uses `pick` on this depth-bounded list and
+`rewrite` on the term. It charges each visit, including the lifts of
+open replacements. `Batch.finish` realizes the substitution on the
+shared fuel counter. With no pending arguments it returns immediately.
+
+- In [weak-head reduction](Oath/Weak.lean), `Red.betaMany` uses ordinary
+  β and `inst_up` to justify one more application. Only a visible lambda
+  can be passed back to a callee's caller with arguments pending.
+- In [synthesis](Oath/Infer.lean), `Ty.appMany` uses `Ty.app` after the
+  next domain has been instantiated and the argument checked. A syntactic
+  Π can expose that domain immediately. Other heads require `finish`
+  before reduction. Checks of arguments and eliminator scrutinees start
+  separate traversals and spend fuel from the same run.
+
+Neither lemma adds a reduction or typing rule. Both feed the existing
+`checkModule_sound` derivation and are exported for independent checking.
+
 ## Real proofs by Lean kernel reduction
 
 `KernelReplay.lean` reifies the decoded tables as literals. For each of
@@ -113,7 +137,7 @@ export OATH_PROOFS=/path/to/blood-oath/proofs
 lake env lean -DwarningAsError=true -s 131072 -j 1 -M 8192 KernelReplay.lean
 ```
 
-One reduction of the entire u8 pair exceeded 8 GiB. [Segments](Oath/Segments.lean)
+An earlier unsegmented reduction of the u8 pair exceeded 8 GiB. [Segments](Oath/Segments.lean)
 proves that two consecutive runs compose, with the exact prefix environment
 and remaining fuel. Each `decide +kernel` checks a segment, and a final proof
 requires the bounds for the whole module. This also lets Lean share the
@@ -131,7 +155,7 @@ script. If the corpus changes, examine the change before updating them.
 The Linux release of Lean 4.37.1 includes `leanexport` and the Rust
 checker [nanoda](https://github.com/ammkrn/nanoda_lib) 0.4.31. CI pins
 both binaries by SHA-256 inside the pinned toolchain. `--external` runs
-[External.lean](External.lean) after a clean build. It exports the 39
+[External.lean](External.lean) after a clean build. It exports the 43
 theorems named in `Audit.lean` and, with a proof directory, the 22 from
 `KernelReplay.lean`. The export includes their types, proof bodies and
 transitive dependencies, including those from Lean's library. The checker
@@ -140,7 +164,7 @@ does not start with the project's imported environment.
 The driver requires nanoda to find every named theorem. It first removes
 `Classical.choice` from the allowlist and checks for rejection, then permits
 exactly the three axioms above and requires successful checking. The full
-run checked 3,764 declarations; without the corpus, 3,619. This cross-check
+run checked 3,798 declarations; without the corpus, 3,653. This cross-check
 still depends on the exporter identifying the right terms and on the
 checking binaries. It adds no dependencies to the standalone replayer.
 
@@ -154,7 +178,7 @@ changing a rule.
 | --- | --- | --- |
 | [terms](../kernel/core/terms.blood), [signature](../kernel/core/signature.blood) | [Syntax](Oath/Syntax.lean), [Module](Oath/Module.lean) | Tags in wire order, `True`/`False` called `yes`/`no` in Lean. Motives for Nat, Vector and based Id target `U 0`; Bool and List have separate `U 0` and `U 1` constants. `Second` depends on `First`. |
 | [load and infer](../kernel/core/check.blood) | [Module](Oath/Module.lean), [Infer](Oath/Infer.lean) | Every child precedes its parent, including in unused nodes. Synthesize only from the last node. Reverse local lookup and lift by `index + 1`; check both sorts for Π, use their maximum. Check a λ's domain and infer its body. Expose a Π before comparing the argument. |
-| [rewrite](../kernel/core/convert.blood) | [Rewrite](Oath/Rewrite.lean) | Keep the cutoff in a domain, increment it in the body. Lift the replacement under crossed binders, decrement higher indices. Absolute globals never shift. |
+| [rewrite](../kernel/core/convert.blood) | [Rewrite](Oath/Rewrite.lean) | Blood stores arguments in application order, Lean in reverse order. Protect locals, lift each selected replacement under crossed binders and lower outer indices by the batch length. Absolute globals never shift. |
 | [weak and reduce](../kernel/core/convert.blood) | [Weak](Oath/Weak.lean), [Reduction](Oath/Reduction.lean) | β and transparent δ, then constructor computation at exact arity. Use the `Cons` predecessor and tail, leave the eliminator's parameter intact, preserve the motive level. Constructor parameters ignored in computation are constrained during typing. |
 | [identical and equal](../kernel/core/convert.blood) | [Equal](Oath/Equal.lean) | Compare syntax, try common-callee congruence, fall back on head reduction after a mismatch. Exhaustion aborts even a speculative comparison. Neither function nor pair η is available. |
 | [module](../kernel/core/module.blood), [certificate](../kernel/core/certificate.blood) | [Module](Oath/Module.lean), [Frame](Oath/Frame.lean) | Aggregate budget includes statements, definitions and evidence. The proof stream is ordered. Expose a slot only after checking type formation and inhabitance in the preceding prefix. |
@@ -172,7 +196,9 @@ of the reader. Both CLIs get the same files, including damaged checksums and
 freshly reframed mutations. The harness checks exit code, verdict and refusal
 stage, then requires byte-for-byte round trips for every decoded pair.
 The [suite](Tests.lean) checks exact Lean fuel and one less for each genuine
-pair, including `index`. The three `counter_*` modules contain valid
+pair, including `index`. For `counter_index` it also requires acceptance
+at 1,100,000 ticks and limits measured cost to 976,000. The three
+`counter_*` modules contain valid
 refutations. For each of the 13 mistaken claims the suite cites the earlier
 observation as its proposed proof, recomputes both digests, requires a
 conversion mismatch with fuel left, and checks rejection by both CLIs.
@@ -181,6 +207,7 @@ conversion mismatch with fuel left, and checks rejection by both CLIs.
 | --- | --- |
 | `adversarial_tests` | `rawTests`: both Π maxima, Σ and Id formation, Boolean and list branches at both levels, based J, large Nat/Vec motives, sharing across domains and depths, all seven invalid edges plus index 128 in all three table roles. |
 | `computation_tests` | [Computation](Checks/Computation.lean): predecessor and recursive result, head/tail/recursive list fields, vector step indices and seventh application, large eliminations, projections and substitution across two dependent binders. |
+| `spine_tests` | [Computation](Checks/Computation.lean): open arguments at arities 1, 2, 6, 7, 8, 12, 16 and 17, lifting and cutoff, partial and extra applications, dependent arguments, intervening computation, opacity and exact fuel. A discarded `walk(capacity(16))` stays unevaluated but must type-check. |
 | `conversion_tests` | [Conversion](Checks/Conversion.lean): the same 128 generated pairs at seed 27483. Check the digest of all 1,833 draws, infer both types, compare optimized and uncached descent, then replay each as a closed equality. There are 65 matches and 63 mismatches. |
 | `framing_tests` | [Framing](Checks/Framing.lean): minimal encodings, overlong fields, truncations, malformed tags, checksums, all 256 byte values in both identifier positions, UTF-8, duplicates, maximum length and full transparent prefix with β/δ. |
 | `module_tests` | Ordered witnesses, transparent and opaque aliases, equivalent but changed goals, proof count, 512 declarations, mixed prefix with exactly 32,762 proof nodes and one more. |
@@ -194,12 +221,14 @@ The linked pairs carry new program identities in their `entry_` and
 `live_` labels. The same kernel reduction scripts check the new tables.
 
 The two midpoint modules each have 128 declarations with 83 proofs.
-Their measured Lean costs are 281,091 and 285,939 ticks respectively.
-The scan has 150 declarations, 95 proofs and costs 318,564 ticks. The
-282-declaration `index` (169 proofs, 1,825,012 ticks) is checked by the
-standalone executable and the differential tests. It is outside the ten
-literal kernel reductions. See [measurements](../docs/BENCHMARKS.md)
-for the distinct Blood costs.
+Their measured Lean costs are 159,716 and 162,836 ticks respectively.
+The scan has 150 declarations, 95 proofs and costs 180,806 ticks.
+`index` (282 declarations, 169 proofs, 895,940 ticks) and `counter_index`
+(289 declarations, 171 proofs, 928,867 ticks) are checked by the standalone
+executable and differential tests. Both are outside the ten literal kernel
+reductions. See [measurements](../docs/BENCHMARKS.md) for Blood costs
+and the [optional circuit tests](../prover/README.md#measured-limits)
+for examples where the checkers exhaust fuel at different sizes.
 
 ## Boundary
 

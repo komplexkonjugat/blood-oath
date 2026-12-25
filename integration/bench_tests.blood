@@ -11,31 +11,38 @@ test "a regression threshold accepts the exact bound and refuses missing or exce
     }
 }
 
-test "index thresholds catch fuel and live node regressions even when replay agrees" {
-    let b = for budget in workloads() {
-        if budget.name == "index" { break budget.clone() }
-    } else { assert false; return }
-    let laws = std.json.encode(b.laws)
-    for (nodes, fuel, peak, replay, expected) in [
-        (28595u64,1801226u64,27062u64,27062u64,""),
-        (30001,1801226,27062,27062,"module_nodes"),
-        (28595,1890001,27062,27062,"check_fuel"),
-        (28595,1801226,28401,28401,"check_peak_nodes"),
-        (28595,1801226,27062,27063,"disagree on peak_nodes")
+test "index thresholds catch elaboration and checking regressions even when replay agrees" {
+    for (name,nodes,elab,fuel,peak) in [
+        ("index",30000u64,765000u64,905000u64,12200u64),
+        ("counter_index",30500,800000,940000,16000)
     ] {
-        let report = std.json.Value.parse("{
-            \"verdict\":\"CHECKED\", \"axioms\":[], \"theorems\":$laws,
-            \"statements_bytes\":27160, \"certificate_bytes\":64474,
-            \"benchmark\":{
-                \"module_nodes\":$nodes, \"check_fuel\":$fuel, \"replay_fuel\":$fuel,
-                \"elaborate_fuel\":1469164, \"elaborate_peak_nodes\":31043,
-                \"check_peak_nodes\":$peak, \"replay_peak_nodes\":$replay
+        let b = for budget in workloads() {
+            if budget.name == name { break budget.clone() }
+        } else { assert false; return }
+        let laws = std.json.encode(b.laws)
+        for expected in ["","module_nodes","elaborate_fuel","elaborate_peak_nodes",
+                         "check_fuel","check_peak_nodes","disagree on fuel","disagree on peak_nodes"] {
+            let size = nodes + if expected == "module_nodes" { 1 } else { 0 }
+            let ef = elab + if expected == "elaborate_fuel" { 1 } else { 0 }
+            let ep = if expected == "elaborate_peak_nodes" { 16651u64 } else { 16650u64 }
+            let cf = fuel + if expected == "check_fuel" { 1 } else { 0 }
+            let cp = peak + if expected == "check_peak_nodes" { 1 } else { 0 }
+            let rf = cf - if expected == "disagree on fuel" { 1 } else { 0 }
+            let rp = cp - if expected == "disagree on peak_nodes" { 1 } else { 0 }
+            let report = std.json.Value.parse("{
+                \"verdict\":\"CHECKED\", \"axioms\":[], \"theorems\":$laws,
+                \"statements_bytes\":${b.statements}, \"certificate_bytes\":${b.evidence},
+                \"benchmark\":{
+                    \"module_nodes\":$size, \"check_fuel\":$cf, \"replay_fuel\":$rf,
+                    \"elaborate_fuel\":$ef, \"elaborate_peak_nodes\":$ep,
+                    \"check_peak_nodes\":$cp, \"replay_peak_nodes\":$rp
+                }
+            }")?
+            let error = try { validate(b,report)?; "" } catch {
+                Problem { why } => why
+                _ => ?
             }
-        }")?
-        let error = try { validate(b,report)?; "" } catch {
-            Problem { why } => why
-            _ => ?
+            if expected == "" { assert error == "" } else { assert error.contains(expected) }
         }
-        if expected == "" { assert error == "" } else { assert error.contains(expected) }
     }
 }

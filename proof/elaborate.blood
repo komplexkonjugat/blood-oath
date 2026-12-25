@@ -95,11 +95,16 @@ priv fn Elab.apply(mut e: Elab, tree: Syntax, callee: u64, args: Vec<u64>, goal:
         }
     }
     let f = e.lower(tree, callee, .None)?
-    for id in args {
+    let pending: Vec<u32> = []
+    for i in 0..args.len() {
+        let id = args[i]
         let pi = e.function(tree.nodes[id].at, f.ty)?
-        let x = e.lower(tree, id, .Some(pi.domain))?
+        let domain = e.k.instantiate(pi.domain, pending.view_of(), 0)?
+        let x = e.lower(tree, id, .Some(domain))?
         let term = e.call(f.term, x.term)?
-        f = Typed { term, ty: e.subst(pi.body, x.term)? }
+        let delay = i + 1 < args.len() && e.k.at(pi.body) is .Pi { .. }
+        let ty = e.k.bind_argument(pi.body, x.term, mut pending, delay, 0)?
+        f = Typed { term, ty }
     }
     f
 }
@@ -153,7 +158,7 @@ fn Elab.lower(mut e: Elab, tree: Syntax, id: u64, goal: Option<u32>) -> Typed fa
             let frontier = e.k.sig.terms.nodes.len()
             let actual = e.k.infer(v.term, 0)?
             e.convert(name.at, actual, v.ty)?
-            e.k.sig.terms.nodes.truncate(frontier)
+            e.k.truncate(frontier)
             let n = e.aliases.len()
             defer e.aliases.truncate(n)
             let alias = Typed { term: v.term, ty: ty ?? v.ty }

@@ -1,5 +1,5 @@
 name = "oath"
-version = "0.2.2"
+version = "0.2.3"
 leanOptions = { warningAsError = true }
 defaultTargets = ["Oath", "Oath.Examples", "oath-replay"]
 

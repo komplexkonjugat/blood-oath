@@ -73,7 +73,7 @@ priv fn Kernel.declare(mut k: Kernel, statement: Terms, body: Terms, transparent
     k.equal(actual, ty, 0)?
     // Drop conversion scratch space and opaque proof bodies. Neither can
     // occur in an earlier node. Only now is this slot visible to the next.
-    k.sig.terms.nodes.truncate(if transparent { end_body } else { end_type })
+    k.truncate(if transparent { end_body } else { end_type })
     k.globals.push(Binding { ty, value: if transparent { .Some(term) } else { .None } })
 }
 

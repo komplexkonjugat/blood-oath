@@ -1,6 +1,6 @@
 # Blood Oath design
 
-[Blood Oath](README.md) 0.2.2 checks both mathematical `.proof` specifications and contracts derived from linked Blood programs with `oath.core`. This document distinguishes the [current implementation](docs/PROGRESS.md) from the long-term design for dependent types in Blood programs and verified compilation.
+[Blood Oath](README.md) 0.2.3 checks both mathematical `.proof` specifications and contracts derived from linked Blood programs with `oath.core`. This document distinguishes the [current implementation](docs/PROGRESS.md) from the long-term design for dependent types in Blood programs and verified compilation.
 
 | Commands | Consumer supplies | Current guarantee |
 |---|---|---|
@@ -94,6 +94,28 @@ under different binders can have different types. The kernel checks each
 use in context. Conversion reduces weak heads and descends as required.
 Deterministic work limits can refuse a valid proof. A failed check is
 insufficient evidence for a claim or its negation.
+
+### Scaling proof checking
+
+In 0.2.3 the checker collects consecutive arguments to a function and
+[substitutes them together](kernel/RULES.md#simultaneous-substitution).
+For example, checking `f(A,x,p)` still checks `A`, then `x` at the
+domain determined by `A`, then `p` at the domain determined by `A,x`.
+Only the traversal of the remaining result type is delayed. During
+conversion the same operation contracts consecutive lambdas. The
+[elaborator](proof/elaborate.blood) uses its own fuel and arena; its
+display of goals reduces lambdas while keeping global names readable.
+No context, substitution or conversion result survives into replay.
+
+The next scaling problem is the [aggregate node limit](docs/BENCHMARKS.md#failure-boundaries).
+Today each exported module includes the entire import closure. A future
+milestone could split the closure into checked modules. The consumer would
+still select the claims and dependencies, and each replay would check the
+whole required closure from the fixed signature. A supplied prefix or a
+digest alone cannot establish that its proofs are valid. Factoring repeated
+Boolean proof terms in the optional producer is another separate experiment.
+
+### Universe levels
 
 The library uses two explicit larger eliminators, `BoolElim1` and
 `ListElim1`, to construct small types and prove properties that quantify

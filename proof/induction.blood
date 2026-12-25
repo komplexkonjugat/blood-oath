@@ -51,7 +51,7 @@ priv fn Elab.branches(mut e: Elab, tree: Syntax, at: Position, b: Branches, rec:
         _ => fail e.issue(at, "motive", "ill-typed induction motive; generalize dependent assumptions in the result type", .None, .None)
     }
     e.convert(at, actual, family.domain)?
-    e.k.sig.terms.nodes.truncate(frontier)
+    e.k.truncate(frontier)
     let with_family = e.instantiate(at, rec, motive)?
     let base_pi = e.function(at, with_family.ty)?
     let base_ty = e.beta(base_pi.domain, 0)?
