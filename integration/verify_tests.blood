@@ -8,8 +8,8 @@ test "verification requires clean lint and actual uncached tests" {
     assert summary("vm",row.replace("104","103")) is .None
     assert summary("native",row) is .None
     assert summary("native",row.replace("vm","native")) is .None
-    assert summary("native",row.replace("vm","native").replace("104","240")) is .None
-    assert summary("native",row.replace("vm","native").replace("104","241")) is .Some
+    assert summary("native",row.replace("vm","native").replace("104","242")) is .None
+    assert summary("native",row.replace("vm","native").replace("104","243")) is .Some
     for key in ["failed","cached","skipped","refused","omitted"] {
         assert summary("vm",row.replace("\"$key\":0","\"$key\":1")) is .None
     }
