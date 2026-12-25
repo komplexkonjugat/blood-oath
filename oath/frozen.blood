@@ -191,19 +191,24 @@ fn frozen_roots(a: Approved, t: Trace, key: str) -> Roots fails { Problem } {
 /// must therefore begin with the exact prefix used to build the statements.
 /// All root globals point into that prefix. No producer-chosen offset is
 /// used here, even when private modules have different dependency orders.
-fn require_roots(a: Approved, roots: Roots, graph: Vec<oath.core.Segment>) fails { Problem } {
+fn require_roots_at(a: Approved, roots: Roots, graph: Vec<oath.core.Segment>, index: u64) fails { Problem } {
     let n = a.prefix.len()
     let bad = Problem { why: "graph differs from the consumer's specification or reconstructed goals" }
-    if graph.len() <= n { fail bad }
+    if index < n || index >= graph.len() { fail bad }
     for i in 0..n {
         if graph[i].deps != a.prefix[i].deps || graph[i].spec != a.prefix[i].spec { fail bad }
     }
-    let root = graph[graph.len()-1]
+    let root = graph[index]
     if root.deps.get_cloned(0) != .Some(n-1) || root.spec != roots.spec { fail bad }
     if a.loops is .Some(extra) {
-        if graph.len() <= n+1 || root.deps.get_cloned(1) != .Some(n) ||
+        if index <= n || root.deps.get_cloned(1) != .Some(n) ||
            graph[n].deps != extra.deps || graph[n].spec != extra.spec { fail bad }
     }
+}
+
+fn require_roots(a: Approved, roots: Roots, graph: Vec<oath.core.Segment>) fails { Problem } {
+    if graph.len() == 0 { fail Problem { why: "missing implementation graph" } }
+    require_roots_at(a,roots,graph,graph.len()-1)?
 }
 
 /// Resolve source roles only in the final module. Retain the consumer's

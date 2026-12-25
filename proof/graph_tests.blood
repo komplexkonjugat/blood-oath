@@ -138,3 +138,31 @@ test "graph resource limits are applied before reading local tables" {
     assert (try oath.core.decode_module(s.view_of(),1,0)) is .Err(_)
     assert (try oath.core.decode_proofs(m.spec,p.view_of(),0)) is .Err(_)
 }
+
+test "composition shares by dependency identity and preserves nonmonotone local slots" {
+    let common = nat_segment("base")
+    let n = nat_segment("private",[0])
+    let b = nat_segment("private",[0])
+    b.spec.entries[0].statement.nodes[0] = .Const(.Bool)
+    b.proofs[0].nodes[0] = .Const(.True)
+    let l = nat_segment("root",[1,2])
+    l.proofs[0].nodes[0] = .Global(1)
+    let r = l.clone()
+    r.proofs[0].nodes[0] = .Global(2)
+    let left: Vec<oath.core.Segment> = [common.clone(),n.clone(),b.clone(),l]
+    let right: Vec<oath.core.Segment> = [common.clone(),b,n,r]
+    let (graph,i,j) = compose([common.clone()],left,right)?
+    assert (i,j) == (3,4) && graph[j].deps == [2u64,1] && graph[j].proofs == right[3].proofs
+    graph.push(nat_segment("both",[0,i,j]))
+    let encoded = encode_graph(graph)?
+    assert replay_graph(encoded.statements.view_of(),encoded.evidence.view_of())?.declarations == 6
+    let (same,x,y) = compose([common.clone()],left,left)?
+    assert x == y && same.len() == left.len()
+    // Both witnesses are valid but name the same module. Silently
+    // selecting just one of them would hide an evidence conflict.
+    right[0].proofs[0].nodes = [.Const(.Succ),.Const(.Zero),.App { callee: 0, argument: 1 }]
+    let _ = oath.core.check_graph(right)?
+    assert (try compose([common.clone()],left,right)) is .Err(oath.core.BadFrame { why: "conflicting shared module or proof" })
+    right[0].deps = [0]
+    assert (try compose([common],left,right)) is .Err
+}

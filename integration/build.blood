@@ -148,7 +148,7 @@ priv fn proof_sums(root: str, names: [str], dag: bool = false) -> str needs { st
 priv fn linked_sums(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let contract = proof_sums(root,LINKED)?
     let attached = proof_sums(root,["remaining","countdown"])?
-    let frozen = proof_sums(root,["double","repeated"],true)?
+    let frozen = proof_sums(root,["double","repeated","equiv"],true)?
     let sums = "$contract$attached$frozen"
     for name in ["remaining","double","midpoint_u32","countdown","repeated"] {
         let path = "proofs/$name.bir"
@@ -185,6 +185,17 @@ fn frozen_report(root: str, name: str, replay: bool) -> str needs { std.sys.Fs, 
         ["prove",src,"demo.$name","--proof","examples/frozen/$name.proof","--budget","0","--out",path,"--emit-bir"]
     }
     args.append_move(["--frozen","examples/frozen/$name.oath","--expect-claim",DOUBLE_CLAIM,"--json"])
+    checked(bundled_command(root,move args)?)?
+}
+
+fn equiv_report(root: str, replay: bool) -> str needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
+    let args: Vec<str> = ["equiv","examples/frozen/repeated.blood","demo.repeated","examples/frozen/double.blood","demo.double",
+                          "--frozen","examples/frozen/repeated.oath","--right-frozen","examples/frozen/double.oath",
+                          "--expect-claim",DOUBLE_CLAIM,"--json"]
+    if replay { args.append_move(["--replay","proofs/equiv.ogp"]) } else {
+        args.append_move(["--left-proof","proofs/repeated.ogp","--right-proof","proofs/double.ogp",
+                          "--out","proofs/equiv.ogp","--budget","0"])
+    }
     checked(bundled_command(root,move args)?)?
 }
 
@@ -280,6 +291,7 @@ fn bundle(stage: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error
     for name in ["double","repeated"] {
         std.sys.Fs.write_atomic("$root/$name.json",frozen_report(root,name,false)?)?
     }
+    std.sys.Fs.write_atomic("$root/equiv.json",equiv_report(root,false)?)?
     for name in ["remaining","countdown"] {
         std.sys.Fs.write_atomic("$root/$name.json",contract_report(root,name,false)?)?
     }
@@ -297,10 +309,14 @@ fn bundle(stage: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error
     if linked_sums(unpacked)? != linked || !std.bytes.eq(sums.view_of(),linked) {
         fail Error { message: "unpacked linked proof files differ from original" }
     }
-    for t in ["double","repeated","remaining","countdown"] {
+    for t in ["double","repeated","equiv","remaining","countdown"] {
         let report = std.sys.Fs.read_regular_bounded("$root/$t.json",65536)?
         let archived = std.sys.Fs.read_regular_bounded("$unpacked/$t.json",65536)?
-        let again = if t == "double" || t == "repeated" { frozen_report(unpacked,t,true)? } else { contract_report(unpacked,t,true)? }
+        let again = match t {
+            "double" | "repeated" => frozen_report(unpacked,t,true)?
+            "equiv" => equiv_report(unpacked,true)?
+            _ => contract_report(unpacked,t,true)?
+        }
         if !std.bytes.eq(archived.view_of(),report.view_of()) || !std.bytes.eq(report.view_of(),again) {
             fail Error { message: "the unpacked verifier disagrees with the $t proof report" }
         }

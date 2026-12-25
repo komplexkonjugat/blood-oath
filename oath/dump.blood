@@ -92,7 +92,7 @@ priv fn Display.show(mut out: Display, m: oath.core.Module, g: oath.core.Terms, 
             args.reverse()
             let inner = "$pad  "
             for i in 0..args.len() {
-                let split = ((name == "branch" || name == "machine.branch") && i > 0) ||
+                let split = name == "loops.EqualRuns" || ((name == "branch" || name == "machine.branch") && i > 0) ||
                     ((name == "guard" || name == "machine.guard") && i == 1) ||
                     ((name == "Correct" || name == "Admitted" || name == "machine.Admitted" ||
                       name == "machine.OnDomain" || name == "Exact" || name == "Live" ||
@@ -215,18 +215,35 @@ fn template(p: Program) -> str needs { std.sys.Fs } fails { Problem } {
     text
 }
 
-/// Stable roles, with all imported references qualified. Re-elaborate the
-/// printed signatures in a goal-only module after the same spec prefix.
-/// The holes are skipped here and rejected on an actual proof submission.
-fn frozen_template(p: Program, a: Approved, roots: Roots) -> str fails { Problem } {
-    let g = a.tree()
+priv fn graph_labels(g: Tree, ext: u64) -> oath.core.Module {
     let m = oath.core.Module {}
-    let ext = if a.loops is .Some(part) { part.spec.entries.len() } else { 0u64 }
     for i in 0..g.names.len() {
         let name = g.names[i]
         let label = if i >= g.names.len()-ext { "loops.$name" } else { name.clone() }
         m.entries.push(oath.core.Declaration { name: label, statement: oath.core.Terms {} })
     }
+    m
+}
+
+fn dump_equation(e: Equation, p: Program) -> str fails { Problem } {
+    let m = graph_labels(e.tree,LOOPS_SIZE-MACHINE_SIZE)
+    let out = Display { linked_graph: true }
+    for param in p.sources[0].params { out.bind(e.tree,param) }
+    out.bind(e.tree,"h")
+    out.loop_names(e.tree)
+    let d = e.spec.entries[0]
+    let ty = d.statement
+    let body = out.show(m,ty,(ty.nodes.len()-1).to_u32(),0,"  ")?
+    "${d.name}:\n  $body\n"
+}
+
+/// Stable roles, with all imported references qualified. Re-elaborate the
+/// printed signatures in a goal-only module after the same spec prefix.
+/// The holes are skipped here and rejected on an actual proof submission.
+fn frozen_template(p: Program, a: Approved, roots: Roots) -> str fails { Problem } {
+    let g = a.tree()
+    let ext = if a.loops is .Some(part) { part.spec.entries.len() } else { 0u64 }
+    let m = graph_labels(g,ext)
     let out = Display { linked_graph: true }
     let header = "import spec\n"
     let deps: Vec<u64> = [a.prefix.len()-1]

@@ -1,0 +1,234 @@
+namespace oath
+
+fn comparison_options() -> EquivOptions {
+    EquivOptions {
+        left: Candidate { file: "examples/frozen/repeated.blood", target: "demo.repeated",
+                          manifest: REPEATED_PATH, proof: "examples/frozen/repeated.proof" },
+        right: Candidate { file: "examples/frozen/double.blood", target: "demo.double",
+                           manifest: DOUBLE_PATH, proof: "examples/frozen/double.proof" },
+        expected: DOUBLE_CLAIM, dump: true
+    }
+}
+
+fn compared(p: Program, q: Program, opt: EquivOptions) -> EquivReport needs { std.sys.Fs } fails { Problem } {
+    let report = equiv_report(opt)
+    run_equiv(p,q,opt,mut report)?
+    report
+}
+
+test "equiv selects two independent checkouts and exactly one evidence route" {
+    let head: Vec<str> = ["equiv","a","a.f","b","b.g","--frozen","a.oath","--expect-claim",DOUBLE_CLAIM]
+    let args = head.clone()
+    args.append_move(["--left-proof","f.proof","--right-proof","g.ogp","--right-frozen","b.oath","--budget","0"])
+    let .Some(s) = equiv_options(args) else { assert false; return }
+    assert s.left.manifest == "a.oath" && s.right.manifest == "b.oath"
+    assert s.left.proof == "f.proof" && s.right.proof == "g.ogp" && s.expected == DOUBLE_CLAIM
+    let bad: Vec<Vec<str>> = [
+        ["--left-proof","a.proof"],["--right-proof","b.ogp"],["--replay","a.ogp","--out","b.ogp"],
+        ["--replay","a.ogp","--cache","c"],["--replay","a.ogp","--left-proof","f.proof","--right-proof","g.proof"],
+        ["--replay","a.ocv"],["--budget","200001"],["--expect-claim","other"],["--frozen","b.oath"],
+        ["--out","a.ocs"],["--proof","x.proof"],["--dump","--dump"],["--json","--json"],["--loop","i"]
+    ]
+    for flags in bad {
+        let invalid = head.clone()
+        invalid.append_move(flags.clone())
+        assert equiv_options(invalid) is .None
+    }
+}
+
+test "equiv shares the spec, lifts either scalar and uses independent admission and visit witnesses" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-equiv")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let opt = comparison_options()
+    let p = compile(std.sys.Fs.read_text(opt.left.file)?,opt.left.target)?
+    let q = compile(std.sys.Fs.read_text(opt.right.file)?,opt.right.target)?
+    opt.output = "$dir/pair.ogp"
+    let r = compared(p,q,opt)?
+    assert r.verdict == "PROVED" && !r.cached && r.left.witness == [3u64] && r.right.witness == [5u64]
+    assert r.subject != binding(r.claim,r.left.implementation) && r.subject != binding(r.claim,r.right.implementation)
+    assert r.goals.contains("machine.Holds(spec.D(x))") && r.goals.contains("loops.EqualRuns(")
+    assert r.goals.contains("loops.visits(") && r.goals.contains("machine.returned(machine.add(x,x))")
+    let graph = read_artifact(r.evidence)?.decode()?
+    assert graph.len() == 8 && graph[7].deps == [1u64,2,5,6]
+    assert graph[5].deps == [1u64,2,4] && graph[6].deps == [1u64,3]
+    let sig = graph[7].spec.entries[0]
+    assert sig.name.len == 58 && sig.name.starts_with("equiv_") && sig.definition is .None
+    let cost = checked_graph(graph)?
+    assert (cost.declarations,cost.nodes,cost.fuel,cost.peak_nodes) == (239,17409,379502,5830)
+    assert oath.core.check_graph(graph,cost.fuel)? == cost
+    assert (try oath.core.check_graph(graph,cost.fuel-1)) is .Err
+    // Composition of the standalone pairs must reproduce every byte.
+    let a = repeated_options()
+    let b = double_options()
+    a.output = .Some("$dir/left.ogp")
+    b.output = .Some("$dir/right.ogp")
+    let l = frozen_report(p,a)?
+    let s = frozen_report(q,b)?
+    assert l.implementation == r.left.implementation && s.implementation == r.right.implementation
+    opt.left.proof = l.evidence.clone()
+    opt.right.proof = s.evidence.clone()
+    opt.output = ""
+    assert compared(p,q,opt)?.evidence_id == r.evidence_id
+    let rev = opt.clone()
+    rev.left = opt.right.clone()
+    rev.right = opt.left.clone()
+    let backwards = compared(q,p,rev)?
+    assert backwards.subject != r.subject && backwards.evidence_id != r.evidence_id
+    rev.left.proof = ""
+    rev.right.proof = ""
+    rev.replay = r.evidence.clone()
+    assert (try compared(q,p,rev)) is .Err
+    // Identical roots need only one import. Check both constant and
+    // non-constant families, including sharing of the whole loop closure.
+    let scalar = opt.clone()
+    scalar.left = opt.right.clone()
+    assert compared(q,q,scalar)?.graph is .Some(GraphStatistics { modules: 6 })
+    let loops = opt.clone()
+    loops.right = opt.left.clone()
+    assert compared(p,p,loops)?.graph is .Some(GraphStatistics { modules: 7 })
+}
+
+test "equiv replay refuses rebound code, wrong statements and damaged proofs with repaired frame identities" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-equiv-replay")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let opt = comparison_options()
+    let p = compile(std.sys.Fs.read_text(opt.left.file)?,opt.left.target)?
+    let q = compile(std.sys.Fs.read_text(opt.right.file)?,opt.right.target)?
+    opt.cache = dir.clone()
+    let first = compared(p,q,opt)?
+    let original = read_artifact(first.evidence)?.decode()?
+    p.base = "$dir/no-producer-1"
+    q.base = "$dir/no-producer-2"
+    opt.left.proof = ""
+    opt.right.proof = ""
+    let cold = opt.clone()
+    cold.cache = ""
+    cold.replay = first.evidence.clone()
+    assert compared(p,q,cold)?.evidence_id == first.evidence_id && compared(p,q,opt)?.cached
+    for (segment,index) in [(0u64,0u64),(2,6),(3,2),(4,2),(5,0),(5,1),(6,0),(6,1),(7,0)] {
+        let bad = original.clone()
+        bad[segment].proofs[index] = oath.core.Terms { nodes: [.Const(.Zero)] }
+        let artifact = Artifact { frames: oath.proof.encode_graph(bad)? }
+        artifact.store(opt.left.file,REPEATED_PATH,first.evidence)?
+        for request in [cold.clone(),opt.clone()] {
+            let .Err(error) = try compared(p,q,request) else { assert false; return }
+            assert error.why.contains("core rejected graph declaration")
+        }
+    }
+    for segment in [5u64,6,7] {
+        // Live and the final conclusion can each be replaced by a valid
+        // proof of Nat with the right label. Only linked replay refuses it.
+        let bad = original.clone()
+        let index = if segment == 7 { 0u64 } else { 1u64 }
+        bad[segment].spec.entries[index].statement = oath.core.Terms { nodes: [.Const(.Nat)] }
+        bad[segment].proofs[index] = oath.core.Terms { nodes: [.Const(.Zero)] }
+        let _ = checked_graph(bad)?
+        let artifact = Artifact { frames: oath.proof.encode_graph(bad)? }
+        artifact.store(opt.left.file,REPEATED_PATH,first.evidence)?
+        for request in [cold.clone(),opt.clone()] { assert (try compared(p,q,request)) is .Err }
+    }
+    // Transitive reachability preserves the DFS scopes even when one
+    // direct import is dropped. Core accepts each graph, but the consumer
+    // requires an explicit shared prefix and the exact ordered roots.
+    let changes: Vec<(u64,Vec<u64>)> = [(7,[1,5,6]),(7,[5,6]),(7,[1,2,3,5,6]),(5,[1,4]),(6,[3])]
+    for (segment,deps) in changes {
+        let bad = original.clone()
+        bad[segment].deps = deps.clone()
+        let _ = checked_graph(bad)?
+        let artifact = Artifact { frames: oath.proof.encode_graph(bad)? }
+        artifact.store(opt.left.file,REPEATED_PATH,first.evidence)?
+        for request in [cold.clone(),opt.clone()] { assert (try compared(p,q,request)) is .Err }
+    }
+    // Relabel the old, still well-typed graph for a different loop,
+    // including the full ordered digest in the equality label.
+    let other = changed_increment(p)?
+    let key = binding(first.claim,implementation(other))
+    let pair = equiv_key(first.claim,implementation(other),implementation(q))
+    let bad = original.clone()
+    bad[5].spec.entries[0].name = "entry_${key[0..32]}"
+    bad[5].spec.entries[1].name = "live_${key[32..64]}"
+    bad[7].spec.entries[0].name = "equiv_${std.enc.base32_str(pair,.StandardNoPad)}"
+    let _ = checked_graph(bad)?
+    let forged = Artifact { frames: oath.proof.encode_graph(bad)? }
+    cold.replay = "$dir/${std.enc.hex_str(pair)}.ogp"
+    forged.store(opt.left.file,REPEATED_PATH,cold.replay)?
+    for request in [cold,opt] { assert (try compared(other,q,request)) is .Err }
+}
+
+test "equiv separates private files by content and rejects conflicting witnesses for the same module" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-equiv-private")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let opt = comparison_options()
+    let p = compile(std.sys.Fs.read_text(opt.left.file)?,opt.left.target)?
+    let q = compile(std.sys.Fs.read_text(opt.right.file)?,opt.right.target)?
+    let first = compared(p,q,opt)?
+    for (name,file) in [("a","repeated"),("b","double")] {
+        std.sys.Fs.make_dir_all("$dir/$name")?
+        let root = std.sys.Fs.read_text("examples/frozen/$file.proof")?
+        let anchor = if name == "a" { "import induction" } else { "import bounds" }
+        std.sys.Fs.write_atomic("$dir/$name/goal.proof",root.replace(anchor,"$anchor\nimport extra"))?
+        for dep in ["bounds","induction"] {
+            std.sys.Fs.write_atomic("$dir/$name/$dep.proof",std.sys.Fs.read_text("examples/frozen/$dep.proof")?)?
+        }
+    }
+    opt.left.proof = "$dir/a/goal.proof"
+    opt.right.proof = "$dir/b/goal.proof"
+    let shadow = "import spec\ntheorem substitute -> Nat { 0 }\n"
+    std.sys.Fs.write_atomic("$dir/a/extra.proof",shadow)?
+    std.sys.Fs.write_atomic("$dir/b/extra.proof","${shadow}def EqualRuns -> Nat { 1 }\n")?
+    let second = compared(p,q,opt)?
+    assert second.subject == first.subject && second.goals == first.goals && second.evidence_id != first.evidence_id
+    assert second.graph is .Some(GraphStatistics { modules: 10 })
+    std.sys.Fs.write_atomic("$dir/b/extra.proof",shadow.replace("0","1"))?
+    let .Err(err) = try compared(p,q,opt) else { assert false; return }
+    assert err.why.contains("conflicting shared module or proof")
+}
+
+test "equiv requires evaluator confirmation of both witnesses even for a valid cold graph" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-equiv-limit")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let opt = comparison_options()
+    let p = compile(std.sys.Fs.read_text(opt.left.file)?,opt.left.target)?
+    let q = compile(std.sys.Fs.read_text(opt.right.file)?,opt.right.target)?
+    // At 10,000 the model can run the loop, but blood.eval exhausts its
+    // independent 100,000 steps. Keep the helper symbolic at elaboration.
+    let manifest = std.sys.Fs.read_text(REPEATED_PATH)?.replace("[3]","[10000]")
+    let lemma = "theorem admitted_at(n: Nat, h: Holds(D(n))) -> Live(D(n),fn(k) => guard(I64NatBool(n),visits(State,step(n),k,pair(0,0)))) {\n    loop_live(D(n),Answer(n),fn(k) => guard(I64NatBool(n),visits(State,step(n),k,pair(0,0))),finish(n),h)\n}\n"
+    let body = std.sys.Fs.read_text("examples/frozen/induction.proof")?
+    let text = std.sys.Fs.read_text(opt.left.proof)?.replace("3","10000")
+    let header = std.text.split_once(text,"    loop_live(") ?? { assert false; return }
+    for file in ["spec","bounds"] {
+        std.sys.Fs.write_atomic("$dir/$file.proof",std.sys.Fs.read_text("examples/frozen/$file.proof")?)?
+    }
+    opt.left.manifest = "$dir/test.oath"
+    opt.left.proof = "$dir/goal.proof"
+    std.sys.Fs.write_atomic(opt.left.manifest,manifest)?
+    std.sys.Fs.write_atomic("$dir/induction.proof","$body\n$lemma")?
+    std.sys.Fs.write_atomic(opt.left.proof,"${header.before}    admitted_at(10000,within(10000,num_le(10000,1000000)))\n}\n")?
+    assert trace(p)?.observe([10000],true)? is .Normal(20000)
+    let rev = opt.clone()
+    rev.left = opt.right.clone()
+    rev.right = opt.left.clone()
+    for (a,b,req) in [(p.clone(),q.clone(),opt),(q,p,rev)] {
+        let c = comparison(a,b,req,[])?
+        let e = c.compose(req.left.proof,req.right.proof)?
+        let _ = c.check(e.decode()?)?
+        let id = std.enc.hex_str(equiv_key(req.expected,implementation(a),implementation(b)))
+        e.store(req.left.file,req.left.manifest,"$dir/$id.ogp")?
+        let hit = req.clone()
+        hit.left.proof = ""
+        hit.right.proof = ""
+        hit.cache = dir.clone()
+        let cold = hit.clone()
+        cold.cache = ""
+        cold.replay = "$dir/$id.ogp"
+        for route in [req.clone(),hit,cold] {
+            let .Err(error) = try compared(a,b,route) else { assert false; return }
+            assert error.why.contains("Blood exceeded 100000 steps")
+        }
+    }
+}

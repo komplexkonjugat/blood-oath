@@ -67,7 +67,9 @@ test "distribution proof and replay require the bundled standard library" provid
     assert std.sys.Fs.read_text("$root/math/index.proof")? == std.sys.Fs.read_text("math/index.proof")?
     assert std.sys.Fs.read_text("$root/proofs/SHA256SUMS")?.contains("  proofs/index.ocp\n")
     let linked = std.sys.Fs.read_text("$root/proofs/LINKED.sha256")?
-    for ext in ["ogs","ogp"] { assert linked.contains("  proofs/double.$ext\n") }
+    for name in ["double","repeated","equiv"] {
+        for ext in ["ogs","ogp"] { assert linked.contains("  proofs/$name.$ext\n") }
+    }
     for name in ["remaining","double","midpoint_u32","countdown","repeated"] {
         assert linked.contains("  proofs/$name.bir\n")
         let bytes = std.sys.Fs.read("$root/proofs/$name.bir")?
@@ -85,6 +87,10 @@ test "distribution proof and replay require the bundled standard library" provid
     }
     assert frozen_report(root,"double",true)? == accepted
     assert frozen_report(root,"repeated",true)? == std.sys.Fs.read_text("$root/repeated.json")?
+    for name in ["double","repeated"] {
+        for ext in ["ogs","ogp"] { std.sys.Fs.remove("$root/proofs/$name.$ext")? }
+    }
+    assert equiv_report(root,true)? == std.sys.Fs.read_text("$root/equiv.json")?
     for entry in ["remaining","countdown"] {
         std.sys.Fs.remove("$root/examples/$entry.proof")?
         assert contract_report(root,entry,true)? == std.sys.Fs.read_text("$root/$entry.json")?

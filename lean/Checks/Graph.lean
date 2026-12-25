@@ -231,7 +231,7 @@ def graphTests (r : Runner) : IO Unit := do
 def graphCorpus (r : Runner) (dir : System.FilePath) : IO Unit := do
   for (name,count,cost) in [("unsigned",6,118376),("mergesort",8,219544),("index",22,895940),
       ("examples",23,905541),("combined",27,1003600),("compute",14,1079494),
-      ("transfer",16,320650),("double",4,333995),("repeated",6,402754)] do
+      ("transfer",16,320650),("double",4,333995),("repeated",6,402754),("equiv",8,417621)] do
     let s := dir / s!"{name}.ogs"
     let p := dir / s!"{name}.ogp"
     let bytes ← Frame.graphFiles s p
@@ -262,6 +262,13 @@ def graphCorpus (r : Runner) (dir : System.FilePath) : IO Unit := do
       for (part,idx,role) in [(2,4,"2.loop_total"),(4,2,"4.progress"),(5,0,"5.entry_"),(5,1,"5.live_")] do
         let bad := g.set part {g[part]! with proofs := g[part]!.proofs.set idx [Node.con .zero]}
         pair r s!"damaged linked loop {role}" (encodeGraph bad) false false role
+    if name == "equiv" then
+      require name (ns == 17409 && g.map (·.spec.length) == [202,2,17,4,9,2,2,1] &&
+        g.map Segment.deps == [[],[0],[0],[1],[1,2,3],[1,2,4],[1,3],[1,2,5,6]])
+      for (part,idx,role) in [(2,5,"2.constant_run"),(2,6,"2.substitute"),(5,0,"5.entry_"),
+          (5,1,"5.live_"),(6,0,"6.entry_"),(6,1,"6.live_"),(7,0,"7.equiv_")] do
+        let bad := g.set part {g[part]! with proofs := g[part]!.proofs.set idx [Node.con .zero]}
+        pair r s!"damaged substitution {role}" (encodeGraph bad) false false role
     let remaining := Segments.remainingGraph .start (Graph.layout g) Graph.maxFuel
     require s!"{name}: fuel" (remaining == some (Graph.maxFuel-cost) &&
       checkGraph cost g && !checkGraph (cost-1) g)
