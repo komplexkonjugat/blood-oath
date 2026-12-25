@@ -133,12 +133,11 @@ header > * + * {
 .wordmark {
   display: inline-flex;
   align-items: center;
-  gap: 14px;
+  gap: 18px;
   color: var(--red);
   font: 400 clamp(54px, 9vw, 96px) / 0.92 Anton, Impact, sans-serif;
   letter-spacing: 0.01em;
   text-transform: uppercase;
-  filter: url(#ink);
   text-decoration: none;
 }
 
@@ -146,10 +145,17 @@ header > * + * {
   color: var(--red);
 }
 
-.wordmark svg {
-  height: 0.86em;
+.wordmark-logo {
+  height: 1.05em;
   width: auto;
+  display: block;
   flex-shrink: 0;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.wordmark-text {
+  filter: url(#ink);
 }
 
 .deck {
