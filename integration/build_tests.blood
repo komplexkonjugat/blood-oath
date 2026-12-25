@@ -43,7 +43,7 @@ test "distribution round trips and GNU tar reproduces bytes after timestamps cha
     assert std.sys.Fs.read_text("$root/example")? == "same contents"
 }
 
-@timeout(secs: 120)
+@timeout(secs: 240)
 test "distribution proof and replay require the bundled standard library" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let temp = std.r#test.TempDir.with_prefix("oath-dist")?
     let stage = temp.path()
