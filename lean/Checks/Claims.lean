@@ -1,5 +1,5 @@
 import Oath.BIR.Contract
-import Oath.BIR.Frozen
+import Oath.BIR.Equiv
 
 /- Consumer inputs to the scalar bridge. None of these declarations
    supplies an instruction, control-flow edge, or execution tree. -/
@@ -13,11 +13,15 @@ def remainingContract : Contract :=
   ⟨"oath_input:demo.remaining".toList.map Char.toNat, .u8,
    .le sum (.lit 60), some (.fits .u16 sum),
    .predicate (.both (.both (.fits .u16 part) (.fits .u16 total)) (.eq total (.lit 60))),
-    (0,0),false⟩
+    (0,0),false,false⟩
 
 def midpointContract : Contract :=
   ⟨"example:example.midpoint_u32".toList.map Char.toNat, .u32,
-    .lt (.input 0) (.input 1), none, .mean, (0,1),false⟩
+    .lt (.input 0) (.input 1), none, .mean, (0,1),false,false⟩
+
+def countdownContract : Contract :=
+  ⟨"oath_input:demo.countdown".toList.map Char.toNat, .u8,
+    .lt (.lit 0) (.input 0), none, .predicate (.eq (.input 0) (.lit 0)), (1,0),true,true⟩
 
 def million := [false,false,false,false,false,false,true,false,false,true,
                 false,false,false,false,true,false,true,true,true,true]
@@ -25,6 +29,12 @@ def million := [false,false,false,false,false,false,true,false,false,true,
 def doubleClaim : Frozen :=
   ⟨"oath_input:demo.double".toList.map Char.toNat,
     lam N (lessEq ♯0 (digits million)), lam N (glob 127 ⋆ numeral 2 ⋆ ♯0), 5⟩
+
+def repeatedClaim : Frozen :=
+  {doubleClaim with name := "oath_input:demo.repeated".toList.map Char.toNat, witness := 3}
+
+def comparison : Oath.BIR.Equiv :=
+  ⟨doubleClaim.domain,doubleClaim.function,repeatedClaim.name,doubleClaim.name,3,5⟩
 
 theorem double_interprets :
     doubleClaim.Interprets (fun n => decide (n ≤ 1000000)) (fun n => 2*n) := by

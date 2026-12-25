@@ -2,7 +2,7 @@ import Oath.Consistency
 import Oath.Module
 import Oath.Visibility
 import Oath.BIR.Contract
-import Oath.BIR.Frozen
+import Oath.BIR.Equiv
 
 namespace Oath
 

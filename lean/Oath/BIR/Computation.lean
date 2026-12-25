@@ -37,6 +37,9 @@ def check (c : Option Test) : Computation → Computation
   | .scalar t => .scalar (Tree.check c t)
   | .loop b => .loop (b.check c)
 
+theorem check_isLoop (t : Computation) (c : Option Test) : (t.check c).isLoop = t.isLoop := by
+  cases t <;> rfl
+
 theorem well_formed (r : Matches p mode t) (c : Option Test) : (t.check c).uniform := by
   cases t with
   | scalar => trivial

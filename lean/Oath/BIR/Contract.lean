@@ -1,7 +1,7 @@
-import Oath.BIR.Adequacy
+import Oath.BIR.Computation
 
 /- The consumer chooses the contract. Predicates may mention the result
-   (variable 0) and the two inputs (variables 1 and 2). The specialized
+   (variable 0) and one or two inputs (variables 1 and 2). The specialized
    Mean binder in the existing library entails all five conjuncts. -/
 namespace Oath.BIR
 open Term Model
@@ -80,44 +80,49 @@ structure Contract where
   post : Post
   witness : Nat × Nat
   compact : Bool := false
+  unary : Bool := false
 
 namespace Contract
 variable (c : Contract)
 
-def enc := if c.compact then Encoding.compact c.word.width else Encoding.unsigned c.word.width
-def validInput (a b : Nat) := a < 2^c.word.width ∧ b < 2^c.word.width
+def narrow := if c.unary then 0 else c.word.width
+def enc := if c.compact then Encoding.compact c.narrow else Encoding.unsigned c.narrow
+def validInput (a b : Nat) := a < 2^c.word.width ∧ (if c.unary then b = 0 else b < 2^c.word.width)
 def domainAt (a b : Nat) := c.domain.eval (inputs a b)
 def postAt (a b n : Nat) := c.post.satisfied (inputs a b) n
 
 def shape (p : Program) :=
-  p.name = c.name ∧ c.word ∈ [Ty.u8,.u16,.u32] ∧
-    p.params = [c.word,c.word] ∧ p.result = c.word
+  p.name = c.name ∧ c.word ∈ [Ty.u8,.u16,.u32,.u64] ∧
+    p.params = (if c.unary then [c.word] else [c.word,c.word]) ∧ p.result = c.word
 
 def inScope : Bool :=
-  c.witness.1 ≤ 64 && c.witness.2 ≤ 64 && c.domain.inScope 2 &&
-    c.defined.all (·.inScope 2) && match c.post with
-    | .predicate post => post.inScope 3
-    | .mean => true
+  let n := if c.unary then 1 else 2
+  c.witness.1 ≤ 64 && c.witness.2 ≤ 64 && c.domain.inScope n &&
+    c.defined.all (·.inScope n) && match c.post with
+    | .predicate post => post.inScope (n+1)
+    | .mean => !c.unary
 
 instance (p : Program) : Decidable (c.shape p) := by unfold shape; infer_instance
 instance (a b : Nat) : Decidable (c.validInput a b) := by unfold validInput; infer_instance
 
-def goal (t : Tree) (ρ : Nat → Term) :=
-  glob 105 ⋆ c.domain.code c.enc ρ ⋆ c.post.code c.enc ρ ⋆ (Tree.check c.defined t).code c.enc ρ
+def goal (t : Computation) (ρ : Nat → Term) :=
+  (t.check c.defined).claim .contract 202 c.enc ρ (c.domain.code c.enc ρ) (c.post.code c.enc ρ)
 
-def entry (t : Tree) :=
-  let bound := glob 55 ⋆ numeral c.word.width ⋆ ♯1
-  N ⇒' N ⇒' bound ⇒' bound ⇒' c.goal t (arguments ♯3 ♯2)
+def entry (t : Computation) :=
+  let fits := glob 55 ⋆ numeral c.word.width
+  if c.unary then N ⇒' (fits ⋆ ♯0) ⇒' c.goal t (arguments ♯1 Z)
+  else N ⇒' N ⇒' (fits ⋆ ♯1) ⇒' (fits ⋆ ♯1) ⇒' c.goal t (arguments ♯3 ♯2)
 
-def live (t : Tree) :=
+def live (t : Computation) :=
   let ρ := arguments (numeral c.witness.1) (numeral c.witness.2)
-  glob 101 ⋆ c.domain.code c.enc ρ ⋆ (Tree.check c.defined t).code c.enc ρ
+  (t.check c.defined).live 202 c.enc ρ (c.domain.code c.enc ρ)
 
 def validate (bytes : List Nat) (m : Module) :=
-  (link .contract bytes).any fun l =>
-    c.inScope && decide (c.shape l.program ∧ c.validInput c.witness.1 c.witness.2 ∧
-      (c.compact = true → definitionAt m 127 = some productBody)) &&
-      matchesRoots m (c.entry l.tree) (c.live l.tree)
+  (linkRun .contract bytes).any fun (p,t) =>
+    c.inScope && decide (c.shape p ∧ c.validInput c.witness.1 c.witness.2 ∧
+      (c.compact = true → definitionAt m 127 = some productBody) ∧
+      (t.isLoop = true → Loop.pinned m 202 = true)) &&
+      matchesRoots m (c.entry t) (c.live t)
 
 def Returns (p : Program) (a b : Nat) :=
   ∃ n, Completes p .contract (inputs a b) (.normal n) ∧ c.postAt a b n
@@ -137,42 +142,53 @@ private theorem instance_goal (L : Library D) (h : Has D f (c.entry t))
     ∃ g, Has D g (c.goal t (arguments (numeral a) (numeral b))) := by
   unfold entry at h
   dsimp only at h
+  have fst := L.fits_intro bounds.1
+  have fit (n : Nat) : ∀ σ, sub σ (numeral n) = numeral n := numeral_closed n
+  have second := bounds.2
+  cases u : c.unary <;> simp only [u,Bool.false_eq_true,ite_false,ite_true] at h second
+  case true =>
+    subst b
+    rw [← sub_var (N ⇒' _)] at h
+    have root := (h.ap (numeral_has D a)).ap
+      (x := con .refl ⋆ B ⋆ lessEq (numeral a) (glob 45 ⋆ numeral c.word.width))
+      (by simp only [sub,fit,push]; exact fst)
+    simp only [goal,sub,Test.sub_code,Post.sub_code,Computation.sub_claim,arguments_sub,push,Z] at root
+    exact ⟨_,root⟩
   rw [← sub_var (N ⇒' _)] at h
   have pair := (h.ap (numeral_has D a)).ap (numeral_has D b)
-  have fst := L.fits_intro bounds.1
-  have snd := L.fits_intro bounds.2
-  have fit (n : Nat) : ∀ σ, sub σ (numeral n) = numeral n := numeral_closed n
+  have snd := L.fits_intro second
   have arg := pair.ap (x := con .refl ⋆ B ⋆ lessEq (numeral a) (glob 45 ⋆ numeral c.word.width))
     (by simp only [sub,fit,push]; exact fst)
   have root := arg.ap (x := con .refl ⋆ B ⋆ lessEq (numeral b) (glob 45 ⋆ numeral c.word.width))
     (by simp only [sub,fit,push]; exact snd)
-  simp only [goal,sub,Test.sub_code,Post.sub_code,Tree.sub_code,arguments_sub,push] at root
+  simp only [goal,sub,Test.sub_code,Post.sub_code,Computation.sub_claim,arguments_sub,push] at root
   exact ⟨_,root⟩
 
-theorem sound (L : Library D) (support : c.enc.supported D)
+theorem sound {t : Computation} (L : Library D) (support : c.enc.supported D)
+    (pins : t.isLoop → Loop.Pins D 202)
     (shape : c.shape p) (bounds : c.validInput c.witness.1 c.witness.2)
-    (recovers : reconstruct p .contract = some t)
+    (recovers : Computation.Matches p .contract t)
     (general : Has D f (c.entry t)) (witness : Has D g (c.live t)) : c.Adequate p := by
+  have u := Computation.well_formed recovers c.defined
+  have loopPins : (t.check c.defined).isLoop → Loop.Pins D 202 := by
+    rw [Computation.check_isLoop]; exact pins
   have point (a b : Nat) (valid : c.validInput a b) : c.Point p a b := by
     obtain ⟨_,goalProof⟩ := c.instance_goal L general valid
     have args := arguments_denote D a b
-    obtain ⟨normal,denied,post⟩ := L.correct goalProof (L.test support args c.domain)
-      (L.tree support args (Tree.check c.defined t))
+    obtain ⟨post,denied⟩ := Computation.correct (mode := .contract) L loopPins
+      (by nofun) support args u goalProof (L.test support args c.domain)
     have ret (d : c.domainAt a b = true) : c.Returns p a b := by
-      obtain ⟨_,result⟩ := post d
-      exact ⟨_,normal_execution recovers (normal.trans d),c.post.sound L support args result⟩
-    refine ⟨ret,fun d => denied_execution recovers (denied.trans ?_),fun bad => ?_⟩
-    · change (!c.domainAt a b) = true
-      rw [d]; rfl
-    · cases e : c.domainAt a b with
-      | false => rfl
-      | true =>
-        obtain ⟨_,fin,_⟩ := ret e
-        have eq := fin.2.2 _ bad.1
-        contradiction
+      obtain ⟨_,normal,_,result⟩ := post d
+      exact ⟨_,Computation.normal recovers normal,c.post.sound L support args result⟩
+    refine ⟨ret,fun d => Computation.denied recovers (denied rfl d),fun bad => ?_⟩
+    cases e : c.domainAt a b with
+    | false => rfl
+    | true =>
+      obtain ⟨_,fin,_⟩ := ret e
+      have eq := fin.2.2 _ bad.1
+      contradiction
   have args := arguments_denote D c.witness.1 c.witness.2
-  have liveProof := L.admitted witness (L.test support args c.domain)
-    (L.tree support args (Tree.check c.defined t))
+  have liveProof := Computation.admitted L loopPins support args u witness (L.test support args c.domain)
   exact ⟨shape,point,bounds,liveProof.1,(point _ _ bounds).1 liveProof.1⟩
 
 /-- From literal BIR bytes, the checked OCS/OCP tables, and an independent
@@ -181,16 +197,17 @@ theorem checkModule_adequate (ok : checkModule fuel m ps = true)
     (accept : c.validate bytes m = true) :
     ∃ p, decode bytes = some p ∧ c.Adequate p := by
   obtain ⟨_,E,h⟩ := checkModule_sound _ _ _ ok
-  obtain ⟨p,t,a,r,good⟩ := linked accept
+  obtain ⟨p,t,a,r,good⟩ := linked_run accept
   obtain ⟨head,roots⟩ := Bool.and_eq_true_iff.mp good
-  obtain ⟨shape,valid,mul⟩ := of_decide_eq_true (Bool.and_eq_true_iff.mp head).2
+  obtain ⟨shape,valid,mul,pins⟩ := of_decide_eq_true (Bool.and_eq_true_iff.mp head).2
   obtain ⟨l,entryProof,liveProof⟩ := checked_roots h roots
   have support : c.enc.supported (interpretation E) := by
     unfold enc
     split
     · exact ⟨by nofun,checked_def h (mul ‹_›)⟩
     · exact ⟨by nofun,.refl⟩
-  exact ⟨p,a,c.sound l support shape valid r entryProof liveProof⟩
+  exact ⟨p,a,c.sound l support (fun u => Loop.pins_of_checked h (pins u))
+    shape valid r entryProof liveProof⟩
 
 /-- If the machine denies the selected admission witness, even a freshly
     checked module with new subject labels cannot validate this envelope. -/

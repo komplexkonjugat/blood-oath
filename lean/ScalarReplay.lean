@@ -95,7 +95,8 @@ theorem guard_fault_checked : checkGraph 2000000 missingGuard = true := by
 theorem guard_fault_refused :
     let bad := Tree.returned (.add (.input 0) (.input 0))
     checkGraph 2000000 missingGuard = true ∧
-    matchesRoots (Graph.statements missingGuard) (Frozen.entry bad) (doubleClaim.live bad) = true ∧
+    matchesRoots (Graph.statements missingGuard) (Frozen.entry (.scalar bad))
+      (doubleClaim.live (.scalar bad)) = true ∧
     doubleClaim.validate doubleBIR missingGuard = false ∧
     (Frozen.represented bad).eval (inputs (2^62) 0) = .returned (2^63) ∧
     ∃ p, decode doubleBIR = some p ∧

@@ -136,7 +136,7 @@ private def doubleTests (r : Runner) (dir : System.FilePath) : IO Unit := do
   r.cli "translator omitted the sum guard" true pair false "" true
   let bad := Tree.returned (.add (.input 0) (.input 0))
   require "omitted guard: independently rejected after successful raw replay"
-    (matchesRoots (Graph.statements parsed) (Frozen.entry bad) (doubleClaim.live bad) &&
+    (matchesRoots (Graph.statements parsed) (Frozen.entry (.scalar bad)) (doubleClaim.live (.scalar bad)) &&
       !doubleClaim.validate bytes parsed && !doubleClaim.validate inferred parsed)
 
 private def contract (dir : System.FilePath) (name : String) : IO (Oath.Module × List Terms) := do
