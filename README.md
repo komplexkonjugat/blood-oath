@@ -10,7 +10,7 @@
 
 Blood Oath is an experimental extension of [Blood](https://github.com/anomalyco/blood) for proving that functions meet their contracts on **every permitted input**. It works with ordinary `requires` and `ensures` clauses. When a function breaks a promise, Blood Oath can give you an input and the expression that trapped.
 
-**Blood Oath 0.2.2 uses one proof kernel.** The same [718 lines of Blood](docs/PROGRESS.md#code-to-review) check proofs for a [stable index over arbitrary finite lists](math/index.proof), two [executable midpoint functions](examples/midpoint.blood) and a [bounded loop](examples/first.blood). The verifier derives the function claims from linked Blood intermediate representation (BIR). Every positive result, including a cache hit, requires fresh `oath.core` checking of every definition and proof.
+**A [718-line proof kernel](docs/PROGRESS.md#code-to-review) written in Blood checks every claim**—from a [stable index over arbitrary finite lists](math/index.proof) to two [executable midpoint functions](examples/midpoint.blood) and a [bounded loop](examples/first.blood). Function claims are derived directly from linked Blood intermediate representation (BIR), and every positive result, including a cache hit, requires fresh `oath.core` checking of every definition and proof.
 
 The `u32` midpoint proof classifies **all 2⁶⁴ input pairs**. It proves exactly which pairs pass the precondition, checks each intermediate arithmetic bound and shows that every admitted call returns the floor average. [Inspect the complete goal](docs/goals/midpoint_u32.txt).
 
@@ -278,7 +278,7 @@ The [dependent core](kernel/RULES.md#closed-dependent-terms) rejects the [off-by
 
 1. **End-to-end proof checking (first alpha).** Check proofs and counterexamples against linked Blood functions. Validate the [midpoint example](DESIGN.md#midpoint-verification) by exhaustive execution and check length-indexed `append` in a small dependent core.
 2. **Mathematical foundations (alpha.2).** Check [indexed vectors](#types-that-depend-on-values), stable sorting, binary search and exact lookup in a dependent source language. See [validation and limits](docs/PROGRESS.md).
-3. **One calculus (0.2.2).** Check [linked Blood goals](docs/BRIDGE.md) and pure mathematics in the same core. Certify the checking algorithm in Lean and independently replay both kinds of proof.
+3. **Certified core and linked BIR (0.2.2).** Check [linked Blood goals](docs/BRIDGE.md) and pure mathematics in `oath.core`, certify the checking algorithm in Lean and independently replay both kinds of proof.
 4. **Verified standard library.** Formalize the BIR translation, scale checked imports and extend the loop model to slices and mutable data. Prove that Blood's [optimized UTF-8 validator](#why-oath) agrees with its scalar reference on every input.
 5. **Ownership and effects.** Develop [specifications for services and linear resources](DESIGN.md#computation-ownership-and-effects) so programs can prove guarantees about allocation, filesystem access, and cleanup.
 6. **Verified compilation.** Carry proofs from Blood source through optimization and code generation to [executable machine code](DESIGN.md#from-source-to-machine-code). Ultimately, verify Blood's own compiler.
