@@ -155,7 +155,7 @@ fn archive_name(json: str, target: str) -> str fails { Error } {
            report.get("proof")?.get("admitted")?.as_str() != .Some(admitted) ||
            report.get("proof")?.get("excluded")?.as_str() != .Some(excluded) ||
            report.get("proof")?.get("total")?.as_str() != .Some(total) ||
-           version != "0.3.3" || platform == "" || name.contains("/") || name.contains("\\") {
+           version != "0.4.0" || platform == "" || name.contains("/") || name.contains("\\") {
             fail Error { message: "unexpected $target verification report" }
         }
         name
