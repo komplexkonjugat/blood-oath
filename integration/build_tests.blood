@@ -67,11 +67,22 @@ test "distribution proof and replay require the bundled standard library" provid
     assert std.sys.Fs.read_text("$root/math/index.proof")? == std.sys.Fs.read_text("math/index.proof")?
     assert std.sys.Fs.read_text("$root/proofs/SHA256SUMS")?.contains("  proofs/index.ocp\n")
     let linked = std.sys.Fs.read_text("$root/proofs/LINKED.sha256")?
+    let src = "examples/frozen/double.blood"
+    let frozen: Vec<str> = ["--frozen","examples/frozen/double.oath","--expect-claim",
+                            "ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3","--json"]
+    let fresh: Vec<str> = ["prove",src.clone(),"demo.double","--proof","examples/frozen/double.proof",
+                           "--budget","0","--out","test.ogp"]
+    fresh.append_move(frozen.clone())
+    let accepted = checked(bundled_command(root,move fresh)?)?
+    for file in ["bounds","double"] { std.sys.Fs.remove("$root/examples/frozen/$file.proof")? }
     // Replay reconstructs the base from the pinned prefix inside each
     // distributed pair. No access to the producer's library is needed.
-    for file in ["bridge","bridge-scan"] {
+    for file in ["bridge","bridge-scan","bridge-machine"] {
         for ext in ["ocs","ocp"] { std.sys.Fs.remove("$root/bin/$file.$ext")? }
     }
+    let again: Vec<str> = ["replay",src,"demo.double","test.ogp"]
+    again.append_move(move frozen)
+    assert checked(bundled_command(root,move again)?)? == accepted
     for t in LINKED {
         for ext in ["ocs","ocp"] { assert linked.contains("  proofs/$t.$ext\n") }
         let replay = bundled_command(root, ["replay","examples","example.$t","proofs/$t.ocp","--json"])?

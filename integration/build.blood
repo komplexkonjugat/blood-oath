@@ -213,8 +213,10 @@ fn create_archive(stage: str, path: str) needs { std.sys.Process } fails { Error
 /// from the extracted archive to catch missing files and location dependence.
 fn bundle(stage: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
     let root = "$stage/blood-oath"
-    std.sys.Fs.make_dir_all("$root/examples")?
-    for file in ["package.blood", "midpoint.blood", "midpoint_tests.blood", "first.blood"] {
+    std.sys.Fs.make_dir_all("$root/examples/frozen")?
+    for file in ["package.blood", "midpoint.blood", "midpoint_tests.blood", "first.blood",
+                 "frozen/double.blood", "frozen/double.oath", "frozen/spec.proof",
+                 "frozen/bounds.proof", "frozen/double.proof", "frozen/five.proof"] {
         std.sys.Fs.write("$root/examples/$file", std.sys.Fs.read("examples/$file")?)?
     }
     package_math(root)?
