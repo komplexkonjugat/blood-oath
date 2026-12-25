@@ -38,8 +38,9 @@ priv fn Elab.item(mut e: Elab, tree: Syntax, item: Item, mut output: Candidate, 
     let proof_nodes = 0u64
     if item.body is .Some(id) {
         if output.nodes >= limit { fail e.exhausted(e.at,"module node limit exceeded","export_nodes",.None,.Some(0)) }
-        let value = e.lower(tree, id, .Some(result))?
-        let term = e.close(0, value.term, true)?
+        let value = if provided is .Some { e.attachment_body(tree,id,result)? }
+            else { e.lower(tree,id,.Some(result))?.term }
+        let term = e.close(0, value, true)?
         let table = e.export(term,limit-output.nodes)?
         output.nodes += table.nodes.len()
         if item.theorem {

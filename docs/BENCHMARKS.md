@@ -228,6 +228,90 @@ phases, even if subsequently freed. RSS is the process high-water mark
 sampled after replay. It includes code, runtime, input and other resident
 pages. Each row includes the import closure; the rows overlap.
 
+## Attachment size and cost
+
+We checked the same [binary search](../examples/slices/lower_short.proof),
+[two-slice comparison](../examples/slices/first_diff_short.proof) and
+[count](../examples/slices/count_lt_short.proof) with explicit signatures
+and with `attach`. Each pair produced **identical `.ogs` and `.ogp` bytes**.
+The [regression test](../integration/authoring_tests.blood) compares the
+files and checking costs, then repeats the check via linked replay and a
+zero-budget cache hit.
+
+The columns show **explicit → short**. Lines and UTF-8 bytes include
+imports, comments and blank lines in the final attachment. Helper files
+and the specification stay fixed. The first three rows compare just
+`entry` and `live`; the fourth retains the same explicit `swap` theorem
+for [substitution](SLICES.md#substitute-a-helper).
+
+| Attachment | Lines | Source bytes | Goal module fuel | Of which conversion | Whole attachment pass fuel |
+|---|---:|---:|---:|---:|---:|
+| `binary_search` | 42 → 10 | 2,020 → 318 | 68,487 → 66,296 | 67,959 → 65,948 | 209,051 → 206,860 |
+| `first_diff` | 38 → 12 | 1,813 → 515 | 85,606 → 65,884 | 84,703 → 65,096 | 166,100 → 146,378 |
+| `count_lt` | 39 → 13 | 1,882 → 541 | 145,221 → 114,651 | 144,021 → 113,779 | 256,612 → 226,042 |
+| `binary_search` with `swap` | 69 → 38 | 3,499 → 1,798 | 211,509 → 209,318 | 209,701 → 207,690 | 352,073 → 349,882 |
+
+For example, `count_lt` saves 30,570 ticks in the final module.
+`entry` drops from 116,486 to 87,246 and `live` from 28,735 to 27,405.
+The elaborator checks the leading lambda against the reconstructed
+binders and checks its body once against the remaining goal. The short
+module has 1,885,349 ticks and 31,947 table nodes left. The unchanged
+[invariant and step proof](../examples/slices/count_inv.proof) still
+costs 111,267 ticks to elaborate.
+
+Checking includes the entire graph, even the supplied library and any
+relocated scalar proof. The two forms share these figures:
+
+| Graph | Nodes | Peak arena | Fuel | Of which conversion | Fuel left | Nodes left | OGP bytes |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `binary_search` | 41,519 | 14,283 | 1,221,641 | 1,085,691 | 14,778,359 | 220,625 | 88,764 |
+| `first_diff` | 37,096 | 13,014 | 1,045,589 | 929,699 | 14,954,411 | 225,048 | 80,050 |
+| `count_lt` | 36,782 | 12,825 | 1,108,274 | 986,088 | 14,891,726 | 225,362 | 79,660 |
+| `binary_search` with `swap` | 42,451 | 15,461 | 1,340,937 | 1,200,953 | 14,659,063 | 219,693 | 89,856 |
+
+The distributed `lower` graph includes `swap`. The shorter individual
+search and `count_lt` are generated from source for this experiment.
+Standalone Lean also checked all four pairs as mathematical graphs.
+The [cost fields](PROOFS.md#inspect-proof-costs) count deterministic work.
+Reducing attachment text does not reduce the consumer's replay obligation.
+
+To reproduce from the repository root with `build/bin` on `PATH` (Bash,
+`jq` for display):
+
+```bash
+(
+  set -eu
+  s=examples/slices
+  d=$(mktemp -d)
+  trap 'rm -rf "$d"' EXIT
+  cp "$s"/*.proof "$d/"
+  sed '/^theorem swap/,$d' "$s/lower.proof" > "$d/lower.proof"
+  cp "$s/lower.proof" "$d/full.proof"
+  { cat "$s/lower_short.proof"; echo; sed -n '/^theorem swap/,$p' "$s/lower.proof"; } > "$d/full_short.proof"
+  blood-oath prove examples example.midpoint_u32 --out "$d/mid.ocp"
+  lower=5d5303db771ba803f3838d6caf732a8b542292f74e4b81808c5a531a2ca32d8a
+  diff=a5df3ecd1c829b67dc0471a4427461602297671c116db162a6e53caca0abc10a
+  count=cc04f940b0e87f9d2578962b0c13e5157ead280836235a5e8912e34d66d271d8
+  compare() {
+    local name=$1 source=$2 target=$3 manifest=$4 pin=$5
+    shift 5
+    for form in "$name" "${name}_short"; do
+      wc -lc "$d/$form.proof"
+      blood-oath prove "$source" "$target" --frozen "$s/$manifest.oath" \
+        --expect-claim "$pin" --proof "$d/$form.proof" --budget 0 "$@" \
+        --out "$d/$form.ogp" --costs --json > "$d/$form.json"
+      jq '.costs | .checking.work, (.elaboration[] | select(.phase == "attachment") |
+          .work, .modules[-1])' "$d/$form.json"
+    done
+    for ext in ogs ogp; do cmp "$d/$name.$ext" "$d/${name}_short.$ext"; done
+  }
+  compare lower examples example.binary_search lower "$lower" --callee-proof "$d/mid.ocp"
+  compare first_diff examples example.first_diff first_diff "$diff"
+  compare count_lt "$s/count_lt.blood" audit.count_lt count_lt "$count"
+  compare full examples example.binary_search lower "$lower" --callee-proof "$d/mid.ocp"
+)
+```
+
 ## Repeatable costs
 
 Each standalone pair consists of ordered statements and definitions (OCS)

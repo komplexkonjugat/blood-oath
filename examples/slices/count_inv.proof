@@ -1,0 +1,101 @@
+import spec
+
+// Each visit consumes one word. Hits so far plus the count of the
+// unexamined suffix is constant. The inequalities justify both increments.
+def Cursor -> Type { And(Nat,Nat) }
+def Remaining(xs: List<Nat>, s: Cursor) -> Nat {
+    length(Nat,drop(Nat,fst(s),xs))
+}
+def Counting(xs: List<Nat>, key: Nat, s: Cursor) -> Type {
+    let i = fst(s);
+    let hits = snd(s);
+    And(Le(hits,i),And(Le(i,length(Nat,xs)),hits + CountLT(drop(Nat,i,xs),key) == CountLT(xs,key)))
+}
+def CountResult(xs: List<Nat>, key: Nat, r: Nat) -> Type {
+    And(Le(r,Size(xs,key)),Holds(Always(xs,key)) -> r == CountLT(xs,key))
+}
+
+theorem pop_word(i: Nat) -> forall(xs: List<Nat>) -> Lt(i,length(Nat,xs)) ->
+    drop(Nat,i,xs) == Link(Nat,read32(xs,i),drop(Nat,Succ(i),xs)) {
+    induction i {
+        Zero => fn(xs) => induction xs {
+            Empty => fn(h) => void(Empty(Nat) == Link(Nat,0,Empty(Nat)),h)
+            Link(_,_,_) => fn(_) => refl
+        }
+        Succ(j,ih) => fn(xs) => induction xs {
+            Empty => fn(h) => void(drop(Nat,Succ(j),Empty(Nat)) ==
+                Link(Nat,read32(Empty(Nat),Succ(j)),drop(Nat,Succ(Succ(j)),Empty(Nat))),h)
+            Link(_,ys,_) => ih(ys)
+        }
+    }
+}
+theorem drop_all(xs: List<Nat>) -> drop(Nat,length(Nat,xs),xs) == Empty(Nat) {
+    induction xs { Empty => refl Link(_,_,ih) => ih }
+}
+theorem finish_count(xs: List<Nat>, key: Nat, s: Cursor, inv: Counting(xs,key,s),
+                     stop: Fails(lt(fst(s),length(Nat,xs)))) ->
+    Returns(CountResult(xs,key),returned(snd(s))) {
+    let i = fst(s);
+    let hits = snd(s);
+    let n = length(Nat,xs);
+    let done = le_antisym(i,n,fst(snd(inv)),not_lt(i,n,stop));
+    let empty = trans(cong(fn(j: Nat) => drop(Nat,j,xs),done),drop_all(xs));
+    let zero = cong(fn(ys: List<Nat>) => CountLT(ys,key),empty);
+    let total = trans(cong(add(hits),zero),add_zero(hits));
+    pair(refl,pair(le_trans(hits,i,n,fst(inv),fst(snd(inv))),fn(_) => trans(symm(total),snd(snd(inv)))))
+}
+
+def next_index(i: Nat, hits: Nat, more: Cursor -> machine.Run) -> machine.Run {
+    guard(le(i+1,capacity(32)),more(pair(i+1,hits)))
+}
+def test_word(xs: List<Nat>, key: Nat, s: Cursor, more: Cursor -> machine.Run) -> machine.Run {
+    let i = fst(s);
+    let hits = snd(s);
+    branch(lt(read32(xs,i),key),guard(le(hits+1,capacity(32)),next_index(i,hits+1,more)),next_index(i,hits,more))
+}
+def count_step(xs: List<Nat>, key: Nat, s: Cursor, more: Cursor -> machine.Run) -> machine.Run {
+    let test = lt(fst(s),length(Nat,xs));
+    branch(test,guard(test,test_word(xs,key,s,more)),returned(snd(s)))
+}
+
+theorem consume(xs: List<Nat>, key: Nat, fit: Holds(FitsCount(xs,key)), s: Cursor,
+                more: Cursor -> machine.Run, inv: Counting(xs,key,s),
+                resume: Resume(Cursor,Counting(xs,key),Remaining(xs),CountResult(xs,key),s,more),
+                go: Lt(fst(s),length(Nat,xs))) -> Returns(CountResult(xs,key),test_word(xs,key,s,more)) {
+    let i = fst(s);
+    let hits = snd(s);
+    let n = length(Nat,xs);
+    let x = read32(xs,i);
+    let ys = drop(Nat,i+1,xs);
+    let p = fn(v: Nat) => lt(v,key);
+    let head: drop(Nat,i,xs) == Link(Nat,x,ys) = rw(add_one(i),pop_word(i,xs,go));
+    let fewer = cong(length(Nat),head);
+    let decrease: Lt(length(Nat,ys),length(Nat,drop(Nat,i,xs))) =
+        rw(fewer,le_refl(Succ(length(Nat,ys))));
+    let eq = trans(symm(cong(fn(zs: List<Nat>) => hits + CountLT(zs,key),head)),snd(snd(inv)));
+    let next = increment(i,n,go);
+    let safe = le_trans(i+1,n,capacity(32),next,fit);
+    let bound = plus_mono(hits,1,i,1,fst(inv),refl);
+    let P = CountResult(xs,key);
+    let continue: forall(k: Nat) -> Le(k,i+1) -> k + CountLT(ys,key) == CountLT(xs,key) ->
+            Returns(P,next_index(i,k,more)) =
+        fn(k,b,total) => visit_guard(P,le(i+1,capacity(32)),more(pair(i+1,k)),safe,
+            resume(pair(i+1,k),pair(b,pair(next,total)),decrease));
+    visit_branch(P,p(x),guard(le(hits+1,capacity(32)),next_index(i,hits+1,more)),next_index(i,hits,more),
+        fn(yes) => visit_guard(P,le(hits+1,capacity(32)),next_index(i,hits+1,more),
+            le_trans(hits+1,i+1,capacity(32),bound,safe),
+            continue(hits+1,bound,trans(add_assoc(hits,1,CountLT(ys,key)),
+                trans(cong(add(hits),symm(cong(length(Nat),keep(Nat,p,x,ys,yes)))),eq)))),
+        fn(no) => continue(hits,le_trans(hits,i,i+1,fst(inv),le_add(i,1)),
+            trans(cong(add(hits),symm(cong(length(Nat),skip(Nat,p,x,ys,no)))),eq)))
+}
+theorem count_progress(xs: List<Nat>, key: Nat, fit: Holds(FitsCount(xs,key))) ->
+    Progress(Cursor,Counting(xs,key),Remaining(xs),CountResult(xs,key),count_step(xs,key)) {
+    fn(s,more,inv,resume) =>
+    let P = CountResult(xs,key);
+    let test = lt(fst(s),length(Nat,xs));
+    let body = test_word(xs,key,s,more);
+    visit_branch(P,test,guard(test,body),returned(snd(s)),
+        fn(go) => visit_guard(P,test,body,go,consume(xs,key,fit,s,more,inv,resume,go)),
+        fn(stop) => finish_count(xs,key,s,inv,stop))
+}

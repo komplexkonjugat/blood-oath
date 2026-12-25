@@ -1,0 +1,22 @@
+namespace audit
+
+// Count all elements strictly below key, including those after a miss.
+fn count_lt(xs: [u32], key: u32) -> u32 {
+    let i = 0u32
+    let hits = 0u32
+    while i.to_u64() < xs.len {
+        if xs[i.to_u64()] < key { hits += 1 }
+        i += 1
+    }
+    hits
+}
+
+fn count_lt_bug(xs: [u32], key: u32) -> u32 {
+    let i = 0u32
+    let hits = 0u32
+    while i.to_u64() < xs.len {
+        if xs[i.to_u64()] <= key { hits += 1 }
+        i += 1
+    }
+    hits
+}

@@ -147,7 +147,8 @@ test "distribution proof and replay require the bundled standard library" provid
         assert checked(replay)? == std.sys.Fs.read_text("$root/$t.json")?
     }
     for name in ["ranges","replace","interval","midpoint_alt","lower","upper","tie","bounds","adjacent",
-                 "suffix","first_diff","first_diff_bug","lower_short","first_diff_short"] {
+                 "suffix","first_diff","first_diff_bug","lower_short","first_diff_short",
+                 "count_inv","count_lt","count_lt_short","count_lt_bug"] {
         std.sys.Fs.remove("$root/examples/slices/$name.proof")?
     }
     for ext in ["ogs","ogp"] { std.sys.Fs.remove("$root/bin/bridge-views.$ext")? }

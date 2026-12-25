@@ -25,6 +25,12 @@ test "only consumer attachments can omit a role signature, in the designated ord
     let .Err(d) = try attachment(m,2,"$entry\nattach live := True") else { assert false; return }
     assert d.code == "E_GOAL_MISMATCH" && d.declaration == "live" && d.at.line == 2
     assert d.expected == "z == z" && d.inferred == "Bool"
+    // Both checks must happen inside the leading lambda, even when its
+    // annotated domain would disappear from the exported proof.
+    for (term,site) in [("fn(x: Bool) => refl","binder annotation"),("fn(x) => True","lambda body")] {
+        let .Err(d) = try attachment(m,2,"attach entry := $term\n$live") else { assert false; return }
+        assert d.code == "E_GOAL_MISMATCH" && d.conversion_site == site && d.declaration == "entry"
+    }
 }
 
 priv fn attached_graph(helper: str, root: str, goals: oath.core.Module) -> GraphCandidate fails { Diagnostic } {

@@ -50,6 +50,26 @@ Theorems may refer to earlier checked theorems. Definitions are transparent:
 their values participate in conversion. Theorem bodies stay opaque. There is
 no axiom or unchecked recursive declaration.
 
+### Read a failed conversion
+
+Run `blood-oath proof check math/rejected/append_length.proof --json`.
+This [deliberately incorrect append](../math/rejected/append_length.proof)
+promises one extra element. It exits 1. In `diagnostic`:
+
+- `file`, `at.line`, `at.column` and `declaration` point to `append`, line
+  10, column 16. `conversion_site` is `induction base`.
+- `assumptions` includes `ys : Vector<T, m>`. The goal requires
+  `Vector<T, ((0 + m) + Succ(0))>` (`expected`); returning `ys` gives
+  `Vector<T, m>` (`inferred`). Correct the length in the statement.
+- `code` is `E_GOAL_MISMATCH`. `budget.cause` is `none`, with 1,999,332
+  fuel and 65,169 arena nodes left. Increasing proof search cannot make
+  the two lengths equal.
+
+An exhausted elaboration budget reports `limit` instead. Check `budget.cause`
+and the remaining fuel, arena space and, when exporting tables, node allowance.
+For long terms the printer uses `…`. Source failures in linked attachments
+also include `diagnostic` in JSON; the linked verdict is `UNKNOWN` (exit 2).
+
 ## Reading the language
 
 | Source | Meaning |
@@ -294,6 +314,50 @@ the returned `x`. In the `live_` body, use `pair(refl,refl)`: at zero the
 domain and the normal-return test both reduce to `True`. Check the result
 with `blood-oath prove build/id.blood id --proof build/id.proof --budget 0`.
 
+### Short attachments
+
+The verifier already knows the statements. For the `id` example the
+entire attachment can be:
+
+```text
+attach entry := fn(x,_) =>
+    let P = fn(v: Nat) => Holds(same(v,x));
+    let eq = same_refl(x);
+    take_yes(True,P,same(x,x),returned(x),fault,eq,done(True,P,x,refl,eq))
+
+attach live := pair(refl,refl)
+```
+
+Save this as `build/id_short.proof` and run:
+
+```sh
+blood-oath prove build/id.blood id --budget 0 --proof build/id_short.proof \
+  --out build/id.ocp --costs --json
+blood-oath replay build/id.blood id build/id.ocp
+```
+
+`attach ROLE := TERM` supplies a **complete term**. Include lambdas for
+the parameters in the printed signature: here `x` and its unused width
+proof `_`. The consumer supplies the expected type, the canonical statement
+and its subject-specific label. You can mix explicit and short forms in
+the same file. Each role must occur exactly once, in template order.
+
+| Request | Short roles in order | Other obligations |
+|---|---|---|
+| Ordinary or frozen positive proof | `entry`, `live` | Keep `theorem progress` for the Boolean scan or `theorem all_widths` for the published mean when printed. |
+| Slice caller | `entry`, `live` | Keep explicit `theorem swap` for the left caller of a [substitution](SLICES.md#substitute-a-helper). |
+| Frozen wrong result | `domain`, `expected` | Prove the requested input and answer. See the [point example](FROZEN.md#refute-a-wrong-result). |
+| Frozen trap | `domain` | The evaluator must confirm the trap. |
+
+Use the shorthand only in the attachment itself. For a graph this means
+the final `goal` module. Its imports and earlier roles are in scope;
+for example, [the short difference proof](../examples/slices/first_diff_short.proof)
+uses `goal.entry` in `live`. A forward reference, a missing helper, an
+extra role or an unproved body fails. Standalone `proof` commands,
+specifications and imported helpers require ordinary declarations.
+`--dump-obligations` always shows the explicit statements so you can
+review the obligations before writing a proof.
+
 ### A compound precondition
 
 ```sh
@@ -371,8 +435,8 @@ doubling identities for any `f` satisfying `Series(f)`. Its even proof
 first moves the subtracted square to the other side of the identity,
 then proves the subtraction is defined and cancels the square.
 
-Keep every theorem in order with the exact name and statement. Binder
-names can change. Matching compares de Bruijn syntax after sharing identical
+For explicit theorems keep the exact name and statement. Binder names
+can change. Matching compares de Bruijn syntax after sharing identical
 subterms, without unfolding definitions. Use local `let` bindings for helper
 proofs and explicit calls such as `add(x,y)`. Imports, infix declarations,
 extra globals and holes are refused. The usual [source limits](#files-and-names)
@@ -426,6 +490,49 @@ may indicate a resource limit; it does not prove a negation. `goals` stops
 at the first unsolved obligation. `bench` checks, encodes and independently
 replays, reporting nanoseconds, sizes and process memory. See the
 [benchmark procedure and results](BENCHMARKS.md).
+
+## Inspect proof costs
+
+```sh
+blood-oath proof check math/addition.proof --costs
+blood-oath proof bench math/combined.proof --dag --costs --json > build/costs.json
+```
+
+Use `--costs` with `proof` commands, `claim`, `prove`, `replay` or `equiv`.
+`--dump-obligations` only prints a template, so it cannot be combined with
+`--costs`. With `--json`, the optional `costs` object has two parts:
+
+- `checking` describes **one successful check of the final module or
+  graph**. `modules[i].declarations[j]` uses zero-based indices in the
+  checked tables. Each declaration includes its name and `statement_nodes`,
+  `definition_nodes` and `proof_nodes`. For a successful `claim` the graph
+  is the specification. An OCV1 violation has no proof tables to profile.
+- `elaboration` is an array of passes. `source` includes bodies;
+  `statements` skips theorem bodies in source replay. Raw replay against
+  `.ocs` or `.ogs` has an empty array. Linked checks label the passes
+  they actually run: `specification`, `attachment`, `callee`, with `left `
+  or `right ` prefixes for comparisons. Linked replay can still elaborate
+  the specification. Source module names identify files; checked graph
+  indices identify the final order after composition. Supplied prefixes
+  use `reserved_nodes` without charging source fuel for their declarations.
+
+Each pass, module and declaration has a `work` record. `fuel` is the sum
+of `synthesis_fuel`, `conversion_fuel` (including reduction and substitution)
+and `traversal_fuel` (source operations such as rewriting). `nodes` counts
+table entries. `peak_nodes` measures the largest live arena, including
+the prefix; take the maximum across declarations. `arena_nodes_remaining`
+is the space above that peak. `fuel_remaining` and `nodes_remaining` are
+balances after the row, within the module for a declaration. A module
+starts with at most 2,000,000 ticks and 32,768 nodes, further bounded by
+the graph balance. A graph has 16,000,000 ticks and 262,144 nodes. The
+live arena holds 65,536 nodes.
+
+The [observer](../proof/costs.blood) rechecks declarations in order after
+ordinary verification and compares the totals with that check. The
+numbers describe proof work, excluding linking, proof search, the evaluator
+and the observer's own extra pass. Timings with `--costs` include additional
+work. Reports stay out of statements, certificates, Claims and caches.
+See [three measured attachments](BENCHMARKS.md#attachment-size-and-cost).
 
 ## Following the sorting proof
 

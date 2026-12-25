@@ -1,0 +1,80 @@
+# Which Blood programs can I verify?
+
+Start with the row closest to your function. Each row describes a combination
+exercised by the linked verifier on Blood 0.0.23 (BIR v31, `oath-bir-v4`).
+Combining features from different rows may produce a different control-flow
+graph. An unlisted combination has no coverage claim here.
+
+| How to state the promise | Inputs and result | Where to start |
+|---|---|---|
+| Inline `requires` / `ensures` | Scalar `Report` entry, at most 64 input bits in total | [Contract attachments](PROOFS.md#attaching-a-proof-to-a-blood-function) |
+| Frozen scalar Claim | Integer words, including nonnegative `i64`; same `Report` limit | [Domain, reference and admission](FROZEN.md#review-the-claim) |
+| Frozen slice Claim | `Library` entry with at least one borrowed view; `[u32]`, `[u32; N]`, `u32` and `u64` parameters; word result | [Bounds, exactness and admission](SLICES.md#separate-safety-from-sortedness) |
+
+## Combinations with checked proofs
+
+The examples below obtain `PROVED` with the indicated evidence. **Automatic**
+means the built-in producer supplied the proof. **Attached** means you supply
+the proof terms, including any loop invariant or decrease argument. **Reuse**
+means an existing certificate supplies part of the proof. Every route
+reconstructs the obligations and checks the terms from the fixed signature.
+
+| Mode | Combination exercised | Proof and fixture |
+|---|---|---|
+| Contract | Byte or `u32` pair, precondition, subtraction, division by two, widened postcondition | Automatic: [`midpoint`, `midpoint_u32`](../examples/midpoint.blood), [both widths](../oath/bridge_tests.blood) |
+| Contract | `bool` branch with `u8` and `u32` alternatives extended to `u64`; full `u64` identity | Automatic: [width and extension tests](../oath/guards_tests.blood) |
+| Contract | Boolean result or `()` result with an `ensures` binder | Automatic: [result tests](../oath/contract_tests.blood) |
+| Contract | Nested direct scalar calls with a branch in the innermost function | Automatic: [`helper` and `choose`](../oath/guards_tests.blood) |
+| Contract | Two bytes, compound domain and checked subtractions | Attached: [`remaining`](../examples/remaining.blood), [proof](../examples/remaining.proof) |
+| Contract | One `while`, byte state, exit postcondition and exclusion of zero | Attached: [`countdown`](../examples/countdown.blood), [proof](../examples/countdown.proof) |
+| Contract | Eight Boolean inputs, immutable local array, bounded first-true scan | Automatic: [`first`](../examples/first.blood), [scan tests](../oath/scan_tests.blood). This is a dedicated scan pattern. |
+| Contract | Direct recursion on one byte, with a precondition on each activation | Attached: [`recede`](../examples/recede.blood), [proof](../examples/recede.proof) |
+| Frozen scalar | Nonnegative `i64`, one addition or one `while` with two live scalar cells | Attached: [`double`](../examples/frozen/double.proof), [`repeated`](../examples/frozen/repeated.proof); [compare them](FROZEN.md#check-a-substitution) |
+| Frozen scalar | Two sibling recursive calls, first result live across the second, scalar return | Attached: [`bisect`](../examples/frozen/bisect.blood), [proof](../examples/frozen/bisect.proof) |
+| Frozen scalar | One recursive helper returning `(i64, i64)`, projection, `/ 2`, `% 2`, direct scalar helper, scalar entry result | Attached: [`split`](../examples/frozen/split.blood), [proof](../examples/frozen/split.proof); [comparison with `bisect`](../oath/recursion_replay_tests.blood) |
+| Slices | `[u32; 2]`, `[u32]`, `u64` index and `u32` fallback; guarded reads and truncation | Attached: [`pick`](../lean/Checks/views/mixed.blood), [proof](../lean/Checks/views/mixed.proof) |
+| Slices | Two slices, one loop, separate read guards and an early return | Attached: [`first_diff`](../examples/first_diff.blood), [proof](../examples/slices/first_diff_short.proof) |
+| Slices | One slice, one key, one loop with two counters and a conditional increment | Attached: [`count_lt`](../examples/slices/count_lt.blood), [proof](../examples/slices/count_lt_short.proof) |
+| Slices | One slice, key, one interval loop and a direct `u32` midpoint call | Reuse: [`binary_search` and `upper_bound`](../examples/binary_search.blood), [caller and scalar proof](SLICES.md#reuse-a-scalar-proof), [helper substitution](SLICES.md#substitute-a-helper) |
+
+For **substitution**, both sides need the same approved Claim. Scalar
+examples compare a loop to a straight-line function and two different
+recursive strategies. The slice examples compare the same caller with
+different verified midpoint helpers. They require a separate equality
+proof even on unsorted inputs, where the insertion position is unspecified.
+
+## Boundaries and negative controls
+
+| Combination or change | What happens | Fixture |
+|---|---|---|
+| Byte midpoint adds before dividing | `REFUTED` at `(2,254)` by checked overflow | [`naive`](../examples/midpoint.blood), [replay](../integration/cli_tests.blood) |
+| Signed literal below zero, signed wrapping arithmetic or unsafe signed conversion | Translation refused | [Signed profile](../oath/signed_tests.blood) |
+| Two sequential or nested scalar loops, extra back edge or side entry | Translation refused | [Loop cuts](../oath/loop_tests.blood) |
+| Mutual recursion, two recursive bodies, two recursive arguments or recursion mixed with a loop | Translation refused | [Recursive cuts](../oath/recursion_tests.blood) |
+| Recursive triple or `(u8,u8)` result | Translation refused. The tested pair is internal to the signed profile. | [Tuple controls](../oath/recursion_tests.blood) |
+| View parameter changed to mutable, taken or written; mismatched call argument or linked helper frame | Translation or binding refused | [Immutable closure tests](../oath/view_tests.blood) |
+| Read without a length guard; helper with an unmet precondition | `REFUTED` at the read or call site. A false inferred `IndexMax` instead leaves a proof gap. | [Slice cases](../integration/slice_tests.blood), [bound order](../oath/view_tests.blood) |
+| One-sided difference test; count `≤ key` instead of `< key` | `REFUTED` with checked expected value `1` and observed value `2` or `3`, respectively | [Difference](../integration/slice_tests.blood), [count](../integration/authoring_tests.blood) |
+| Missing `swap` on the left of a slice substitution | An individual proof can succeed; substitution is refused | [Attachment and swap controls](../integration/slice_tests.blood) |
+
+Some fixtures test **translation and concrete execution only**. For
+example, the [loop tests](../oath/loop_tests.blood) exercise a call before
+a loop, a short-circuit condition and an early exit. Those runs establish
+no general proof for arbitrary calls inside loops.
+
+## Try your own function
+
+1. Select the function by name and run `blood-oath prove PATH FUNCTION
+   --dump-obligations`. For a frozen Claim, also pass `--frozen FILE.oath`
+   and `--expect-claim DIGEST`. A printed template means translation succeeded.
+2. Provide the required [roles](PROOFS.md#short-attachments) and run `prove`
+   with `--proof FILE.proof --budget 0 --costs`. A slice caller may also
+   need `--callee-proof`. Keep the `.ocs`/`.ocp` or `.ogs`/`.ogp` pair together.
+3. Use **linked** `replay` to check the binding to the program. Unsupported
+   translation, an incomplete proof and a resource refusal all give
+   `UNKNOWN`. Only a confirmed violation gives `REFUTED`.
+
+See the [BIR bridge](BRIDGE.md) for precise restrictions and the
+[verification report](PROGRESS.md#proved-in-lean) for independent Lean
+coverage. Source lowering, code generation and actual runtime resource
+limits remain [outside the proof](PROGRESS.md#still-trusted).

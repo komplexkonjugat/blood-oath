@@ -1,0 +1,4 @@
+import spec
+
+attach domain := refl
+attach expected := refl

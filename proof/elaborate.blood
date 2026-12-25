@@ -61,6 +61,21 @@ priv fn Elab.bind(mut e: Elab, tree: Syntax, lambda: bool, parameters: Vec<Param
     }
 }
 
+// An attachment already has a closed statement. For a leading lambda,
+// bind checks each domain (including written annotations) and checks the
+// body against the residual goal. Re-converting the entire synthesized Pi
+// here would repeat that last conversion under all the same binders.
+fn Elab.attachment_body(mut e: Elab, tree: Syntax, id: u64, goal: u32) -> u32 fails { Diagnostic, oath.core.Refusal } {
+    let node = tree.nodes[id]
+    if node.form is .Bind { lambda: true, parameters, body } {
+        e.at = node.at
+        e.depth += 1
+        defer { e.depth -= 1 }
+        return e.bind(tree,true,parameters,body,.Some(goal))?.term
+    }
+    e.lower(tree,id,.Some(goal))?.term
+}
+
 fn Elab.small(mut e: Elab, at: Position, carrier: u32) fails { Diagnostic, oath.core.Refusal } {
     if e.k.sort(carrier, 0)? != 0 {
         fail e.issue(at, "universe", "identity requires a carrier in Type", .None, .Some(carrier))
