@@ -46,11 +46,22 @@ inductive Instr where
   | trap (kind : Trap) (site : Origin)
   deriving DecidableEq, Repr
 
+-- Computed from the decoded blocks. Neither the step function nor the
+-- execution relation uses this decomposition.
+structure Plan where
+  preheader : Nat
+  header : Nat
+  latch : Nat
+  captures : List Nat
+  fields : List (Nat × Bool) -- slot, true for Bool and false for Nat
+  deriving DecidableEq, Repr
+
 structure Program where
   name : List Nat
   params : List Ty
   result : Ty
   blocks : List (List Instr)
+  loop : Option Plan
   deriving DecidableEq, Repr
 
 structure Frame (α : Type) where

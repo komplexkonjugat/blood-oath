@@ -14,6 +14,7 @@ inductive Post where
 -- Larger literals and witnesses need a separate binary quotation.
 def Expr.inScope (arity : Nat) : Expr → Bool
   | .input i => i < arity
+  | .field _ => false
   | .lit n => n ≤ 64
   | .add a b | .sub a b | .mul a b => a.inScope arity && b.inScope arity
   | .div a d => a.inScope arity && d < 64
@@ -21,6 +22,7 @@ def Expr.inScope (arity : Nat) : Expr → Bool
 
 def Test.inScope (arity : Nat) : Test → Bool
   | .lit _ => true
+  | .flag _ => false
   | .eq a b | .lt a b | .le a b => a.inScope arity && b.inScope arity
   | .fits _ a => a.inScope arity
   | .both a b => a.inScope arity && b.inScope arity
