@@ -82,7 +82,7 @@ unusable program search path. It checks 24 standalone and 21 graph
 pairs, repeats them at zero fuel and refuses requests over the budget.
 Only the optional last argument starts a separate Blood checker
 for each differential test. The [workflow](../.github/workflows/lean.yml)
-uses Blood 0.0.23 to generate the 0.4.0 corpus, verifies the archive, compares
+uses Blood 0.0.23 to generate the 0.4.1 corpus, verifies the archive, compares
 the mathematical pairs to the [standalone](../integration/proofs.sha256)
 and [graph](../integration/graphs.sha256) pins and checks the
 compiler-specific `proofs/LINKED.sha256` manifest.
@@ -704,12 +704,13 @@ includes their types, proof bodies and transitive dependencies, including those
 from Lean's library. The checker starts without the project's imported
 environment.
 
-The driver requires `nanoda` to find every named theorem. In both
-[local 0.4.0 runs](../docs/PROGRESS.md#tested), withholding `Classical.choice`
+The driver requires `nanoda` to find every named theorem. In the
+[local 0.4.1 run](../docs/PROGRESS.md#tested), withholding `Classical.choice`
 produced the required rejection. With only `propext`, `Classical.choice`
 and `Quot.sound` allowed, `nanoda` checked **201 theorem roots** and their
-dependencies (7,226 declarations) by default. `--full-artifacts` added
-79 roots for **280 roots and 8,436 declarations** in total. See
+dependencies (7,226 declarations) by default. In the separate 0.4.0
+`--full-artifacts` run, 79 additional roots brought the total to
+**280 roots and 8,436 declarations**. See
 [kernel replay measurements](../docs/BENCHMARKS.md#kernel-replay) for
 the resource limits and observed peaks.
 

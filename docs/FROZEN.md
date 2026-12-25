@@ -388,7 +388,7 @@ Changing only a private proof can preserve every statement and change
 the evidence ID. Changing the private lemmas can also change the OGS
 digest. Changing the compiler image requires fresh linked evidence.
 
-For example, upgrading from Blood Oath 0.3.3 to 0.4.0 preserves the approved
+For example, upgrading from Blood Oath 0.4.0 to 0.4.1 preserves the approved
 doubling Claim above. The executable and its sealed library change, so the four
 Implementations and both ordered comparisons need new certificates.
 Reuse the reviewed `.proof` sources with the new executable, then replay

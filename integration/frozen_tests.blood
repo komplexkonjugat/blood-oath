@@ -196,6 +196,16 @@ test "a separately approved frozen claim governs source, explicit and zero-budge
     // to use an opaque value as part of the mathematical specification.
     copy_double(dir)?
     let spec = std.sys.Fs.read_text("$dir/spec.proof")?
+    // Computing a candidate Claim can itself fail during elaboration.
+    // Preserve the source diagnostic without emitting a digest or costs.
+    std.sys.Fs.write_atomic("$dir/spec.proof",spec.replace("2*x","True"))?
+    let invalid = report(exe,dir,["claim","double.oath","--costs"],2)?
+    assert (try invalid.get("claim")) is .Err && (try invalid.get("costs")) is .Err
+    let d = invalid.get("diagnostic")?
+    assert d.get("code")?.as_str() == .Some("E_GOAL_MISMATCH") && d.get("declaration")?.as_str() == .Some("S")
+    assert (d.get("file")?.as_str() ?? "").ends_with("/spec.proof") && d.get("at")?.get("line")?.as_u64() == .Some(4u64)
+    assert d.get("expected")?.as_str() == .Some("Nat") && d.get("inferred")?.as_str() == .Some("Bool")
+    assert d.get("assumptions")?.at(0)?.get("name")?.as_str() == .Some("x")
     let hidden = "import machine\ntheorem n -> Nat { 2 }\ndef scale -> Nat { n }\n"
     std.sys.Fs.write_atomic("$dir/hidden.proof",hidden)?
     for bad in [spec.replace("def S","theorem S"),

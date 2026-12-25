@@ -69,6 +69,8 @@ An exhausted elaboration budget reports `limit` instead. Check `budget.cause`
 and the remaining fuel, arena space and, when exporting tables, node allowance.
 For long terms the printer uses `…`. Source failures in linked attachments
 also include `diagnostic` in JSON; the linked verdict is `UNKNOWN` (exit 2).
+If a specification fails to elaborate, `claim --json` returns `reason`
+and `diagnostic` without a candidate digest (exit 2).
 
 ## Reading the language
 
@@ -341,6 +343,9 @@ the parameters in the printed signature: here `x` and its unused width
 proof `_`. The consumer supplies the expected type, the canonical statement
 and its subject-specific label. You can mix explicit and short forms in
 the same file. Each role must occur exactly once, in template order.
+In an ordinary contract, refer to the earlier theorem by the name you
+wrote: `entry` after `attach entry`, or the full `entry_…` label after
+an explicit signature.
 
 | Request | Short roles in order | Other obligations |
 |---|---|---|
@@ -449,9 +454,10 @@ confirms the witness in Blood's evaluator. Keep the two files together for
 source replay. The `entry_` and `live_` labels each bind half the subject
 digest, which covers the compiler image. Regenerate the template after
 rebuilding or changing the program and review any statement changes before
-reusing a derivation. For the switch to Blood 0.0.23, use the commands
-above to instantiate `entry_KEY` and `live_KEY` again. The distribution
-already includes attachments with the labels for its bundled executable.
+reusing a derivation. For explicit signatures use the commands above
+to instantiate `entry_KEY` and `live_KEY` again. Short attachments derive
+the new names from the reconstructed statements. The distribution
+includes explicit attachments with the labels for its bundled executable.
 
 ## Checking separate evidence
 
@@ -512,9 +518,10 @@ Use `--costs` with `proof` commands, `claim`, `prove`, `replay` or `equiv`.
   `.ocs` or `.ogs` has an empty array. Linked checks label the passes
   they actually run: `specification`, `attachment`, `callee`, with `left `
   or `right ` prefixes for comparisons. Linked replay can still elaborate
-  the specification. Source module names identify files; checked graph
-  indices identify the final order after composition. Supplied prefixes
-  use `reserved_nodes` without charging source fuel for their declarations.
+  the specification. Source module names identify files or reserved roles
+  such as `spec` and `goal`. Checked graph indices identify the final
+  order after composition. Supplied prefixes use `reserved_nodes` without
+  charging source fuel for their declarations.
 
 Each pass, module and declaration has a `work` record. `fuel` is the sum
 of `synthesis_fuel`, `conversion_fuel` (including reduction and substitution)
@@ -530,8 +537,8 @@ live arena holds 65,536 nodes.
 The [observer](../proof/costs.blood) rechecks declarations in order after
 ordinary verification and compares the totals with that check. The
 numbers describe proof work, excluding linking, proof search, the evaluator
-and the observer's own extra pass. Timings with `--costs` include additional
-work. Reports stay out of statements, certificates, Claims and caches.
+and the observer's own extra pass. Whole-process timings with `--costs`
+include additional work. Reports stay out of statements, certificates, Claims and caches.
 See [three measured attachments](BENCHMARKS.md#attachment-size-and-cost).
 
 ## Following the sorting proof

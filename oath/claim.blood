@@ -214,6 +214,13 @@ priv struct ClaimReport {
     costs: Option<oath.proof.Costs> = .None
 }
 
+@derive(std.Json)
+priv struct ClaimFailure {
+    reason: str
+    @std.Json(omit_empty: true)
+    diagnostic: Option<oath.proof.Diagnostic>
+}
+
 fn claim_text(digest: str, costs: Option<oath.proof.Costs>) -> str {
     if costs is .Some(c) { "$digest\n${std.text.trim(c.render())}" } else { digest.clone() }
 }
@@ -242,8 +249,11 @@ fn claim_command(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Fs, std.sys.
                                    domain: m.domain.clone(), function: m.function.clone(), costs: cost_report(move meter) }
         if json { std.json.encode(report) } else { claim_text(a.claim,report.costs) }
     } catch {
-        Problem { why } => {
-            std.sys.Stdio.write_err_bytes("claim: $why\n") ?? ()
+        Problem { why, diagnostic } => {
+            if json {
+                let error = ClaimFailure { reason: why, diagnostic }
+                std.sys.Stdio.write_out("${std.json.encode(error)}\n") ?? ()
+            } else { std.sys.Stdio.write_err_bytes("claim: $why\n") ?? () }
             return 2
         }
     }
