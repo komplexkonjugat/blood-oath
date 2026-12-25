@@ -1,0 +1,183 @@
+/// Immutable arguments keep their original parameter index across all
+/// loop visits. Only scalar slots may be stored, taken or returned.
+namespace oath
+
+priv fn view_slot(m: compiler.BirModule, f: compiler.BirFunction, i: u32) -> bool fails { Problem } {
+    if i.to_u64() >= f.slots.len() { fail Problem { why: "missing Library slot" } }
+    let ty = f.slots[i.to_u64()].ty.to_u64()
+    if ty >= m.types.len() { fail Problem { why: "missing Library type" } }
+    m.types[ty] is .Slice | .Array
+}
+
+priv fn plain_word(m: compiler.BirModule, i: u32) -> bool {
+    m.types.get_cloned(i.to_u64()) is .Some(.Scalar { scalar: .U32 | .U64 } | .Bool | .Unit)
+}
+
+priv fn validate_access(m: compiler.BirModule, f: compiler.BirFunction, inst: compiler.BirInst, main: bool)
+    fails { Problem }
+{
+    let bad = Problem { why: "unsupported Library operation, ownership or escape" }
+    // SliceLen can leave a hole in the register numbering. View-typed
+    // holes may never acquire values, even on an infeasible branch.
+    let (result,other) = compiler.op_defs(inst.op)
+    if other is .Some { fail bad }
+    if result is .Some(r) && !plain_word(m,f.reg_types.get_cloned(r.to_u64()) ?? fail bad) { fail bad }
+    // Both endpoints and the entire projection, including its bound, must
+    // agree. The evaluator may use the ownership copy of a place.
+    match inst.op {
+        .Copy { dst, src } => {
+            let .Some(.CopyReg { dst: d, src: .Inspect { reg } }) = inst.ownership else { fail bad }
+            if d != dst || reg != src { fail bad }
+        }
+        .LoadPlace { dst, place } => {
+            let .Some(.Copy { dst: d, access: .Root { at } }) = inst.ownership else { fail bad }
+            if d != dst || blood.codec.pack(at) != blood.codec.pack(place) { fail bad }
+            if view_slot(m,f,place.root)? {
+                if place.projections.len() != 1 || !(place.projections[0] is .Index) { fail bad }
+            } else if place.projections.len() != 0 { fail bad }
+        }
+        .TakeSlot { dst, slot: i } => {
+            let .Some(.Take { dst: d, access: .Root { at } }) = inst.ownership else { fail bad }
+            if d != dst || at.root != i || at.projections.len() != 0 || view_slot(m,f,i)? { fail bad }
+        }
+        _ if inst.ownership is .Some => fail bad
+        .StorePlace { place, .. } => if view_slot(m,f,slot(place)?)? { fail bad }
+        .SliceLen { place, .. } => if !view_slot(m,f,slot(place)?)? { fail bad }
+        .Call { callee, args, .. } => {
+            if !main || function_index(m,callee)? == 0 || args.len() != 2 ||
+               !args.all(|a| a is .ByValue { convention: .Read, .. }) { fail bad }
+        }
+        .Binary { op, operand_ty, .. } => {
+            if width(m,operand_ty)? < 8 || !(op is .IntAddChecked | .IntSubChecked | .IntMulChecked |
+                .IntDivChecked | .IntRemChecked | .IntAddNoWrap | .IntSubNoWrap | .IntMulNoWrap |
+                .IntDivNonZero | .IntRemNonZero | .Eq | .Ne | .Lt | .Le | .Gt | .Ge) { fail bad }
+        }
+        .Const { .. } | .Cast { kind: .IntExtendUnsigned, .. } => ()
+        .Cast { kind: .IntTrunc, .. } if main => ()
+        _ => fail bad
+    }
+}
+
+fn check_views(p: Program) fails { Problem } {
+    let m = p.module
+    let bad = Problem { why: "invalid immutable closure or type table" }
+    if m.functions.len() != p.leaves.len()+1 || m.functions.len() > 32 { fail bad }
+    for i in 0..m.types.len() {
+        if !plain_word(m,i.to_u32()) && !parameter(m,i.to_u32())?.sequence() { fail bad }
+        for j in 0..i { if m.types[i] == m.types[j] { fail bad } }
+    }
+    for k in 0..m.functions.len() {
+        let row = m.functions[k]
+        let f = row.function
+        bad.why = "invalid immutable function $k: signature, effects or frame"
+        if function_index(m,row.def)?.to_u64() != k || f.blocks.len() == 0 || f.blocks.len() > 64 ||
+           f.slots.len() > 64 || f.reg_types.len() > 256 || f.params.len() == 0 || f.params.len() > f.slots.len() ||
+           f.needs.len() != 0 || f.fails is .Some || f.wired.len() != 0 || f.uses_arena || f.budget is .Some ||
+           f.call_caps.len() != 0 || f.export_name is .Some || f.overflow is .Some || f.always_inline ||
+           f.inline_hint || f.inline_never || f.cold || f.target_mask != 255 || f.signal_safe ||
+           f.target_features != 0 || parameter(m,f.return_type)?.sequence() ||
+           f.reg_types.any(|ty| ty.to_u64() >= m.types.len()) { fail bad }
+        if k != 0 && (f.params.len() != 2 || parameter(m,f.return_type)? != .U32 ||
+            !p.leaves.any(|leaf| leaf.id == row.def)) { fail bad }
+        let targets = Set.new<u32>()
+        for b in f.blocks {
+            for inst in b.insts {
+                if inst.op is .Call { callee, .. } { let _ = targets.insert(callee) }
+            }
+        }
+        if targets.len() != f.call_muts.len() { fail bad }
+        for j in 0..f.call_muts.len() {
+            let record = f.call_muts[j]
+            if !targets.contains(record.callee) || record.args.len() != 0 ||
+               (j > 0 && record.callee <= f.call_muts[j-1].callee) { fail bad }
+        }
+        bad.why = "expected plain ownership in immutable function $k"
+        let counted = f.counted ?? fail bad
+        if counted.slots.len() != f.slots.len() || counted.regs.len() != f.reg_types.len() ||
+           counted.blocks.len() != f.blocks.len() || counted.regs.any(|r| r.borrowed || r.needs_zero) ||
+           counted.slots.any(|r| r.borrowed || r.needs_zero) { fail bad }
+        let seen = false
+        let local = 0u32
+        for i in 0..f.slots.len() {
+            let s = f.slots[i]
+            bad.why = "invalid immutable slot $i in function $k"
+            if s.id.to_u64() != i || s.guarded || !(s.ownership is .Ordinary) { fail bad }
+            if s.pres_local is .Some(j) {
+                if j != local { fail bad }
+                local += 1
+            }
+            if i < f.params.len() {
+                let arg = f.params[i]
+                let ty = parameter(m,arg.ty)?
+                bad.why = "invalid immutable parameter $i (${ty.label()}) in function $k"
+                if arg.slot != s.id || s.ty != arg.ty || arg.name != s.name || arg.convention != .Read ||
+                   s.pres_local != .Some(s.id) || (k != 0 && ty != .U32) { fail bad }
+                if ty.sequence() {
+                    if !(s.kind is .ParamBorrow) { fail bad }
+                    seen = true
+                } else if !(s.kind is .ParamValue) { fail bad }
+            } else if !plain_word(m,s.ty) || !(s.kind is .Local || (s.kind is .Temp && s.pres_local is .None)) {
+                fail bad
+            }
+        }
+        if k == 0 && !seen { fail Problem { why: "no immutable view parameter" } }
+        for b in f.blocks {
+            for inst in b.insts { validate_access(m,f,inst,k == 0)? }
+            if b.term is .Trap { kind, .. } && !(kind is .IntegerOverflow | .DivisionByZero | .RequiresViolation | .EnsuresViolation) {
+                fail Problem { why: "unsupported trap in immutable function $k" }
+            }
+        }
+    }
+}
+
+fn Trace.access(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst: compiler.BirInst, site: Site)
+    -> bool fails { Problem }
+{
+    let bad = Problem { why: "invalid immutable view, index, cast or call", site: .Some(site) }
+    let (dst,v) = match inst.op {
+        .SliceLen { dst, place } => {
+            let input = read(frame.slots,slot(place)?)?
+            if input >= t.inputs || !(t.values[input].expr is .View(.Slice)) { fail bad }
+            (dst,Scalar { width: 64, expr: .Length(input) })
+        }
+        .LoadPlace { dst, place } if place.projections.len() != 0 => {
+            let .Index { index: r, elem_ty, bounds } = place.projections[0] else { fail bad }
+            let input = read(frame.slots,place.root)?
+            let index = read(frame.regs,r)?
+            if input >= t.inputs || !(t.values[input].expr is .View) || t.values[index].width != 64 ||
+               parameter(m,elem_ty)? != .U32 { fail bad }
+            t.events.push(.Guard { result: t.values.len(), site,
+                trap: if bounds is .Proved { .None } else { .Some(.BoundsCheck) } })
+            (dst,Scalar { width: 32, expr: .Indexed { input, index, bounds } })
+        }
+        .Cast { dst, src, src_ty, dst_ty, kind: .IntTrunc } => {
+            let x = read(frame.regs,src)?
+            if parameter(m,src_ty)? != .U64 || parameter(m,dst_ty)? != .U32 || t.values[x].width != 64 { fail bad }
+            (dst,Scalar { width: 32, expr: .Trunc(x) })
+        }
+        .Call { dst, callee, args } => {
+            let actual = arguments(frame,args)?
+            if actual.len() != 2 || t.values[actual[0]].width != 32 || t.values[actual[1]].width != 32 { fail bad }
+            t.events.push(.Guard { result: t.values.len(), site, trap: .None })
+            (dst,Scalar { width: 32, expr: .Invoke { callee, x: actual[0], y: actual[1] } })
+        }
+        _ => return false
+    }
+    t.values.push(v)
+    frame.assign(m,t,dst,t.values.len()-1)?
+    true
+}
+
+fn Trace.check_calls(t: Trace, p: Program) fails { Problem } {
+    let reached = Set.new<u32>()
+    for v in t.values {
+        if v.expr is .Invoke { callee, .. } { let _ = reached.insert(callee) }
+        if v.expr is .Binary { op: .IntDivChecked | .IntDivNonZero | .IntRemChecked | .IntRemNonZero, y, .. } &&
+           !(t.values[y].expr is .Literal(d) && d > 0 && d <= 64) {
+            fail Problem { why: "expected a positive, small constant divisor" }
+        }
+    }
+    if reached.len() != p.leaves.len() || !p.leaves.all(|leaf| reached.contains(leaf.id)) {
+        fail Problem { why: "the caller does not cover the linked scalar definitions" }
+    }
+}

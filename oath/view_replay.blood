@@ -1,0 +1,126 @@
+/// Read the exact same graph on warm, cold and explicit replay. Installed
+/// files are needed only to produce a graph. Approval always re-elaborates
+/// and checks the consumer's independently selected specification.
+namespace oath
+
+@derive(bind.Pack)
+priv struct ViewEvidence {
+    tag: str = "oath.evidence.slices.v2"
+    subject: str
+    inputs: Vec<ViewArg>
+    ogs: str
+    ogp: str
+    ocv: str
+}
+
+fn run_views(p: Program, path: str, opt: Options, mut report: Report) -> Option<Verdict>
+    needs { std.sys.Fs } fails { Problem }
+{
+    report.mode = "slices"
+    report.evidence_format = LINKED_GRAPH
+    report.implementation = implementation(p)
+    let expected = opt.expected ?? fail Problem { why: "frozen verification requires --expect-claim" }
+    let key = binding(expected,report.implementation)
+    report.subject = key.clone()
+    let request = view_manifest(path)?
+    let src = frozen_input(opt,key)?
+    let artifact = Artifact { frames: oath.proof.GraphFrames {} }
+    let graph: Vec<oath.core.Segment> = []
+    let counter: Option<ViewPoint> = .None
+    let supplied: Option<ViewHeader> = .None
+    if opt.counter is .Some(text) { counter = .Some(request.point(text)?) }
+    if src is .Some(file) {
+        if file.ends_with(".ocv") {
+            let bytes = std.sys.Fs.read_regular_bounded(file,oath.proof.GRAPH_BYTES)
+                ?? fail Problem { why: "cannot read bounded OCV3 evidence at $file" }
+            let (h,x,e) = decode_view_counter(bytes.view_of(),request)?
+            if counter is .Some(point) {
+                if x != point { fail Problem { why: "cached counterexample differs from the requested point" } }
+            }
+            counter = .Some(move x)
+            supplied = .Some(move h)
+            artifact = move e
+        } else { artifact = read_artifact(file)? }
+        graph = artifact.decode()?
+    }
+    let library = if src is .Some { graph } else { view_library(p.base)? }
+    let a = approve_views(path,move request,library)?
+    report.claim = a.claim.clone()
+    if expected != a.claim { fail Problem { why: "structured specification differs from --expect-claim" } }
+    let t = trace(p)?
+    let cost = oath.core.GraphUsage { declarations: 0, nodes: 0, fuel: 0, conversion_fuel: 0, peak_nodes: 0 }
+    let inputs = a.request.witness.clone()
+    let verdict: Verdict = if counter is .Some(x) {
+        a.interface(p,t)?
+        t.validate_args(x.args)?
+        inputs = x.args.clone()
+        report.evidence_format = VIEW_COUNTER
+        let roots = a.counter(x,key)?
+        if opt.obligations || opt.dump { report.goals = view_template(p,t,a,roots)? }
+        if opt.obligations { return .None }
+        if src is .None {
+            let file = opt.attachment ?? fail Problem { why: "supply --proof for the checked point" }
+            let parts = a.attach(file)?
+            seal_roles(roots,mut parts[parts.len()-1])?
+            artifact = artifact_of(parts)?
+            graph = artifact.decode()?
+        }
+        a.check_roles(graph,graph.len()-1,roots)?
+        cost = checked_graph(graph)?
+        let (h,v) = confirm_view_counter(p,t,a,x)?
+        if supplied is .Some(record) {
+            if record != h { fail Problem { why: "OCV3 binding or observation differs from replay" } }
+        }
+        artifact.ocv = view_counter_bytes(h,x.args,artifact)?
+        .Refuted(move v)
+    } else {
+        let side = view_side(p,move a,move t)?
+        if opt.dump_callee {
+            let l = side.leaf ?? fail Problem { why: "missing linked scalar definition" }
+            report.goals = contract_template(p.leaf(p.leaves[0].id)?,l.body,l.portable())?
+            return .None
+        }
+        if opt.obligations {
+            let goals = side.approved.roles(side.trace,key,.None,side.leaf is .Some)?
+            report.goals = view_template(p,side.trace,side.approved,goals)?
+            return .None
+        }
+        if src is .None {
+            let file = opt.attachment ?? fail Problem { why: "no structured evidence; supply --proof or a checked cache entry" }
+            artifact = side.attachment(p,file,opt.budget,opt.callee_proof)?
+            graph = artifact.decode()?
+        }
+        let last = graph.len()-1
+        side.check(graph,last)?
+        cost = checked_graph(graph)?
+        side.confirm(p)?
+        if opt.dump {
+            let swap = side.leaf is .Some && graph[graph[last].deps[1]].spec.entries.len() == 3
+            let goals = side.approved.roles(side.trace,key,.None,swap)?
+            report.goals = view_template(p,side.trace,side.approved,goals)?
+        }
+        let usage = oath.core.Usage { fuel: cost.fuel, peak_nodes: cost.peak_nodes }
+        .Proved { admitted: "unavailable", excluded: "unavailable", total: "unavailable",
+                  nodes: cost.nodes, usage, ocs: 0, ocp: 0 }
+    }
+    let dest = src.clone() ?? ""
+    if src is .None && opt.cache is .Some(dir) {
+        std.sys.Fs.make_dir_all(dir) ?? fail Problem { why: "cannot create the evidence cache at $dir" }
+        let ext = if counter is .Some { "ocv" } else { "ogp" }
+        dest = "$dir/$key.$ext"
+        artifact.store(opt.file,path,dest)?
+    }
+    if opt.output is .Some(output) {
+        artifact.store(opt.file,path,output)?
+        dest = output.clone()
+    }
+    report.evidence = move dest
+    report.cached = src is .Some && opt.evidence is .None
+    report.structured = .Some(view_witness(inputs))
+    let stats = artifact.statistics(graph.len(),cost)
+    let id = ViewEvidence { subject: key.clone(), inputs: move inputs, ogs: stats.ogs_sha256.clone(),
+                            ogp: stats.ogp_sha256.clone(), ocv: sha(artifact.ocv.view_of()) }
+    report.evidence_id = sha(blood.codec.pack(id).view_of())
+    report.graph = .Some(move stats)
+    .Some(move verdict)
+}

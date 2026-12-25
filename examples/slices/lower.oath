@@ -1,0 +1,7 @@
+{
+    "version": 2, "mode": "slices", "model": "oath-bir-v4",
+    "target": "example.binary_search", "callee": "example.midpoint_u32",
+    "inputs": ["[u32]", "u32"], "result": "u32", "witness": [[1,1],1],
+    "spec": "search.proof", "domain": "Domain", "limit": "Limit",
+    "condition": "Sorted", "function": "Lower"
+}

@@ -1,0 +1,77 @@
+namespace oath
+
+const VIEW_FIXTURE: str = "lean/Checks/views"
+const VIEW_CLAIM: str = "cb0e2f4bf52b8961c9cdfea850780ad2e17d4ff668848bd2d3e1bfc62f677523"
+
+// Normalize only the image-dependent names for the independent Lean
+// fixtures. Replay below uses the unmodified labels and all graph hashes.
+fn view_fixture(name: str, p: Program, move graph: Vec<oath.core.Segment>)
+    needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, oath.core.BadFrame }
+{
+    let hex = ""
+    for i in 3..graph.len() {
+        let part = graph[i].clone()
+        for d in mut part.spec.entries {
+            if d.name.starts_with("entry_") && d.name.len == 38 { d.name = "entry" }
+            if d.name.starts_with("live_") && d.name.len == 37 { d.name = "live" }
+        }
+        let s = std.enc.hex_str(part.spec.encode()?.view_of())
+        let e = std.enc.hex_str(part.spec.certificate(part.proofs)?.view_of())
+        hex = "$hex$s\n$e\n"
+    }
+    let envelope = std.enc.hex_str(p.module.bytes.view_of())
+    let suffix = if name == "mixed" { "graph" } else { "fault" }
+    assert std.sys.Fs.read_text("$VIEW_FIXTURE/$name-$suffix.hex")? == hex
+    assert std.sys.Fs.read_text("$VIEW_FIXTURE/$name-bir.hex")? == "$envelope\n"
+}
+
+test "a translator erasing a discarded read or substituting a verified but unlinked callee proves a false specification" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-mistranslated")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let lib = view_library("build/bin/bridge")?
+    for name in ["read","call"] {
+        let path = "$VIEW_FIXTURE/$name.oath"
+        let src = "$VIEW_FIXTURE/$name.blood"
+        let p = compile_view(std.sys.Fs.read_text(src)?,"probe.$name")?
+        let a = approve_views(path,view_manifest(path)?,lib)?
+        assert a.claim == VIEW_CLAIM
+        let real = view_side(p,a.clone(),trace(p)?)?
+        let faulty = real.clone()
+        real.confirm(p)?
+        if name == "read" {
+            let t = real.trace
+            assert t.events.len() == 2 && t.events[0] is .Guard { result, .. } && t.values[result].expr is .Indexed
+            assert t.events[1] is .Return(x) && t.values[x].expr is .Literal(1)
+            let xs: Vec<ViewArg> = [ViewArg { ty: .Slice }]
+            assert observe_library(p,t,xs)? is .Fault { kind: .Some(.BoundsCheck), .. }
+            faulty.trace.events = [t.events[1]]
+            assert faulty.trace.observe_views(xs,[])? is .Normal(1)
+        } else {
+            let q = compile_view(std.sys.Fs.read_text("$VIEW_FIXTURE/good.blood")?,"probe.call")?
+            let good = std.enc.hex_str(q.module.bytes.view_of())
+            assert std.sys.Fs.read_text("$VIEW_FIXTURE/good-bir.hex")? == "$good\n"
+            assert p.module.bytes != q.module.bytes
+            assert view_frame(p.module,0,p.module.types,[])? == view_frame(q.module,0,p.module.types,[])?
+            let xs: Vec<ViewArg> = [ViewArg { ty: .Slice, items: [0] }]
+            assert observe_library(p,real.trace,xs)? is .Normal(0)
+            assert observe_library(q,trace(q)?,xs)? is .Normal(1)
+            faulty.leaf = .Some(leaf_goals(q.leaf(q.leaves[0].id)?,lib[0])?)
+        }
+        let artifact = faulty.attachment(p,"$VIEW_FIXTURE/$name.proof",MAX_SEARCH)?
+        let graph = artifact.decode()?
+        let root = graph.len()-1
+        faulty.check(graph,root)?
+        let _ = checked_graph(graph)?
+        assert (try real.check(graph,root)) is .Err
+        let file = "$dir/${real.key}.ogp"
+        artifact.store(src,path,file)?
+        let opt = Options { file: src.clone(), target: p.target.clone(), frozen: .Some(path.clone()),
+                            expected: .Some(VIEW_CLAIM), budget: 0, evidence: .Some(file) }
+        assert (try frozen_report(p,opt)) is .Err
+        opt.evidence = .None
+        opt.cache = .Some(dir.clone())
+        assert (try frozen_report(p,opt)) is .Err
+        view_fixture(name,p,move graph)?
+    }
+}

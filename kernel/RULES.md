@@ -26,9 +26,9 @@ digest. [Replay](../oath/replay.blood) compares the whole expected OCS byte
 for byte and checks every definition and proof, including the prefix.
 The core checks terms. Source lowering and [BIR translation](../oath/trace.blood)
 are separate assumptions of linked Blood replay. A separate [Lean check](#independent-certification)
-relates selected judgments to the scalar BIR machine.
+relates selected judgments to the scalar and immutable BIR machines.
 See the [linked goals](../docs/BRIDGE.md) for the precise subject fields,
-the five prefix digests, and examples of the generated terms.
+prefix digests and examples of the generated terms.
 
 For each assignment in range, the [run](../math/run.proof) must return
 normally exactly when the specified domain holds, and be excluded exactly
@@ -38,7 +38,7 @@ do neither. [Correct](../math/bridge.proof) also constrains the actual
 returned value on admitted inputs. A separate `Admitted` theorem and
 agreement with Blood's evaluator on that witness guard against vacuity.
 
-For a [frozen specification](../docs/FROZEN.md), the consumer separately
+For a [scalar frozen specification](../docs/FROZEN.md), the consumer separately
 approves the typed domain and result function. It rejects every opaque
 dependency of these definitions, including dependencies in their types.
 The [frozen entry](../oath/frozen.blood) quantifies over naturals with
@@ -56,6 +56,25 @@ import order. [Linked replay](../oath/frozen_replay.blood) compares every
 prefix module's dependencies and declaration tables, plus the exact
 reconstructed root statements and labels. It checks all proofs, including
 those in the prefix and private modules, with `check_graph` from scratch.
+
+For [immutable inputs](../docs/SLICES.md), the consumer additionally pins
+`loops` and `views` and approves four transparent definitions. For each
+typed list or word argument, let `R` express representation (word widths,
+lengths and fixed dimensions). The [reconstructed roles](../oath/view_terms.blood)
+use the ordinary list, natural number and function types:
+
+```text
+safe(x)   = R(x) ∧ domain(x)
+post(x,r) = r ≤ limit(x) ∧ (condition(x) → r = function(x))
+entry     : ∀ x, Terminates(safe(x), post(x), run(x))
+live      : Live(safe(w) ∧ condition(w), run(w))
+```
+
+With a scalar leaf, the open roles quantify over the run and its
+`Midpoint` proof. The closed roles instantiate that run with a checked
+definition in the [relocated leaf module](../docs/BRIDGE.md#from-a-scalar-proof-to-a-caller-proof).
+`equiv` requires `EqualRuns` on `safe(x)`, even when `condition(x)` is
+false. None of these roles adds a primitive or an axiom.
 
 For a [scalar loop](../docs/BRIDGE.md#scalar-loops), the run takes a
 natural visit count. At zero visits the header faults. An admitted input
@@ -148,6 +167,31 @@ one. A normal result must differ from the checked `v`. A trap must match
 in kind, function and origin. An entry precondition failure on a proved
 in-domain input violates `OnDomain`. An out-of-domain trap, an inferred
 guard failure or a value outside the representation proves no violation.
+
+### Structured counterexamples
+
+[OCV3](../oath/view_counter.blood) uses the same three length-delimited
+parts and trailing SHA-256 as OCV2, with magic `OCV3`, a 16,384-byte
+header limit and the same 4,194,304-byte record limit. The header contains,
+in order:
+
+1. Claim and Implementation digests, result type, observation, then an
+   optional `(function, optional origin)` for the failed callee requirement.
+   The trap observation itself records the blame site.
+2. The argument count (1–64), followed by each type and value in order.
+   Tags 0 and 1 denote `u32` and `u64` words; tag 2 denotes `[u32]`;
+   tag 3 carries the `u32` dimension of `[u32;N]`. A sequence value
+   contains a count and that many `u32` elements. The static length must
+   match. The decoder checks all tags, counts, ranges and canonical
+   varints against the requested signature before allocating the sequences.
+
+The graph proves `safe(x)` for a trap. A mismatching result requires
+`safe(x) ∧ condition(x)` and `function(x) == expected`. Disagreement
+alone then contradicts exactness, independently of the upper bound.
+Replay reconstructs the pointwise statements and checks the graph, executes
+the selected closure and reproduces the header. The [Lean reader](../lean/Checks/Counter.lean)
+compares the point and observation to independent inputs. Only the linked
+Blood verifier reconstructs the source and image binding.
 
 ## Closed dependent terms
 
@@ -481,15 +525,25 @@ admissibility, local table validity and an ordinary derivation of the
 relocated declarations from the empty prefix. Neither theorem establishes
 completeness on refusal.
 
-The compiled Lean checker reads both pairs of formats independently.
-[Kernel replay](../lean/KernelReplay.lean) also proves acceptance and
+The [default independent run](../lean/README.md#certification-coverage)
+exports the universal soundness and BIR adequacy theorems, the mismatch
+refusals and small bounded reductions for `nanoda`. The compiled Lean
+checker reads every distributed pair independently. It also checks the
+pointwise graphs inside OCV3; a separate validator relates the checked
+statements to the selected serialized BIR.
+
+With `--full-artifacts`, [kernel replay](../lean/KernelReplay.lean)
+additionally proves acceptance and
 derivability of eleven concrete standalone modules, the six-module
 `unsigned` graph and the four-module `double` graph by ordinary Lean
 kernel reduction. [Loop replay](../lean/LoopReplay.lean) checks a twelfth
 module, `countdown`, and the `repeated` and `equiv` graphs.
 [CallContract](../lean/CallContract.lean) checks the thirteenth module,
 `recede`. [CallReplay](../lean/CallReplay.lean) and [PairReplay](../lean/PairReplay.lean)
-check the `bisect`, `split` and `bisect-split` graphs. Both
+check the `bisect`, `split` and `bisect-split` graphs.
+[ViewReplay](../lean/ViewReplay.lean) checks the three-segment immutable
+library used in linked proofs. The concrete slice callers and their
+comparisons receive compiled validation. Both
 [segmented table expansion](../lean/Oath/Segments.lean) and
 [segmented synthesis](../lean/Oath/Chunks.lean) recover the original
 checker result with its exact remaining fuel.

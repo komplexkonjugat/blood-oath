@@ -1,0 +1,55 @@
+import spec
+
+// A valid open caller. The test deliberately closes it with the proof
+// of the wrong mid. Both implementations satisfy the admission point.
+theorem entry(f: Nat -> Nat -> machine.Run, hf: Midpoint(f), xs: List<Nat>) ->
+    Terminates(both(both(both(words32(xs),le(length(Nat,xs),capacity(64))),True),Safe(xs)),
+        fn(r) => And(Le(r,Limit(xs)),Holds(spec.Exact(xs)) -> r == Ref(xs)),
+        fn(_) => branch(same(length(Nat,xs),0),returned(1),
+            guard(both(both(le(0,capacity(32)),le(2,capacity(32))),both(lt(0,2),normal(f(0,2)))),
+                returned(value(f(0,2)))))) {
+    fn(_) =>
+        let c = midpoint_call(f,hf,0,2,zero_fits(32),wider(2,32,2,refl,refl),refl);
+        let eq = fst(snd(snd(c)));
+        let pass = both(both(le(0,capacity(32)),le(2,capacity(32))),both(lt(0,2),normal(f(0,2))));
+        let p = fn(r: Nat) => And(Le(r,1),Holds(True) -> r == 1);
+        pair(0,visit_branch(p,same(length(Nat,xs),0),returned(1),guard(pass,returned(value(f(0,2)))),
+            fn(_) => pair(refl,pair(refl,fn(_) => refl)),
+            fn(_) => visit_guard(p,pass,returned(value(f(0,2))),
+                both_intro(both(le(0,capacity(32)),le(2,capacity(32))),both(lt(0,2),normal(f(0,2))),
+                    both_intro(le(0,capacity(32)),le(2,capacity(32)),zero_fits(32),wider(2,32,2,refl,refl)),
+                    both_intro(lt(0,2),normal(f(0,2)),refl,fst(c))),
+                pair(refl,pair(rw(eq,refl),fn(_) => eq)))))
+}
+
+theorem live(f: Nat -> Nat -> machine.Run, hf: Midpoint(f)) ->
+    Live(both(both(both(both(words32(Empty(Nat)),le(length(Nat,Empty(Nat)),capacity(64))),True),
+            Safe(Empty(Nat))),spec.Exact(Empty(Nat))),
+        fn(_) => branch(same(length(Nat,Empty(Nat)),0),returned(1),
+            guard(both(both(le(0,capacity(32)),le(2,capacity(32))),both(lt(0,2),normal(f(0,2)))),
+                returned(value(f(0,2)))))) {
+    pair(0,pair(refl,refl))
+}
+
+// Exact is true throughout this small example, so the two independently
+// proved values can be compared through the reference at every input.
+theorem swap(f: Nat -> Nat -> machine.Run, hf: Midpoint(f),
+             g: Nat -> Nat -> machine.Run, hg: Midpoint(g), xs: List<Nat>,
+             ok: Holds(both(both(both(words32(xs),le(length(Nat,xs),capacity(64))),True),Safe(xs))),
+             left: Finite(fn(r) => And(Le(r,Limit(xs)),Holds(spec.Exact(xs)) -> r == Ref(xs)),
+                fn(_) => branch(same(length(Nat,xs),0),returned(1),
+                    guard(both(both(le(0,capacity(32)),le(2,capacity(32))),both(lt(0,2),normal(f(0,2)))),
+                        returned(value(f(0,2)))))),
+             right: Finite(fn(r) => And(Le(r,Limit(xs)),Holds(spec.Exact(xs)) -> r == Ref(xs)),
+                fn(_) => branch(same(length(Nat,xs),0),returned(1),
+                    guard(both(both(le(0,capacity(32)),le(2,capacity(32))),both(lt(0,2),normal(g(0,2)))),
+                        returned(value(g(0,2))))))) ->
+    EqualRuns(fn(_) => branch(same(length(Nat,xs),0),returned(1),
+                guard(both(both(le(0,capacity(32)),le(2,capacity(32))),both(lt(0,2),normal(f(0,2)))),
+                    returned(value(f(0,2))))),
+              fn(_) => branch(same(length(Nat,xs),0),returned(1),
+                guard(both(both(le(0,capacity(32)),le(2,capacity(32))),both(lt(0,2),normal(g(0,2)))),
+                    returned(value(g(0,2)))))) {
+    pair(fst(left),pair(fst(right),pair(fst(snd(left)),pair(fst(snd(right)),
+        trans(snd(snd(snd(left)))(refl),symm(snd(snd(snd(right)))(refl)))))))
+}

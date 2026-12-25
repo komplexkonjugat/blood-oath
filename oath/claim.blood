@@ -187,6 +187,12 @@ fn implementation(p: Program) -> str {
         target: p.target.clone(), platform: p.platform.clone(), image: p.image, store: p.library,
         definitions: [(s.definition.clone(),s.text.clone()) for s in p.sources], bir: p.bir
     }
+    if p.views {
+        key.tag = "oath.implementation.slices.v2"
+        key.execution = "Library/AllowWithProof/Refuse"
+        let leaves = [(leaf.id,blood.digest("oath.bir.v1",leaf.module.bytes.view_of())) for leaf in p.leaves]
+        return sha(blood.codec.pack((move key,move leaves)).view_of())
+    }
     sha(blood.codec.pack(key).view_of())
 }
 
@@ -215,6 +221,11 @@ fn claim_command(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Fs, std.sys.
     }
     let text = try {
         let base = bridge_path(blood.drive_core.self_image_path())?
+        if uses_views(args[1])? {
+            let digest = view_claim_text(args[1],base,args.len() == 3)?
+            std.sys.Stdio.write_out("$digest\n") ?? return 2
+            return 0
+        }
         let a = specification(args[1],machine_library(base)?)?
         let m = a.manifest
         let report = ClaimReport { claim: a.claim.clone(), inputs: m.inputs.clone(), result: m.result.clone(),

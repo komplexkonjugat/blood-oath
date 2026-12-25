@@ -1,0 +1,138 @@
+import spec
+import ranges
+import replace
+
+// Keep the two endpoints between 0 and length, in order. Only on a
+// sorted input do we keep the linear reference between them as well.
+def Interval -> Type { And(Nat,Nat) }
+def distance(s: Interval) -> Nat { sub(snd(s),fst(s)) }
+def Inside(xs: List<Nat>, p: Nat -> Bool, s: Interval) -> Type {
+    And(Le(fst(s),snd(s)),And(Le(snd(s),length(Nat,xs)),
+        Holds(ordered(xs,0)) -> And(Le(fst(s),cut(xs,p)),Le(cut(xs,p),snd(s)))))
+}
+def Position(xs: List<Nat>, p: Nat -> Bool, r: Nat) -> Type {
+    And(Le(r,length(Nat,xs)),Holds(ordered(xs,0)) -> r == cut(xs,p))
+}
+def after_read(xs: List<Nat>, p: Nat -> Bool, s: Interval, more: Interval -> machine.Run, m: Nat)
+    -> machine.Run {
+    branch(p(read32(xs,m)),
+        guard(le(m+1,capacity(32)),more(pair(m+1,snd(s)))),
+        more(pair(fst(s),m)))
+}
+def probe_at(xs: List<Nat>, p: Nat -> Bool, s: Interval, more: Interval -> machine.Run, m: Nat)
+    -> machine.Run {
+    guard(lt(m,length(Nat,xs)),after_read(xs,p,s,more,m))
+}
+def search_step(f: Nat -> Nat -> machine.Run, xs: List<Nat>, p: Nat -> Bool, s: Interval,
+          more: Interval -> machine.Run) -> machine.Run {
+    branch(lt(fst(s),snd(s)),
+        guard(call_guard(f,fst(s),snd(s)),probe_at(xs,p,s,more,value(f(fst(s),snd(s))))),
+        returned(fst(s)))
+}
+def search_run(f: Nat -> Nat -> machine.Run, xs: List<Nat>, p: Nat -> Bool, k: Nat) -> machine.Run {
+    visits(Interval,search_step(f,xs,p),k,pair(0,narrow32(length(Nat,xs))))
+}
+
+theorem narrow_left(xs: List<Nat>, p: Nat -> Bool, down: Down(Nat,identity_key,p),
+                    s: Interval, inv: Inside(xs,p,s), m: Nat, am: Le(fst(s),m),
+                    mb: Lt(m,snd(s)), miss: Fails(p(read32(xs,m)))) ->
+    Inside(xs,p,pair(fst(s),m)) {
+    let bound = le_trans(Succ(m),snd(s),length(Nat,xs),mb,fst(snd(inv)));
+    pair(am,pair(weaken(m,length(Nat,xs),bound),fn(ord) =>
+        pair(fst(snd(snd(inv))(ord)),fails_at(xs,p,m,bound,split_at(xs,p,down,ord),miss))))
+}
+theorem narrow_right(xs: List<Nat>, p: Nat -> Bool, down: Down(Nat,identity_key,p),
+                     s: Interval, inv: Inside(xs,p,s), m: Nat, mb: Lt(m,snd(s)),
+                     pass: Holds(p(read32(xs,m)))) ->
+    Inside(xs,p,pair(m+1,snd(s))) {
+    let bound = le_trans(Succ(m),snd(s),length(Nat,xs),mb,fst(snd(inv)));
+    pair(increment(m,snd(s),mb),pair(fst(snd(inv)),fn(ord) =>
+        pair(increment(m,cut(xs,p),passes(xs,p,m,bound,split_at(xs,p,down,ord),pass)),
+            snd(snd(snd(inv))(ord)))))
+}
+theorem advance(xs: List<Nat>, fit: machine.Fits(32,length(Nat,xs)), p: Nat -> Bool,
+                down: Down(Nat,identity_key,p), s: Interval, more: Interval -> machine.Run,
+                inv: Inside(xs,p,s), resume: Resume(Interval,Inside(xs,p),distance,Position(xs,p),s,more),
+                m: Nat, am: Le(fst(s),m), mb: Lt(m,snd(s))) ->
+    Returns(Position(xs,p),probe_at(xs,p,s,more,m)) {
+    let a = fst(s);
+    let b = snd(s);
+    let n = length(Nat,xs);
+    let bound = le_trans(Succ(m),b,n,mb,fst(snd(inv)));
+    let high: Interval = pair(m+1,b);
+    let low: Interval = pair(a,m);
+    let P = Position(xs,p);
+    let safe = le(m+1,capacity(32));
+    visit_guard(P,lt(m,n),after_read(xs,p,s,more,m),bound,
+        visit_branch(P,p(read32(xs,m)),guard(safe,more(high)),more(low),
+            fn(yes) => visit_guard(P,safe,more(high),le_trans(m+1,n,capacity(32),increment(m,n,bound),fit),
+                resume(high,narrow_right(xs,p,down,s,inv,m,mb,yes),
+                    shrink_right(a,m+1,b,rw(add_one(m),am),increment(m,b,mb)))),
+            fn(no) => resume(low,narrow_left(xs,p,down,s,inv,m,am,mb,no),shrink_left(a,m,b,am,mb))))
+}
+
+theorem progress(f: Nat -> Nat -> machine.Run, hf: Midpoint(f), xs: List<Nat>,
+                 fit: machine.Fits(32,length(Nat,xs)), p: Nat -> Bool, down: Down(Nat,identity_key,p)) ->
+    Progress(Interval,Inside(xs,p),distance,Position(xs,p),search_step(f,xs,p)) {
+    fn(s,more,inv,resume) =>
+    let a = fst(s);
+    let b = snd(s);
+    let n = length(Nat,xs);
+    let an = le_trans(a,b,n,fst(inv),fst(snd(inv)));
+    let run = probe_at(xs,p,s,more,value(f(a,b)));
+    let P = Position(xs,p);
+    visit_branch(P,lt(a,b),guard(call_guard(f,a,b),run),returned(a),
+        fn(go) =>
+            let ok = call_ok(f,hf,a,b,le_trans(a,n,capacity(32),an,fit),
+                le_trans(b,n,capacity(32),fst(snd(inv)),fit),go);
+            let mid = fst(snd(ok));
+            visit_guard(P,call_guard(f,a,b),run,fst(ok),
+                interval.advance(xs,fit,p,down,s,more,inv,resume,value(f(a,b)),fst(mid),snd(mid))),
+        fn(stop) => pair(refl,pair(an,fn(ord) =>
+            let between = snd(snd(inv))(ord);
+            le_antisym(a,cut(xs,p),fst(between),
+                le_trans(cut(xs,p),b,a,snd(between),not_lt(a,b,stop))))))
+}
+
+theorem finish(f: Nat -> Nat -> machine.Run, hf: Midpoint(f), xs: List<Nat>, key: Nat,
+               p: Nat -> Bool, down: Down(Nat,identity_key,p)) ->
+    Terminates(both(both(both(words32(xs),le(length(Nat,xs),capacity(64))),both(le(key,capacity(32)),True)),
+        Domain(xs,key)),Position(xs,p),search_run(f,xs,p)) {
+    fn(h) =>
+    let n = length(Nat,xs);
+    let legal = both(both(words32(xs),le(n,capacity(64))),both(le(key,capacity(32)),True));
+    let fit = both_right(legal,Domain(xs,key),h);
+    let first: Inside(xs,p,pair(0,n)) =
+        pair(refl,pair(le_refl(n),fn(ord) => pair(refl,fst(split_at(xs,p,down,ord)))));
+    loop_total(Interval,Inside(xs,p),distance,Position(xs,p),search_step(f,xs,p),
+        interval.progress(f,hf,xs,fit,p,down),pair(0,narrow32(n)),rw(narrow_exact(n,fit),first))
+}
+
+// Sortedness plays no part in this comparison. The callee may change
+// the proof of its guards, but the widened average fixes the next index.
+theorem same_probe(xs: List<Nat>, p: Nat -> Bool, s: Interval, l: Interval -> machine.Run,
+                   r: Interval -> machine.Run, eq: forall(t: Interval) -> l(t) == r(t), m: Nat) ->
+    probe_at(xs,p,s,l,m) == probe_at(xs,p,s,r,m) {
+    let a: Interval = pair(fst(s),m);
+    let b: Interval = pair(m+1,snd(s));
+    let pass = guard(le(m+1,capacity(32)));
+    cong(guard(lt(m,length(Nat,xs))),
+        map2(machine.Run,machine.Run,machine.Run,branch(p(read32(xs,m))),
+            pass(l(b)),pass(r(b)),l(a),r(a),cong(pass,eq(b)),eq(a)))
+}
+theorem aligned(f: Nat -> Nat -> machine.Run, hf: Midpoint(f), g: Nat -> Nat -> machine.Run, hg: Midpoint(g),
+                xs: List<Nat>, p: Nat -> Bool) -> Aligned(Interval,search_step(f,xs,p),search_step(g,xs,p)) {
+    fn(s,l,r,ih) =>
+    let a = fst(s);
+    let b = snd(s);
+    cong(fn(run: machine.Run) => branch(lt(a,b),run,returned(a)),
+        replace_call(f,g,hf,hg,a,b,probe_at(xs,p,s,l),probe_at(xs,p,s,r),same_probe(xs,p,s,l,r,ih)))
+}
+theorem exchange(f: Nat -> Nat -> machine.Run, hf: Midpoint(f), g: Nat -> Nat -> machine.Run,
+                 hg: Midpoint(g), xs: List<Nat>, p: Nat -> Bool,
+                 left: Finite(Position(xs,p),search_run(f,xs,p))) ->
+    EqualRuns(search_run(f,xs,p),search_run(g,xs,p)) {
+    let start: Interval = pair(0,narrow32(length(Nat,xs)));
+    replace_run(Position(xs,p),search_run(f,xs,p),search_run(g,xs,p),fn(k) =>
+        visit_eq(Interval,search_step(f,xs,p),search_step(g,xs,p),aligned(f,hf,g,hg,xs,p),k,start),left)
+}

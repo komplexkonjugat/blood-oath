@@ -1,0 +1,6 @@
+import views
+
+def Safe(xs: List<Nat>) -> Bool { True }
+def Limit(xs: List<Nat>) -> Nat { 1 }
+def Exact(xs: List<Nat>) -> Bool { True }
+def Ref(xs: List<Nat>) -> Nat { 1 }

@@ -8,6 +8,7 @@ struct EquivOptions {
     right: Candidate
     expected: str = ""
     replay: str = ""
+    budget: u64 = MAX_SEARCH
     cache: str = ""
     output: str = ""
     dump: bool = false
@@ -43,8 +44,10 @@ fn equiv_options(args: Vec<str>) -> Option<EquivOptions> {
             "--out" if value.ends_with(".ogp") => opt.output = move value
             "--replay" if value.ends_with(".ogp") => opt.replay = move value
             "--cache" => opt.cache = move value
-            // Same search budget as prove. Equivalence never invokes search.
-            "--budget" => if (value.parse_u64() ?? return .None) > MAX_SEARCH { return .None }
+            "--budget" => {
+                opt.budget = value.parse_u64() ?? return .None
+                if opt.budget > MAX_SEARCH { return .None }
+            }
             _ => return .None
         }
     }
@@ -61,6 +64,7 @@ struct Compared {
     implementation: str = ""
     bir: str = ""
     witness: Vec<u64> = []
+    structured: Option<ViewWitness> = .None
 }
 
 @derive(bind.Pack)
@@ -113,7 +117,11 @@ priv fn EquivReport.render(r: EquivReport) -> str {
     out = "$out  claim       ${r.claim}\n  left        ${r.left.implementation}\n  right       ${r.right.implementation}\n"
     out = "$out  subject     ${r.subject}\n  evidence id ${r.evidence_id}\n"
     out = "$out  proof       both return normally with equal values throughout the approved domain\n"
-    out = "$out  admission   ${std.json.encode(r.left.witness)} (left), ${std.json.encode(r.right.witness)} (right)\n"
+    if r.left.structured is .Some(a) && r.right.structured is .Some(b) {
+        out = "$out  admission   ${std.json.encode(a.values)} (left), ${std.json.encode(b.values)} (right)\n"
+    } else {
+        out = "$out  admission   ${std.json.encode(r.left.witness)} (left), ${std.json.encode(r.right.witness)} (right)\n"
+    }
     if r.graph is .Some(g) {
         out = "$out  checker     ${r.checker} ($LINKED_GRAPH); ${g.modules} modules, ${g.nodes} nodes, ${g.fuel} fuel, ${g.peak_nodes} peak\n"
     }
@@ -162,18 +170,34 @@ fn run_equiv(p: Program, q: Program, opt: EquivOptions, mut r: EquivReport) need
         artifact = read_artifact(src)?
         graph = artifact.decode()?
     }
-    let c = comparison(p,q,opt,graph)?
-    r.claim = c.left.approved.claim.clone()
-    r.left.witness = c.left.approved.manifest.witness.clone()
-    r.right.witness = c.right.approved.manifest.witness.clone()
-    if src == "" {
-        artifact = c.compose(opt.left.proof,opt.right.proof)?
-        graph = artifact.decode()?
+    let cost = if p.views || q.views {
+        let c = view_comparison(p,q,opt,graph)?
+        r.claim = c.left.approved.claim.clone()
+        r.left.structured = .Some(view_witness(c.left.approved.request.witness))
+        r.right.structured = .Some(view_witness(c.right.approved.request.witness))
+        if src == "" {
+            artifact = c.compose(p,q,opt)?
+            graph = artifact.decode()?
+        }
+        let checked = c.check(graph,mut r,opt.dump)?
+        c.left.confirm(p)?
+        c.right.confirm(q)?
+        checked
+    } else {
+        let c = comparison(p,q,opt,graph)?
+        r.claim = c.left.approved.claim.clone()
+        r.left.witness = c.left.approved.manifest.witness.clone()
+        r.right.witness = c.right.approved.manifest.witness.clone()
+        if src == "" {
+            artifact = c.compose(opt.left.proof,opt.right.proof)?
+            graph = artifact.decode()?
+        }
+        let checked = c.check(graph)?
+        confirm_return(p,c.left.trace,r.left.witness,true)?
+        confirm_return(q,c.right.trace,r.right.witness,true)?
+        if opt.dump { r.goals = dump_equation(c.equality,p)? }
+        checked
     }
-    let cost = c.check(graph)?
-    confirm_return(p,c.left.trace,r.left.witness,true)?
-    confirm_return(q,c.right.trace,r.right.witness,true)?
-    if opt.dump { r.goals = dump_equation(c.equality,p)? }
     let dest = src.clone()
     if src == "" && opt.cache != "" {
         std.sys.Fs.make_dir_all(opt.cache) ?? fail Problem { why: "cannot create evidence cache at ${opt.cache}" }
@@ -187,7 +211,10 @@ fn run_equiv(p: Program, q: Program, opt: EquivOptions, mut r: EquivReport) need
     let g = artifact.statistics(graph.len(),cost)
     let id = EquivEvidence { subject: r.subject.clone(), left: r.left.witness.clone(), right: r.right.witness.clone(),
                              ogs: g.ogs_sha256.clone(), ogp: g.ogp_sha256.clone() }
-    r.evidence_id = sha(blood.codec.pack(id).view_of())
+    r.evidence_id = if p.views {
+        let extra = (std.json.encode(r.left.structured),std.json.encode(r.right.structured))
+        sha(blood.codec.pack(("oath.equiv.slices.v2",move id,move extra)).view_of())
+    } else { sha(blood.codec.pack(id).view_of()) }
     r.graph = .Some(move g)
     r.evidence = move dest
     r.cached = src != "" && opt.replay == ""
@@ -210,8 +237,8 @@ fn equiv_command(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Env, std.sys
         let tool = Compiler.open(dir)?
         // Distinct checkouts also allow the same qualified name in two
         // independent one-file packages.
-        let p = tool.checkout(capture_path(opt.left.file,"$dir/left")?,"$dir/db1",opt.left.target)?
-        let q = tool.checkout(capture_path(opt.right.file,"$dir/right")?,"$dir/db2",opt.right.target)?
+        let p = tool.checkout(capture_path(opt.left.file,"$dir/left")?,"$dir/db1",opt.left.target,uses_views(opt.left.manifest)?)?
+        let q = tool.checkout(capture_path(opt.right.file,"$dir/right")?,"$dir/db2",opt.right.target,uses_views(opt.right.manifest)?)?
         run_equiv(p,q,opt,mut report)?
     } catch { Problem { why } => report.reason = why }
     let text = if opt.json { "${std.json.encode(report)}\n" } else { report.render() }

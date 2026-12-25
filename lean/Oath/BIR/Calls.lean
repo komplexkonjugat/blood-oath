@@ -38,6 +38,7 @@ def liftTest : Test → Test
   | .lit b => .lit b
   | .flag i => .flag i
   | .eq a b => .eq (liftExpr a) (liftExpr b)
+  | .ne a b => .ne (liftExpr a) (liftExpr b)
   | .le a b => .le (liftExpr a) (liftExpr b)
   | .lt a b => .lt (liftExpr a) (liftExpr b)
   | .fits t a => .fits t (liftExpr a)
@@ -116,6 +117,7 @@ def walk (p : Program) (mode : Mode) (r : Region) : Nat → Nat → Stack Atom �
   | 0, _, _ => none
   | fuel+1, leaves, s => do
     match ← s.frame.fetch p s.id with
+    | .access _ => none
     | .const d t v =>
       walk p mode r fuel leaves (s.write (.reg d) (ofCell (← constant t v)))
     | .copy d src take =>

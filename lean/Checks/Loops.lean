@@ -182,13 +182,13 @@ def loopTests (r : Runner) (dir : System.FilePath) : IO Unit := do
   let g ← graph dir "repeated"
   repeated a g
   comparisonTests r a b (← graph dir "equiv")
-  for (label,bytes,c,real,bad) in
-      [("mul",squareBytes b,squareClaim,squareRun true,squareRun false),
-       ("back",a,zeroClaim,repeatedRun false,repeatedRun true)] do
+  require "repeated: kernel fixture matches release" (a == (← faultBytes "repeated"))
+  for (label,bytes,c,real,bad,n,k,wrong,actual) in
+      [("mul",squareBytes b,squareClaim,squareRun true,squareRun false,2^32,0,2^64,Outcome.trap .overflow (some 0)),
+       ("back",a,zeroClaim,repeatedRun false,repeatedRun true,1,2,0,.normal 2)] do
     let altered ← faultGraph g label
     raw r s!"translator: {label}" altered true
-    require s!"translator: {label} checked with wrong roots"
-      (faultMatches bytes c altered real bad && !c.validate bytes altered)
+    frozenDisagreement label bytes c altered real bad n k wrong actual
   IO.println "Checked loop cuts, transfers, 256 countdown inputs, substitution, multiplication and back-edge faults"
 
 end Checks

@@ -1,0 +1,38 @@
+import spec
+import suffix
+
+theorem entry(a: List<Nat>, b: List<Nat>) ->
+    let m = length(Nat,a);
+    let n = length(Nat,b);
+    Terminates(both(both(both(words32(a),le(m,capacity(64))),
+        both(both(words32(b),le(n,capacity(64))),True)),FitsIndex(a,b)),
+        fn(r) => And(Le(r,Shorter(a,b)),Holds(Always(a,b)) -> r == FirstDiff(a,b)),
+        fn(k) => visits(Nat,fn(i: Nat, more: Nat -> machine.Run) =>
+            branch(lt(i,m),branch(lt(i,n),
+                guard(lt(i,m),guard(lt(i,n),
+                    branch(neg(same(read32(a,i),read32(b,i))),returned(i),
+                        guard(le(i+1,capacity(32)),more(i+1))))),
+                returned(i)),returned(i)),k,0)) {
+    fn(h) =>
+    let legal = both(both(words32(a),le(length(Nat,a),capacity(64))),
+        both(both(words32(b),le(length(Nat,b),capacity(64))),True));
+    loop_total(Nat,Matched(a,b),rest(a,b),PrefixLength(a,b),suffix.scan(a,b),
+        suffix.progress(a,b,both_right(legal,FitsIndex(a,b),h)),0,pair(refl,refl))
+}
+
+theorem live ->
+    let a = Link(Nat,1,Link(Nat,3,Empty(Nat)));
+    let b = Link(Nat,1,Link(Nat,2,Empty(Nat)));
+    let m = length(Nat,a);
+    let n = length(Nat,b);
+    Live(both(both(both(both(words32(a),le(m,capacity(64))),
+        both(both(words32(b),le(n,capacity(64))),True)),FitsIndex(a,b)),Always(a,b)),
+        fn(k) => visits(Nat,fn(i: Nat, more: Nat -> machine.Run) =>
+            branch(lt(i,m),branch(lt(i,n),
+                guard(lt(i,m),guard(lt(i,n),
+                    branch(neg(same(read32(a,i),read32(b,i))),returned(i),
+                        guard(le(i+1,capacity(32)),more(i+1))))),
+                returned(i)),returned(i)),k,0)) {
+    let ok = goal.entry(Link(Nat,1,Link(Nat,3,Empty(Nat))),Link(Nat,1,Link(Nat,2,Empty(Nat))),refl);
+    pair(fst(ok),pair(refl,fst(snd(ok))))
+}

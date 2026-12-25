@@ -1,0 +1,220 @@
+namespace oath
+
+fn compile_view(source: str, target: str) -> Program
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let dir = blood.drive_core.scratch_work_dir("oath-library") ?? fail Problem { why: "cannot create scratch directory" }
+    defer { std.os.remove_all(dir) ?? () }
+    let tool = test_compiler(dir)?
+    tool.checkout(standalone(source,dir)?, "$dir/db", target, true)?
+}
+
+test "immutable Library has the original machine and loop prefix" provide { std.sys.SystemFs } {
+    let graph = view_library("build/bin/bridge")?
+    let used = oath.core.check_graph(graph)?
+    assert used.declarations == VIEWS_SIZE
+    assert graph[0].spec == machine_library("build/bin/bridge")?.spec
+    assert graph[1].spec == loop_library("build/bin/bridge")?.spec
+    assert graph[2].spec.entries[0].name == "append"
+    graph[2].spec.entries[0].name = "replaced"
+    assert (try require_views(graph)) is .Err
+}
+
+test "immutable Library re-links the actual scalar definition" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio } {
+    try { linked_view_case()? } catch { Problem { why } => { std.sys.Stdio.write_err_bytes("$why\n")?; assert false } }
+}
+
+fn linked_view_case() needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    let mid = "fn mid(a: u32,b: u32) -> u32 requires a < b { a+(b-a)/2 }"
+    let src = "namespace p\n$mid\nfn pick(xs: [u32]) -> u32 { xs[mid(0,xs.len.to_u32()).to_u64()] }\n"
+    let p = compile_view(src,"p.pick")?
+    let q = compile(src,"p.mid")?
+    assert p.leaves.len() == 1
+    let r = p.leaf(p.leaves[0].id)?
+    assert r.bir.eq(q.bir)
+    assert r.key.eq(q.key)
+    assert std.bytes.eq(r.module.bytes.view_of(),q.module.bytes.view_of())
+    let t = trace(p)?
+    assert t.values.any(|v| v.expr is .Invoke)
+    assert t.values.any(|v| v.expr is .Indexed)
+    assert observe_library(p,t,[ViewArg { ty: .Slice, items: [7,11] }])? is .Normal(11)
+    assert observe_library(p,t,[ViewArg { ty: .Slice }])? is .Fault { kind: .Some(.RequiresViolation), caller: .Some, .. }
+    let library = view_library("build/bin/bridge")?
+    let l = leaf_goals(r,library[0])?
+    let leaf = l.segment(r,library[0],MAX_SEARCH,.None)?
+    assert leaf.spec.entries.len() == 4 && leaf.proofs.len() == 3
+    let graph: Vec<oath.core.Segment> = [library[0].clone(),leaf]
+    let _ = checked_graph(graph)?
+    let _ = contract_template(r,l.body,l.portable())?
+}
+
+fn slice_arg(items: Vec<u32>) -> ViewArg { ViewArg { ty: .Slice, items: items.clone() } }
+
+fn indexed_variant(p: Program, bounds: compiler.Bounds, both: bool = true) -> Program fails { std.Malformed } {
+    let q = p.clone()
+    let edits = 0u64
+    for block in mut q.module.functions[0].function.blocks {
+        for inst in mut block.insts {
+            let op = inst.op.clone()
+            if op is .LoadPlace { dst, place } && place.projections.len() == 1 &&
+               place.projections[0] is .Index { index, elem_ty, .. } {
+                let at = place.clone()
+                at.projections[0] = .Index { index, elem_ty, bounds }
+                inst.op = .LoadPlace { dst, place: at.clone() }
+                if both { inst.ownership = .Some(.Copy { dst, access: .Root { at } }) }
+                edits += 1
+            }
+        }
+    }
+    assert edits == 1
+    repack(mut q)?
+    q
+}
+
+test "immutable reads check IndexMax before length and never turn a gap into a refutation" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let src = "namespace p\nfn get(xs: [u32], i: u64) -> u32 { xs[i] }\n"
+    let p = compile_view(src,"p.get")?
+    let checked = indexed_variant(p,.Checked)?
+    assert p.module.bytes == checked.module.bytes && p.bir == checked.bir
+    let proved = indexed_variant(p,.Proved)?
+    let bounded = indexed_variant(p,.IndexMax { max: 1 })?
+    assert p.bir != bounded.bir && p.bir != proved.bir
+    assert (try trace(indexed_variant(p,.IndexMax { max: 1 },false)?)) is .Err
+    let ct = trace(checked)?
+    let pt = trace(proved)?
+    let bt = trace(bounded)?
+    for n in 0..4 {
+        let xs: Vec<u32> = [4,5,6]
+        xs.truncate(n)
+        for i in [0u64,1,2,3,std.u64.MAX] {
+            let args: Vec<ViewArg> = [slice_arg(xs),ViewArg { ty: .U64, word: i }]
+            let c = observe_library(checked,ct,args)?
+            let b = bt.observe_views(args,[])?
+            if i < n {
+                assert c is .Normal(x) && x == i+4
+                assert observe_library(proved,pt,args)? is .Normal(y) && y == i+4
+            } else {
+                assert c is .Fault { kind: .Some(.BoundsCheck), .. }
+                assert (try observe_library(proved,pt,args)) is .Err(Problem { why: "compiler-inferred guard is false" })
+                assert try { let _ = execute_views(proved,args)?; false } catch {
+                    blood.eval.Gap { what } => what == "unsound proved place bounds"
+                    blood.eval.Trap { .. } => false
+                }
+            }
+            if i > 1 {
+                assert b is .Fault { kind: .None, .. }
+                assert (try observe_library(bounded,bt,args)) is .Err(Problem { why: "compiler-inferred guard is false" })
+                assert try { let _ = execute_views(bounded,args)?; false } catch {
+                    blood.eval.Gap { what } => what == "place index violates index_max proof"
+                    blood.eval.Trap { .. } => false
+                }
+            } else if i < n {
+                assert observe_library(bounded,bt,args)? is .Normal(z) && z == i+4
+            } else {
+                assert observe_library(bounded,bt,args)? is .Fault { kind: .Some(.BoundsCheck), .. }
+            }
+        }
+    }
+}
+
+test "immutable Library follows definition ids even when leaf frames are permuted" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let src = "namespace p\nfn left(x: u32,y: u32) -> u32 { x }\nfn right(x: u32,y: u32) -> u32 { y }\n"
+    let body = "fn choose(xs: [u32]) -> u32 { if xs.len == 0 { left(1,2) } else { right(1,2) } }\n"
+    let p = compile_view("$src$body","p.choose")?
+    let t = trace(p)?
+    assert p.leaves.len() == 2 && p.module.functions.len() == 3
+    for leaf in p.leaves {
+        let q = p.leaf(leaf.id)?
+        assert q.bir == compile("$src$body",q.target)?.bir
+    }
+    assert observe_library(p,t,[slice_arg([])])? is .Normal(1)
+    assert observe_library(p,t,[slice_arg([9])])? is .Normal(2)
+    let q = p.clone()
+    if q.module.functions[1].def == 1 {
+        q.module.functions.swap(1,2)
+        q.module.names.swap(1,2)
+        q.sources.swap(1,2)
+    }
+    assert function_index(q.module,1)? == 2 && function_index(q.module,2)? == 1
+    let u = trace(q)?
+    assert observe_library(q,u,[slice_arg([])])? is .Normal(1)
+    assert observe_library(q,u,[slice_arg([9])])? is .Normal(2)
+    q.module.functions[2].def = 2
+    assert (try trace(q)) is .Err
+}
+
+test "immutable arrays, slices and mixed scalars keep their parameter positions across both paths" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let src = std.sys.Fs.read_text("$VIEW_FIXTURE/mixed.blood")?
+    let p = compile_view(src,"probe.pick")?
+    let t = trace(p)?
+    assert t.inputs == 4 && t.values[0].expr is .View(.Array(2)) && t.values[2].expr is .View(.Slice)
+    assert t.values.any(|v| v.expr is .Length(2)) && t.values.any(|v| v.expr is .Trunc)
+    assert t.values.any(|v| v.expr is .Binary { op: .Ne, .. })
+    let path = "$VIEW_FIXTURE/mixed.oath"
+    let a = approve_views(path,view_manifest(path)?,view_library("build/bin/bridge")?)?
+    assert a.claim == "e8c53d031c0e4204ba4bd6ec0b132dfb77488b869627c71691e12b68de374173"
+    let side = view_side(p,a,t.clone())?
+    let graph = side.attachment(p,"$VIEW_FIXTURE/mixed.proof",0)?.decode()?
+    side.check(graph,graph.len()-1)?
+    let cost = checked_graph(graph)?
+    assert cost.declarations == 398 && cost.nodes == 35333 && cost.fuel == 968474
+    assert (try oath.core.check_graph(graph,cost.fuel-1)) is .Err
+    view_fixture("mixed",p,move graph)?
+    for (i,want) in [(0u64,17u64),(1,8),(2,2),(4294967296,0),(4294967297,1),(std.u64.MAX,4294967295)] {
+        let args: Vec<ViewArg> = [ViewArg { ty: .Array(2), items: [8,5] },ViewArg { ty: .U64, word: i },
+                                 slice_arg([9,5]),ViewArg { ty: .U32, word: 17 }]
+        assert observe_library(p,t,args)? is .Normal(r) && r == want
+        args[0].items.push(0)
+        assert (try t.validate_args(args)) is .Err
+        args[0] = slice_arg([8,5])
+        assert (try t.validate_args(args)) is .Err
+    }
+    let looped = "namespace p\nfn last(a: [u32], b: [u32]) -> u32 {\n    let i = 0u64\n    let n = 0u32\n    while i < a.len && i < b.len { if a[i] < b[i] { n = b[i] }; i += 1 }\n    n\n}"
+    let q = compile_view(looped,"p.last")?
+    let u = trace(q)?
+    assert u.cycle is .Some(s) && s.captures.len() == 2 && s.cells.len() == 2
+    assert observe_library(q,u,[slice_arg([]),slice_arg([8])])? is .Normal(0)
+    assert observe_library(q,u,[slice_arg([2,4,0]),slice_arg([1,5,9,7])])? is .Normal(9)
+    assert observe_library(q,u,[slice_arg([2,4,0]),slice_arg([3,3])])? is .Normal(3)
+}
+
+test "immutable closure rejects altered ownership, register uses, call arguments and leaf frames" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let src = "namespace p\nfn mid(a: u32,b: u32) -> u32 requires a < b { a+(b-a)/2 }\nfn pick(xs: [u32]) -> u32 { xs[mid(0,xs.len.to_u32()).to_u64()] }\n"
+    let p = compile_view(src,"p.pick")?
+    let t = trace(p)?
+    let arg: Vec<ViewArg> = [slice_arg([4,8])]
+    assert observe_library(p,t,arg)? is .Normal(8)
+    for k in 0..10 {
+        let q = p.clone()
+        let f = p.module.functions[0].function.clone()
+        match k {
+            0 => f.params[0].convention = .Inout
+            1 => f.slots[0].kind = .ParamValue
+            2 => f.slots[0].guarded = true
+            3 => f.blocks[0].insts[0].op = .StorePlace { place: compiler.BirPlace { root: 0, projections: [] }, src: 0 }
+            4 => f.blocks[0].insts[0].op = .TakeSlot { dst: 0, slot: 0 }
+            5 => f.blocks[0].insts[0].op = .Copy { dst: 1, src: 0 }
+            6 => f.call_muts = []
+            _ => for b in mut f.blocks {
+                for inst in mut b.insts {
+                    if inst.op is .Call { dst, callee, args } {
+                        let xs = args.clone()
+                        if k == 7 { xs[0] = .ByValue { reg: 1, convention: .Read } }
+                        if k == 8 { xs[1] = .ByValue { reg: 0, convention: .Inout } }
+                        inst.op = .Call { dst, callee: if k == 9 { 17u32 } else { callee }, args: xs }
+                    }
+                }
+            }
+        }
+        q.module.functions[0].function = move f
+        assert (try trace(q)) is .Err
+    }
+    let q = p.clone()
+    q.module.functions[1].function.return_type = p.module.functions[0].function.params[0].ty
+    assert (try q.leaf(q.leaves[0].id)) is .Err
+    let r = compile_view(src.replace("a+(b-a)/2","a"),"p.pick")?
+    q = p.clone()
+    q.leaves = r.leaves.clone()
+    assert (try q.leaf(q.leaves[0].id)) is .Err
+    assert implementation(q) != implementation(p)
+}

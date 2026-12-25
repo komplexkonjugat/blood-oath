@@ -1,0 +1,74 @@
+namespace example
+
+// Half-open intervals. Neither search needs sorted input to terminate or
+// to stay in bounds. The external specification limits len to u32.MAX.
+fn binary_search(xs: [u32], key: u32) -> u32 {
+    let lo = 0u32
+    let hi = xs.len.to_u32()
+    while lo < hi {
+        let mid = midpoint_u32(lo,hi)
+        if xs[mid.to_u64()] < key { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+fn upper_bound(xs: [u32], key: u32) -> u32 {
+    let lo = 0u32
+    let hi = xs.len.to_u32()
+    while lo < hi {
+        let mid = midpoint_u32(lo,hi)
+        if xs[mid.to_u64()] <= key { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+// The attachment proves the same widened-average contract, even though
+// this implementation only declares a precondition.
+fn midpoint_alt(lo: u32, hi: u32) -> u32 requires lo < hi {
+    (hi - lo) / 2 + lo
+}
+
+fn binary_search_alt(xs: [u32], key: u32) -> u32 {
+    let lo = 0u32
+    let hi = xs.len.to_u32()
+    while lo < hi {
+        let mid = midpoint_alt(lo,hi)
+        if xs[mid.to_u64()] < key { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+fn upper_bound_alt(xs: [u32], key: u32) -> u32 {
+    let lo = 0u32
+    let hi = xs.len.to_u32()
+    while lo < hi {
+        let mid = midpoint_alt(lo,hi)
+        if xs[mid.to_u64()] <= key { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+// Too narrow for the first visit on a two-element input.
+fn adjacent(lo: u32, hi: u32) -> u32 requires lo < hi && hi - lo == 1 { lo }
+
+fn binary_search_adjacent(xs: [u32], key: u32) -> u32 {
+    let lo = 0u32
+    let hi = xs.len.to_u32()
+    while lo < hi {
+        let mid = adjacent(lo,hi)
+        if xs[mid.to_u64()] < key { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+// This early exit assumes that an element exists.
+fn missing_bounds(xs: [u32], key: u32) -> u32 {
+    if key <= xs[0] { return 0 }
+    let lo = 1u32
+    let hi = xs.len.to_u32()
+    while lo < hi {
+        let mid = midpoint_u32(lo,hi)
+        if xs[mid.to_u64()] < key { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}

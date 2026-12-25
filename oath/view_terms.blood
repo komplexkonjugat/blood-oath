@@ -1,0 +1,151 @@
+/// Reconstruct both the open caller (quantified over a checked scalar
+/// computation) and its closed instance. All reference and program terms
+/// use consumer slots, independent of the attachment's private imports.
+namespace oath
+
+fn Tree.quote_args(mut g: Tree, args: Vec<ViewArg>) -> Vec<u32> fails { Problem } {
+    let xs: Vec<u32> = []
+    let nat = g.prim(.Nat)
+    for arg in args {
+        if !arg.ty.sequence() { xs.push(g.num(arg.word)); continue }
+        // Every element adds at least one layer to the generated spine.
+        // The ordinary table and term-depth checks also apply after quoting.
+        if arg.items.len() >= 128 { fail Problem { why: "witness exceeds term depth budget" } }
+        let acc = g.builtin(.Empty,[nat])
+        for i in 0..arg.items.len() {
+            let x = g.num(arg.items[arg.items.len()-1-i].to_u64())
+            acc = g.builtin(.Link,[nat,x,acc])
+        }
+        xs.push(acc)
+    }
+    xs
+}
+
+priv fn Tree.represented(mut g: Tree, ty: ViewType, x: u32) -> u32 {
+    if ty is .U32 { return g.within(32,x) }
+    if ty is .U64 { return g.within(64,x) }
+    let words = g.call("views.words32",[x])
+    let len = g.view_length(x)
+    let bound = g.within(64,len)
+    let legal = g.call("both",[words,bound])
+    if ty is .Array(n) {
+        let size = g.num(n.to_u64())
+        let fixed = g.call("same",[len,size])
+        return g.call("both",[legal,fixed])
+    }
+    legal
+}
+
+fn ViewRequest.safe(r: ViewRequest, mut g: Tree, xs: Vec<u32>) -> u32 {
+    let legal = g.prim(.True)
+    for k in 0..r.types.len() {
+        let i = r.types.len()-1-k
+        let fits = g.represented(r.types[i],xs[i])
+        legal = g.call("both",[fits,legal])
+    }
+    let domain = g.call("spec.${r.manifest.domain}",xs)
+    g.call("both",[legal,domain])
+}
+
+fn ViewRequest.exact_at(r: ViewRequest, mut g: Tree, xs: Vec<u32>) -> u32 {
+    let d = r.safe(mut g,xs)
+    let c = g.call("spec.${r.manifest.condition}",xs)
+    g.call("both",[d,c])
+}
+
+fn ViewRequest.post(r: ViewRequest, mut g: Tree, xs: Vec<u32>, depth: u64) -> u32 {
+    let nat = g.prim(.Nat)
+    let result = g.var(depth)
+    let limit = g.call("spec.${r.manifest.limit}",xs)
+    let cond = g.call("spec.${r.manifest.condition}",xs)
+    let reference = g.call("spec.${r.manifest.function}",xs)
+    let bound = g.call("Le",[result,limit])
+    let holds = g.call("Holds",[cond])
+    let eq = g.builtin(.Id,[nat,result,reference])
+    let exact = g.bind_all([holds],eq,true)
+    let both = g.call("And",[bound,exact])
+    g.bind_all([nat],both,false)
+}
+
+fn Tree.parameters_for(mut g: Tree, types: Vec<ViewType>, mut domains: Vec<u32>) -> Vec<u32> {
+    let nat = g.prim(.Nat)
+    let list = g.builtin(.List,[nat])
+    let xs: Vec<u32> = []
+    for ty in types {
+        xs.push(g.var(domains.len()))
+        domains.push(if ty.sequence() { list } else { nat })
+    }
+    xs
+}
+
+fn view_run(mut g: Tree, t: Trace, xs: Vec<u32>, depth: u64, f: Option<u32>) -> u32 fails { Problem } {
+    let ws = Widths { narrow: 0, w: 0, double: 0 }
+    let run = execution(mut g,t,ws,xs,depth,true,f)?
+    let nat = g.prim(.Nat)
+    g.bind_all([nat],run,false)
+}
+
+fn Tree.abstract_leaf(mut g: Tree, mut domains: Vec<u32>) -> u32 {
+    let f = g.var(domains.len())
+    let nat = g.prim(.Nat)
+    let run = g.call("Run",[])
+    domains.push(g.bind_all([nat,nat],run,true))
+    domains.push(g.call("views.Midpoint",[f]))
+    f
+}
+
+fn ViewSpec.roles(a: ViewSpec, t: Trace, key: str, concrete: Option<u32> = .None, swap: bool = false)
+    -> Roots fails { Problem }
+{
+    let g = a.tree()
+    let r = a.request
+    let abstract = r.manifest.callee != "" && concrete is .None
+    let domains: Vec<u32> = []
+    let f: Option<u32> = if abstract { .Some(g.abstract_leaf(mut domains)) }
+        else if concrete is .Some(i) { .Some(g.node(.Global(i))) } else { Option<u32>.None }
+    let live_domains = domains.clone()
+    let xs = g.parameters_for(r.types,mut domains)
+    let safe = r.safe(mut g,xs)
+    let post = r.post(mut g,xs,domains.len())
+    let run = view_run(mut g,t,xs,domains.len(),f)?
+    let term = g.call("Terminates",[safe,post,run])
+    let entry = g.bind_all(domains,term,true)
+    let args = g.quote_args(r.witness)?
+    let admitted = r.exact_at(mut g,args)
+    let actual = view_run(mut g,t,args,live_domains.len(),f)?
+    let live_at = g.call("Live",[admitted,actual])
+    let live = g.bind_all(live_domains,live_at,true)
+    let roots = Roots {}
+    roots.add(g,"entry",if abstract { "parameterized" } else { key[0..32] },entry)?
+    roots.add(g,"live",if abstract { "parameterized" } else { key[32..64] },live)?
+    if swap {
+        if !abstract { fail Problem { why: "swap needs a parameterized caller" } }
+        let equal = r.swap_role(mut g,t)?
+        roots.add(g,"swap","midpoint",equal)?
+    }
+    roots
+}
+
+// For an unsorted input the specified property need not determine a
+// unique answer. A substitution needs an additional proof over the full
+// safety domain, with the two instantiated termination proofs as premises.
+fn ViewRequest.swap_role(r: ViewRequest, mut g: Tree, t: Trace) -> u32 fails { Problem } {
+    let domains: Vec<u32> = []
+    let f = g.abstract_leaf(mut domains)
+    let h = g.abstract_leaf(mut domains)
+    let xs = g.parameters_for(r.types,mut domains)
+    let d = r.safe(mut g,xs)
+    domains.push(g.call("Holds",[d]))
+    let post = r.post(mut g,xs,domains.len())
+    let left = view_run(mut g,t,xs,domains.len(),.Some(f))?
+    domains.push(g.call("Finite",[post,left]))
+    // Both families contain local binders. Regenerate under each of
+    // the two premises instead of capturing the preceding local proof.
+    let post2 = r.post(mut g,xs,domains.len())
+    let second = view_run(mut g,t,xs,domains.len(),.Some(h))?
+    domains.push(g.call("Finite",[post2,second]))
+    let first_run = view_run(mut g,t,xs,domains.len(),.Some(f))?
+    let second_run = view_run(mut g,t,xs,domains.len(),.Some(h))?
+    let equal = g.call("EqualRuns",[first_run,second_run])
+    g.bind_all(domains,equal,true)
+}

@@ -1,0 +1,158 @@
+/// OCV3 carries an exact point in a heterogeneous input telescope.
+/// A mismatching result needs the exactness condition as well as safety.
+/// A trap needs safety alone. Neither a proof gap nor exhaustion is a trap.
+namespace oath
+
+const VIEW_COUNTER: str = "OCV3"
+priv const VIEW_HEADER_LIMIT: u64 = 16384
+
+@derive(Eq)
+struct ViewPoint { args: Vec<ViewArg>, expected: Option<u64> = .None }
+
+fn ViewRequest.point(r: ViewRequest, text: str) -> ViewPoint fails { Problem } {
+    let bad = Problem { why: "expected a JSON argument list followed by :EXPECTED or :trap" }
+    if text.len > VIEW_HEADER_LIMIT { fail bad }
+    let x = std.text.split_once(text,":") ?? fail bad
+    let args = view_args(r.types,std.json.Value.parse(x.before) ?? fail bad)?
+    if x.after == "trap" { return ViewPoint { args } }
+    let n = coordinate(x.after)?
+    if r.result == .U32 && n > maximum(32) { fail bad }
+    ViewPoint { args, expected: .Some(n) }
+}
+
+fn ViewSpec.counter(a: ViewSpec, x: ViewPoint, key: str) -> Roots fails { Problem } {
+    let raw = std.enc.hex_decode_vec(key) ?? fail Problem { why: "invalid binding" }
+    let label = std.enc.base32_str(raw.view_of(),.StandardNoPad)
+    let g = a.tree()
+    let xs = g.quote_args(x.args)?
+    let d = if x.expected is .Some { a.request.exact_at(mut g,xs) } else { a.request.safe(mut g,xs) }
+    let holds = g.call("Holds",[d])
+    let roots = Roots {}
+    roots.add(g,"domain",label,holds)?
+    if x.expected is .Some(n) {
+        let answer = g.call("spec.${a.request.manifest.function}",xs)
+        let nat = g.prim(.Nat)
+        let value = g.num(n)
+        let eq = g.builtin(.Id,[nat,answer,value])
+        roots.add(g,"expected",label,eq)?
+    }
+    roots
+}
+
+@derive(Eq, bind.Pack)
+struct ViewHeader {
+    claim: str
+    implementation: str
+    result: ViewType
+    observation: Observation
+    requires_site: Option<(u32,Option<u32>)> = .None
+}
+
+fn confirm_view_counter(p: Program, t: Trace, a: ViewSpec, x: ViewPoint) -> (ViewHeader,Violation) fails { Problem } {
+    let observed = observe_library(p,t,x.args)?
+    let at = locate(p,Site { function: 0, origin: .None })
+    let v = Violation { input: [], trap: "", at, result: .Some(Word { width: t.result_width, signed: false }) }
+    let clause: Option<(u32,Option<u32>)> = .None
+    let obs = if x.expected is .Some(expected) {
+        let .Normal(n) = observed else { fail Problem { why: "expected a normal observation" } }
+        if expected == n { fail Problem { why: "the checked value agrees with the implementation" } }
+        v.kind = "mismatch"
+        v.expected = .Some(expected)
+        v.observed = .Some(n)
+        Observation.Mismatch { expected, observed: n }
+    } else {
+        let .Fault { kind: .Some(k), site, caller } = observed else { fail Problem { why: "expected a real trap" } }
+        let blame = site
+        if k is .RequiresViolation && caller is .Some(call) {
+            blame = call
+            v.requires_at = .Some(locate(p,site))
+            clause = .Some((site.function,site.origin))
+        }
+        v.at = locate(p,blame)
+        v.trap = compiler.trap_name(k)
+        Observation.Trap { kind: v.trap.clone(), function: blame.function, origin: blame.origin }
+    }
+    let h = ViewHeader { claim: a.claim.clone(), implementation: implementation(p), result: a.request.result,
+                         observation: obs, requires_site: clause }
+    (move h,move v)
+}
+
+fn view_counter_bytes(h: ViewHeader, xs: Vec<ViewArg>, e: Artifact) -> Vec<u8> fails { Problem } {
+    let header = blood.codec.pack(h)
+    bind.Pack.pack(xs.len(),mut header.items)
+    for x in xs {
+        bind.Pack.pack(x.ty,mut header.items)
+        if x.ty.sequence() {
+            if x.items.len() > VIEW_HEADER_LIMIT { fail Problem { why: "oversized OCV3 sequence" } }
+            bind.Pack.pack(x.items,mut header.items)
+        } else { bind.Pack.pack(x.word,mut header.items) }
+        if header.len() > VIEW_HEADER_LIMIT { fail Problem { why: "oversized OCV3 header" } }
+    }
+    let out = std.bytes.of_str(VIEW_COUNTER)
+    for part in [header.view_of(),e.frames.statements.view_of(),e.frames.evidence.view_of()] {
+        bind.Pack.pack(part.len,mut out.items)
+        if out.len()+part.len+32 > oath.proof.GRAPH_BYTES { fail Problem { why: "oversized OCV3 envelope" } }
+        out.push_bytes(part)
+    }
+    let digest = std.crypto.sha256(out.view_of())
+    out.push_bytes(digest)
+    out
+}
+
+// Validate the *entire* vector before allocating even its first sequence.
+// Require canonical varints and count actual elements, including zeros.
+priv fn scan_args(types: Vec<ViewType>, bytes: [u8], start: u64, build: bool) -> Vec<ViewArg> fails { std.Malformed } {
+    let r = bind.reader_with_budget(start,VIEW_HEADER_LIMIT,0)
+    let bad = std.Malformed { at: start }
+    if bind.unsigned(bytes,mut r,64)? != types.len() || types.len() == 0 { fail bad }
+    let xs: Vec<ViewArg> = []
+    let remaining = compiler.MAX_SEQUENCE_ITEMS
+    for ty in types {
+        let tag: ViewType = bind.Pack.unpack(bytes,mut r)?
+        if tag != ty { fail bad }
+        let arg = ViewArg { ty }
+        if ty.sequence() {
+            let n = bind.unsigned(bytes,mut r,remaining)?
+            if n > bytes.len-r.at || (ty is .Array(size) && n != size.to_u64()) { fail bad }
+            remaining -= n
+            for _i in 0..n {
+                let word = bind.unsigned(bytes,mut r,maximum(32))?
+                if build { arg.items.push(word.to_u32()) }
+            }
+        } else { arg.word = bind.unsigned(bytes,mut r,if ty == .U32 { maximum(32) } else { std.u64.MAX })? }
+        if build { xs.push(move arg) }
+    }
+    bind.finished(bytes,r)?
+    xs
+}
+
+fn decode_view_counter(bytes: [u8], request: ViewRequest) -> (ViewHeader,ViewPoint,Artifact) fails { Problem } {
+    let bad = Problem { why: "invalid OCV3 length, type, value or framing" }
+    if bytes.len < 39 || bytes.len > oath.proof.GRAPH_BYTES || !std.bytes.eq(bytes[0..4],VIEW_COUNTER) { fail bad }
+    let end = bytes.len-32
+    let data = bytes[0..end]
+    if !std.bytes.eq(std.crypto.sha256(data),bytes[end..bytes.len]) { fail Problem { why: "OCV3 checksum mismatch" } }
+    try {
+        let r = bind.reader_with_budget(4,VIEW_HEADER_LIMIT,0)
+        let start = counter_part(data,mut r,VIEW_HEADER_LIMIT)?
+        let header = data[start..r.at]
+        let hr = bind.reader_with_budget(0,VIEW_HEADER_LIMIT,0)
+        let h: ViewHeader = bind.Pack.unpack(header,mut hr)?
+        if h.claim.len != 64 || h.implementation.len != 64 || h.result != request.result { fail bad }
+        let expected: Option<u64> = .None
+        if h.observation is .Mismatch { expected: n, observed } {
+            if h.requires_site is .Some || (h.result == .U32 && (n > maximum(32) || observed > maximum(32))) { fail bad }
+            expected = .Some(n)
+        }
+        let _ = scan_args(request.types,header,hr.at,false)?
+        let a = counter_part(data,mut r,oath.proof.GRAPH_BYTES)?
+        let statements = data[a..r.at]
+        let b = counter_part(data,mut r,oath.proof.GRAPH_BYTES-statements.len)?
+        bind.finished(data,r)?
+        let args = scan_args(request.types,header,hr.at,true)?
+        let frames = oath.proof.GraphFrames {
+            statements: std.slice.to_vec(statements), evidence: std.slice.to_vec(data[b..r.at])
+        }
+        (move h,ViewPoint { args, expected },Artifact { frames })
+    } catch { std.Malformed { .. } => fail bad, _ => ? }
+}

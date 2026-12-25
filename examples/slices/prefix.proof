@@ -1,0 +1,21 @@
+import views
+
+// Structural reference: count equal heads until the first unequal pair
+// or the end of either list. No indexing, casts, machine state or fuel.
+def common(a: List<Nat>) -> List<Nat> -> Nat {
+    induction a {
+        Empty => fn(_) => 0
+        Link(x,_,prev) => fn(b) => induction b {
+            Empty => 0
+            Link(y,ys,_) => Choose(Nat,same(x,y),Succ(prev(ys)),0)
+        }
+    }
+}
+def Shorter(a: List<Nat>, b: List<Nat>) -> Nat {
+    let m = length(Nat,a);
+    let n = length(Nat,b);
+    Choose(Nat,le(m,n),m,n)
+}
+def FitsIndex(a: List<Nat>, b: List<Nat>) -> Bool { le(Shorter(a,b),capacity(32)) }
+def Always(a: List<Nat>, b: List<Nat>) -> Bool { True }
+def FirstDiff(a: List<Nat>, b: List<Nat>) -> Nat { common(a,b) }

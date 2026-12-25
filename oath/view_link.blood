@@ -1,0 +1,126 @@
+/// Library has no argv shim. We select the entry explicitly and require
+/// one real definition per reference. Linking already checks signatures,
+/// unit coverage, ownership and direct call ABIs in strict mode.
+namespace oath
+
+fn function_index(m: compiler.BirModule, id: u32) -> u32 fails { Problem } {
+    let found: Option<u32> = .None
+    for i in 0..m.functions.len() {
+        if m.functions[i].def != id { continue }
+        if found is .Some || m.functions[i].function.def != id {
+            fail Problem { why: "ambiguous linked definition id" }
+        }
+        found = .Some(i.to_u32())
+    }
+    found ?? fail Problem { why: "direct call has no linked body" }
+}
+
+// Compare the executable frames after relocation. The linker can number
+// types differently in the single-definition Report and in the Library.
+// Drop only labels, source byte offsets and the separately validated
+// linkage metadata. Keep instruction origins, ownership and control flow.
+fn view_frame(m: compiler.BirModule, i: u64, types: Vec<compiler.BirTypeNode>, defs: Vec<u32>)
+    -> Vec<u8> fails { Problem }
+{
+    if i >= m.functions.len() || (defs.len() != 0 && defs.len() != m.functions.len()) {
+        fail Problem { why: "invalid immutable frame relocation" }
+    }
+    let map = compiler.BirIdMap { regs: [], slots: [], types: [], defs: defs.clone() }
+    for ty in m.types {
+        let j = for k in 0..types.len() { if types[k] == ty { break k.to_u32() } }
+            else { std.u32.MAX }
+        map.types.push(j)
+    }
+    blood.codec.pack(compiler.remap_unit_function(map,m.functions[i].function))
+}
+
+priv fn plain_effects(f: compiler.BirFunction, fx: compiler.BirFrames) -> bool {
+    if fx.flags.len() != 0 || fx.pairs != 0 || fx.tokens != 0 || fx.blocks.len() != f.blocks.len() ||
+       fx.slots.len() != f.slots.len() || fx.regs.len() != f.reg_types.len() ||
+       !fx.slots.all(|s| s is .Ordinary) || !fx.regs.all(|r| r is .Plain) { return false }
+    let count = f.slots.len()
+    for i in 0..f.blocks.len() {
+        let b = f.blocks[i]
+        let e = fx.blocks[i]
+        count += b.insts.len()+1
+        let n = if b.term is .Branch { 2u64 } else { 1u64 }
+        if e.insts.len() != b.insts.len() || e.edges.len() != n || e.edges.any(|ops| ops.len() != 0) ||
+           e.insts.any(|ins| ins.before.len() != 0 || ins.after.len() != 0) { return false }
+        if b.term is .Return { value, .. } {
+            if !(e.result is .Some(.Inspect { reg }) && reg == value) { return false }
+        } else if e.result is .Some { return false }
+    }
+    fx.loans.to_u64() <= count
+}
+
+fn validate_library(w: compiler.BirWire, entry: blood.Hash, units: Vec<blood.link.LinkUnit>, ids: Vec<blood.Hash>)
+    fails { Problem }
+{
+    let m = w.module
+    let n = m.functions.len()
+    let bad = Problem { why: "invalid immutable Library closure, definition map or frame plan" }
+    let plan = w.library ?? fail bad
+    if w.entry_abi != .Library || w.unchecked_bounds || w.arena_capacity_bytes != 0 ||
+       plan.fns.len() != 0 || plan.prefix != "" || plan.handles.len() != 0 || plan.enums.len() != 0 ||
+       m.uses_arena || m.uses_process || m.structs.len() != 0 || m.enums.len() != 0 || m.consts.len() != 0 ||
+       m.baked.len() != 0 || m.runtime.len() != 0 || m.services.len() != 0 || m.strings != [w.target.clone()] ||
+       m.bytes.len() > 65536 || m.types.len() > 8 || n == 0 || n > 32 || n != units.len() ||
+       m.refs.len() != n || m.names.len() != n || ids.len() != n || m.entry != 0 ||
+       m.functions[0].def != m.entry || !ids[0].eq(entry) { fail bad }
+    let frames = compiler.read_envelope_with_frames(m.bytes.view_of(),compiler.WIRE_VERSION) ?? fail bad
+    if frames.frames.len() != n { fail bad }
+    let seen = Set.new<compiler.BirRef>()
+    for i in 0..n {
+        let row = m.functions[i]
+        let id = row.def
+        let j = id.to_u64()
+        if j >= n || function_index(m,id)?.to_u64() != i || m.names[i].def != id || !seen.insert(m.refs[j]) { fail bad }
+        let unit = for u in units { if u.id.eq(ids[j]) { break u } } else { fail bad }
+        let sym = unit.symbol ?? fail bad
+        if m.names[i].name != compiler.symbol_wire_name(sym) ||
+           m.refs[j] != (compiler.BirRef.Callee { sym: compiler.symbol_hash(sym) }) { fail bad }
+        let raw = frames.frames[i]
+        let at = 0u64
+        let decoded = compiler.unpack_function_checked(raw.view_of(),mut at,m.refs,m.types,true) ?? fail bad
+        if at != raw.len() || !plain_effects(row.function,decoded.frames ?? fail bad) { fail bad }
+    }
+}
+
+/// Never query another checkout by the spelling of a helper. Only the
+/// unit identified by the Library row is eligible for the Report link.
+fn relink_leaf(prog: blood.query.ClosedBundle, u: blood.link.LinkUnit, caller: compiler.BirModule, id: u32)
+    -> compiler.BirModule fails { Problem }
+{
+    let bad = Problem { why: "cannot isolate the selected scalar leaf" }
+    let result = blood.link.link_bir_named([u.clone()],prog.sigs,[],[],[],prog.target,.Report,.Some(u.id),
+                                            .AllowWithProof,.Refuse) ?? fail bad
+    if result.gaps.len() != 0 || result.row_hashes.len() != 1 || !result.row_hashes[0].eq(u.id) { fail bad }
+    let raw = compiler.write_envelope(move result.wire,move result.frames,compiler.WIRE_VERSION) ?? fail bad
+    let w = compiler.decode_version(raw.view_of(),compiler.WIRE_VERSION) ?? fail bad
+    let m = w.module
+    if w.entry_abi != .Report || w.unchecked_bounds || w.target != prog.target || m.functions.len() != 1 ||
+       m.entry != 0 || m.functions[0].def != m.entry || m.refs.len() != 1 || m.refs[0] != caller.refs[id.to_u64()] {
+        fail bad
+    }
+    m
+}
+
+fn Program.leaf(p: Program, id: u32) -> Program fails { Problem } {
+    let i = function_index(p.module,id)?.to_u64()
+    let bad = Problem { why: "missing linked scalar leaf" }
+    if i == 0 || i >= p.sources.len() { fail bad }
+    let leaf = for r in p.leaves { if r.id == id { break r } } else { fail bad }
+    let m = leaf.module
+    if m.functions.len() != 1 || m.functions[0].def != 0 || m.functions[0].function.def != 0 ||
+       m.names.len() != 1 || m.names[0].name != p.module.names[i].name ||
+       m.refs.len() != 1 || p.module.refs.get_cloned(id.to_u64()) != .Some(m.refs[0]) ||
+       view_frame(m,0,p.module.types,[id])? != view_frame(p.module,i,p.module.types,[])? {
+        fail Problem { why: "selected scalar frame differs from the Library definition" }
+    }
+    let target = p.sources[i].name.clone()
+    let sources: Vec<Source> = [p.sources[i].clone()]
+    let bir = blood.digest("oath.bir.v1",leaf.module.bytes.view_of())
+    let key = subject_key(target,p.image,p.library,sources,bir)
+    Program { target, platform: p.platform.clone(), image: p.image, library: p.library, bir, key,
+              module: leaf.module.clone(), sources, base: p.base.clone() }
+}

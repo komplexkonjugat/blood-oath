@@ -1,0 +1,117 @@
+import spec
+
+// At each visit i, the common prefix has i already matched elements
+// plus the common prefix still to be compared. Its remaining length is
+// the variant. The separate bound licenses the u32 result.
+def rest(a: List<Nat>, b: List<Nat>, i: Nat) -> Nat {
+    common(drop(Nat,i,a),drop(Nat,i,b))
+}
+def Matched(a: List<Nat>, b: List<Nat>, i: Nat) -> Type {
+    And(Le(i,Shorter(a,b)),i + rest(a,b,i) == common(a,b))
+}
+theorem exhausted(i: Nat) -> forall(xs: List<Nat>) ->
+    Le(length(Nat,xs),i) -> drop(Nat,i,xs) == Empty(Nat) {
+    induction i {
+        Zero => fn(xs) => induction xs {
+            Empty => fn(_) => refl
+            Link(x,ys,_) => fn(h) => void(Link(Nat,x,ys) == Empty(Nat),h)
+        }
+        Succ(j,ih) => fn(xs) => induction xs {
+            Empty => fn(_) => drop_empty(Nat,Succ(j))
+            Link(_,ys,_) => ih(ys)
+        }
+    }
+}
+theorem empty_right(xs: List<Nat>) -> common(xs,Empty(Nat)) == 0 {
+    induction xs { Empty => refl Link(_,_,_) => refl }
+}
+theorem next_tail(i: Nat) -> forall(xs: List<Nat>) ->
+    drop(Nat,Succ(i),xs) == tail(Nat,drop(Nat,i,xs)) {
+    induction i { Zero => fn(_) => refl Succ(_,ih) => fn(xs) => ih(tail(Nat,xs)) }
+}
+theorem heads(a: List<Nat>, b: List<Nat>, i: Nat,
+              ha: Lt(i,length(Nat,a)), hb: Lt(i,length(Nat,b))) ->
+    rest(a,b,i) == Choose(Nat,same(read32(a,i),read32(b,i)),Succ(rest(a,b,i+1)),0) {
+    let left = read_at(i,a,ha);
+    let right = read_at(i,b,hb);
+    let x = read32(a,i);
+    let y = read32(b,i);
+    let step = fn(k: Nat) => Choose(Nat,same(x,y),Succ(k),0);
+    let here = map2(List<Nat>,List<Nat>,Nat,common,drop(Nat,i,a),Link(Nat,x,fst(left)),
+        drop(Nat,i,b),Link(Nat,y,fst(right)),snd(left),snd(right));
+    let next = map2(List<Nat>,List<Nat>,Nat,common,drop(Nat,i+1,a),fst(left),drop(Nat,i+1,b),fst(right),
+        rw(add_one(i),trans(next_tail(i,a),cong(tail(Nat),snd(left)))),
+        rw(add_one(i),trans(next_tail(i,b),cong(tail(Nat),snd(right)))));
+    trans(here,symm(cong(step,next)))
+}
+theorem next_bound(a: List<Nat>, b: List<Nat>, i: Nat,
+                 ha: Lt(i,length(Nat,a)), hb: Lt(i,length(Nat,b))) -> Le(i+1,Shorter(a,b)) {
+    let m = length(Nat,a);
+    let n = length(Nat,b);
+    cases le(m,n) {
+        True(h) => rewrite(symm(choose_yes(Nat,le(m,n),m,n,h)),Le(i+1),increment(i,m,ha))
+        False(h) => rewrite(symm(choose_no(Nat,le(m,n),m,n,h)),Le(i+1),increment(i,n,hb))
+    }
+}
+theorem extend(a: List<Nat>, b: List<Nat>, i: Nat, inv: Matched(a,b,i), fit: Le(i+1,Shorter(a,b)),
+               dec: rest(a,b,i) == Succ(rest(a,b,i+1))) -> Matched(a,b,i+1) {
+    let n = rest(a,b,i+1);
+    pair(fit,trans(add_assoc(i,1,n),trans(cong(add(i),symm(dec)),snd(inv))))
+}
+
+def PrefixLength(a: List<Nat>, b: List<Nat>, r: Nat) -> Type {
+    And(Le(r,Shorter(a,b)),Holds(Always(a,b)) -> r == FirstDiff(a,b))
+}
+def compare_at(a: List<Nat>, b: List<Nat>, i: Nat, more: Nat -> machine.Run) -> machine.Run {
+    branch(neg(same(read32(a,i),read32(b,i))),returned(i),
+        guard(le(i+1,capacity(32)),more(i+1)))
+}
+def scan(a: List<Nat>, b: List<Nat>, i: Nat, more: Nat -> machine.Run) -> machine.Run {
+    let left = lt(i,length(Nat,a));
+    let right = lt(i,length(Nat,b));
+    branch(left,branch(right,guard(left,guard(right,compare_at(a,b,i,more))),returned(i)),returned(i))
+}
+theorem stop(a: List<Nat>, b: List<Nat>, i: Nat, inv: Matched(a,b,i), done: rest(a,b,i) == 0) ->
+    Returns(PrefixLength(a,b),returned(i)) {
+    let sum = trans(cong(add(i),done),add_zero(i));
+    pair(refl,pair(fst(inv),fn(_) => trans(symm(sum),snd(inv))))
+}
+theorem compare_words(a: List<Nat>, b: List<Nat>, fit: Holds(FitsIndex(a,b)), i: Nat,
+                      more: Nat -> machine.Run, inv: Matched(a,b,i),
+                      resume: Resume(Nat,Matched(a,b),rest(a,b),PrefixLength(a,b),i,more),
+                      ha: Lt(i,length(Nat,a)), hb: Lt(i,length(Nat,b))) ->
+    Returns(PrefixLength(a,b),compare_at(a,b,i,more)) {
+    let cmp = same(read32(a,i),read32(b,i));
+    let n = Succ(rest(a,b,i+1));
+    let step = heads(a,b,i,ha,hb);
+    let safe = next_bound(a,b,i,ha,hb);
+    let skip = guard(le(i+1,capacity(32)),more(i+1));
+    let P = PrefixLength(a,b);
+    let ok: Returns(P,branch(neg(cmp),returned(i),skip)) = cases cmp {
+        True(yes) =>
+            let dec = trans(step,choose_yes(Nat,cmp,n,0,yes));
+            rw(neg_false(cmp,yes),visit_guard(P,le(i+1,capacity(32)),more(i+1),
+                le_trans(i+1,Shorter(a,b),capacity(32),safe,fit),
+                resume(i+1,extend(a,b,i,inv,safe,dec),rw(dec,le_refl(n)))))
+        False(no) => rw(neg_true(cmp,no),stop(a,b,i,inv,trans(step,choose_no(Nat,cmp,n,0,no))))
+    };
+    ok
+}
+theorem progress(a: List<Nat>, b: List<Nat>, fit: Holds(FitsIndex(a,b))) ->
+    Progress(Nat,Matched(a,b),rest(a,b),PrefixLength(a,b),scan(a,b)) {
+    fn(i,more,inv,resume) =>
+    let P = PrefixLength(a,b);
+    let m = length(Nat,a);
+    let n = length(Nat,b);
+    let test = compare_at(a,b,i,more);
+    let right = guard(lt(i,n),test);
+    let left = guard(lt(i,m),right);
+    visit_branch(P,lt(i,m),branch(lt(i,n),left,returned(i)),returned(i),
+        fn(ha) => visit_branch(P,lt(i,n),left,returned(i),
+            fn(hb) => visit_guard(P,lt(i,m),right,ha,visit_guard(P,lt(i,n),test,hb,
+                compare_words(a,b,fit,i,more,inv,resume,ha,hb))),
+            fn(end) => stop(a,b,i,inv,trans(cong(common(drop(Nat,i,a)),exhausted(i,b,not_lt(i,n,end))),
+                empty_right(drop(Nat,i,a))))),
+        fn(end) => stop(a,b,i,inv,cong(fn(xs: List<Nat>) => common(xs,drop(Nat,i,b)),
+            exhausted(i,a,not_lt(i,m,end)))))
+}

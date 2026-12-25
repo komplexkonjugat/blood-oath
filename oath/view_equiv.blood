@@ -1,0 +1,120 @@
+/// The comparison imports two *closed* callers. Reconstruct the ordered
+/// EqualRuns independently on every replay. The open swap theorem is a
+/// proof producer convenience and must itself be checked by core.
+namespace oath
+
+struct ViewComparison { left: ViewSide, right: ViewSide, subject: [u8;32] }
+
+fn view_comparison(p: Program, q: Program, opt: EquivOptions, graph: Vec<oath.core.Segment>)
+    -> ViewComparison needs { std.sys.Fs } fails { Problem }
+{
+    let bad = Problem { why: "expected the same immutable caller with one selected scalar definition on each side" }
+    if !p.views || !q.views || p.leaves.len() != 1 || q.leaves.len() != 1 { fail bad }
+    let library = if graph.len() == 0 { view_library(p.base)? } else { graph }
+    let a = approve_views(opt.left.manifest,view_manifest(opt.left.manifest)?,library)?
+    let b = approve_views(opt.right.manifest,view_manifest(opt.right.manifest)?,library)?
+    if opt.expected != a.claim || opt.expected != b.claim { fail Problem { why: "structured specification differs from --expect-claim" } }
+    if a.prefix.len() != b.prefix.len() { fail bad }
+    for i in 0..a.prefix.len() {
+        if a.prefix[i].deps != b.prefix[i].deps || a.prefix[i].spec != b.prefix[i].spec { fail bad }
+    }
+    let left = view_side(p,move a,trace(p)?)?
+    let right = view_side(q,move b,trace(q)?)?
+    // Both closures have one leaf. Normalize definition ids by their role
+    // and relocate scalar types before comparing the actual caller frames.
+    let u = view_frame(p.module,0,p.module.types,[0,1])?
+    let v = view_frame(q.module,0,p.module.types,[0,1])?
+    if u != v || left.key == right.key { fail bad }
+    let subject = equiv_key(opt.expected,implementation(p),implementation(q))
+    ViewComparison { left, right, subject }
+}
+
+fn ViewSide.evidence(s: ViewSide, p: Program, file: str, budget: u64) -> Vec<oath.core.Segment>
+    needs { std.sys.Fs } fails { Problem }
+{
+    let a = if file.ends_with(".ogp") { read_artifact(file)? } else { s.attachment(p,file,budget)? }
+    let graph = a.decode()?
+    s.check(graph,graph.len()-1)?
+    graph
+}
+
+// Each address refers to the actual relocated definition or theorem,
+// never a name supplied by an attachment. The last dependency order is
+// exactly the global order (enforced independently by check_graph).
+priv fn leaf_slot(graph: Vec<oath.core.Segment>, i: u64) -> u32 fails { Problem } {
+    let j = graph[i].deps[2]
+    start_slot(graph,j+1)?-1
+}
+
+fn ViewComparison.equation(c: ViewComparison, graph: Vec<oath.core.Segment>, i: u64, j: u64)
+    -> oath.core.Segment fails { Problem }
+{
+    let bad = Problem { why: "expected distinct ordered caller roots" }
+    if i == j || i >= graph.len() || j >= graph.len() { fail bad }
+    c.left.check(graph,i,true)?
+    c.right.check(graph,j)?
+    let a = c.left.approved
+    let g = a.tree()
+    let x = leaf_slot(graph,i)?
+    let y = leaf_slot(graph,j)?
+    let f = g.node(.Global(x))
+    let h = g.node(.Global(y))
+    let domains: Vec<u32> = []
+    let xs = g.parameters_for(a.request.types,mut domains)
+    let d = a.request.safe(mut g,xs)
+    domains.push(g.call("Holds",[d]))
+    let left = view_run(mut g,c.left.trace,xs,domains.len(),.Some(f))?
+    let right = view_run(mut g,c.right.trace,xs,domains.len(),.Some(h))?
+    let equal = g.call("EqualRuns",[left,right])
+    let ty = g.bind_all(domains,equal,true)
+    let name = "equiv_${std.enc.base32_str(c.subject,.StandardNoPad)}"
+    let spec = oath.core.Module { entries: [oath.core.Declaration { name, statement: g.close(ty)? }] }
+    let args: Vec<u32> = [f,g.node(.Global(x-2)),h,g.node(.Global(y-2))]
+    let inputs = xs.clone()
+    inputs.push(g.var(xs.len()))
+    args.append_move(inputs.clone())
+    args.push(g.apply_slot(start_slot(graph,i)?,inputs))
+    args.push(g.apply_slot(start_slot(graph,j)?,inputs))
+    let swap = start_slot(graph,graph[i].deps[1])?+2
+    let result = g.apply_slot(swap,args)
+    let proof = g.bind_all(domains,result,false)
+    oath.core.Segment { deps: [a.prefix.len()-1,i,j], spec, proofs: [g.close(proof)?] }
+}
+
+fn ViewComparison.compose(c: ViewComparison, p: Program, q: Program, opt: EquivOptions)
+    -> Artifact needs { std.sys.Fs } fails { Problem }
+{
+    let a = c.left.evidence(p,opt.left.proof,opt.budget)?
+    let b = c.right.evidence(q,opt.right.proof,opt.budget)?
+    try {
+        let (graph,i,j) = oath.proof.compose(c.left.approved.prefix,a,b)?
+        let root = c.equation(graph,i,j)?
+        graph.push(move root)
+        artifact_of(graph)?
+    } catch { oath.core.BadFrame { why } => fail Problem { why }, _ => ? }
+}
+
+fn ViewComparison.check(c: ViewComparison, graph: Vec<oath.core.Segment>, mut r: EquivReport, dump: bool)
+    -> oath.core.GraphUsage fails { Problem }
+{
+    let bad = Problem { why: "expected the reconstructed ordered substitution theorem" }
+    if graph.len() == 0 { fail bad }
+    let last = graph.len()-1
+    let root = graph[last]
+    if root.deps.len() != 3 || root.deps[1] >= last || root.deps[2] >= last { fail bad }
+    let expected = c.equation(graph,root.deps[1],root.deps[2])?
+    if root.deps != expected.deps || root.spec != expected.spec { fail bad }
+    let cost = checked_graph(graph)?
+    if dump {
+        let g = c.left.approved.tree()
+        let labels = view_labels(g)
+        for i in c.left.approved.prefix.len()..last { labels.entries.append_move(graph[i].spec.entries.clone()) }
+        let x = leaf_slot(graph,root.deps[1])?
+        let y = leaf_slot(graph,root.deps[2])?
+        labels.entries[x.to_u64()].name = "left.leafCode"
+        labels.entries[y.to_u64()].name = "right.leafCode"
+        let d = root.spec.entries[0]
+        r.goals = view_equation_text(labels,d)?
+    }
+    cost
+}

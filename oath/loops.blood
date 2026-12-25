@@ -84,7 +84,7 @@ priv fn scalar_loop(p: Program) -> Option<Loop> fails { Problem } {
     let required = 0u64
     for check in p.sources[0].checks { if !check.promise { required += 1 } }
     let plan = Loop { preheader, header, latch, required }
-    plan.state(m,f,order)?
+    plan.state(m,f,order,p.views)?
     .Some(move plan)
 }
 
@@ -97,7 +97,7 @@ priv fn location(s: u32, n: u64) -> u64 fails { Problem } {
 // The cut edge contributes the empty set: a value needed in a later visit
 // must already be read on some path in this same one-visit graph. We check
 // availability of the resulting set again at *every* incoming transfer.
-priv fn Loop.state(mut plan: Loop, m: compiler.BirModule, f: compiler.BirFunction, order: Vec<u32>)
+priv fn Loop.state(mut plan: Loop, m: compiler.BirModule, f: compiler.BirFunction, order: Vec<u32>, views: bool)
     fails { Problem }
 {
     let n = f.slots.len()
@@ -119,8 +119,8 @@ priv fn Loop.state(mut plan: Loop, m: compiler.BirModule, f: compiler.BirFunctio
                 defined[d.to_u64()] = true
             }
             match inst.op {
-                .LoadPlace { place, .. } | .LendPlace { place, .. } => {
-                    let j = location(slot(place)?,n)?
+                .LoadPlace { place, .. } | .LendPlace { place, .. } | .SliceLen { place, .. } => {
+                    let j = location(if views { place.root } else { slot(place)? },n)?
                     need[j] = true
                 }
                 .StorePlace { place, .. } => {

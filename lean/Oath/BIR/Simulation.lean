@@ -66,7 +66,7 @@ theorem calculate_sound (h : calculate t a b op = some (v,c))
     if (c.map (Test.atState x w)).getD true then m = k (v.atState x w)
     else ∃ o, m = .stop o ∧ o ≠ .stuck ∧ o.observe = .fault := by
   cases op with
-  | eq | lt | le | gt | ge => cases h; rfl
+  | eq | ne | lt | le | gt | ge => cases h; rfl
   | sub =>
     cases h
     by_cases signed : t = .i64
@@ -120,7 +120,7 @@ private theorem Simulates.prepend (h : Simulates δ t r) (e : δ (.top s) = .mor
   obtain ⟨o,fin,ok,eq⟩ := h
   exact ⟨o,.more e fin,ok,eq⟩
 
-private theorem collected (h : collect s fields = some xs) (a : Agrees x w s f)
+theorem collected (h : collect s fields = some xs) (a : Agrees x w s f)
     (found : fields.lookup i = some b) :
     f.get (.slot i) = some (.word ((Plan.variable i b).atState x (transfer x w xs))) := by
   induction fields generalizing xs with
@@ -190,7 +190,7 @@ theorem explore_sound (h : explore p mode cut fuel s = some tree)
     have atPC : f.fetch p = some ins := by
       simpa only [Frame.fetch,a.pc,a.block] using fetch
     cases ins with
-    | tuple | project | call => contradiction
+    | tuple | project | call | access => contradiction
     | const d t n =>
       obtain ⟨v,e,r⟩ := Option.bind_eq_some_iff.mp rest
       apply (ih r (a.write _ v none) ok).prepend

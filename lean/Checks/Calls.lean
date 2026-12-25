@@ -126,13 +126,13 @@ def callTests (r : Runner) (dir : System.FilePath) : IO Unit := do
   siblings a g
   tuples b (← graph dir "split")
   pins r a b (← graph dir "bisect-split")
-  for (label,c,real,bad) in [("rise",riseClaim,riseRun true,riseRun false),
-                              ("field",fieldClaim,fieldRun true,fieldRun false)] do
+  for (label,c,real,bad,n,wrong,actual) in
+      [("rise",riseClaim,riseRun true,riseRun false,2^63-1,2^63,Outcome.trap .overflow (some 8)),
+       ("field",fieldClaim,fieldRun true,fieldRun false,5,1,.normal 2)] do
     let bytes ← faultBytes label
     let altered ← faultGraph g label
     raw r s!"translator: {label}" altered true
-    require s!"translator: {label} checked with wrong continuation"
-      (faultMatches bytes c altered real bad && !c.validate bytes altered)
+    frozenDisagreement label bytes c altered real bad n 2 wrong actual
   IO.println "Checked nested calls, sibling results, tuple ownership, substitution and two recursive translator faults"
 
 end Checks

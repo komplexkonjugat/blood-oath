@@ -1,0 +1,9 @@
+namespace probe
+
+fn pick(a: [u32; 2], i: u64, b: [u32], k: u32) -> u32 {
+    if i < b.len {
+        if a[1] != b[i] { k } else { a[0] }
+    } else {
+        i.to_u32()
+    }
+}

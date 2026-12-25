@@ -1,0 +1,174 @@
+import Lean.Elab.Command
+import Lean.Util.CollectAxioms
+import Checks.Views
+
+/- Each refusal is universal in the candidate proof. The small closed
+   reductions fix the counterexample in the decoded BIR machine. The
+   compiled differential suite checks the deliberately faulty proof
+   tables separately, including their raw acceptance in both checkers. -/
+open Oath Oath.BIR Checks
+set_option maxRecDepth 200000
+set_option maxHeartbeats 150000000
+set_option Elab.async false
+
+elab "fixture% " name:str : term => do
+  return Lean.toExpr (← faultBytes name.getString)
+
+namespace Refusal
+
+def doubleBIR : List Nat := fixture% "double"
+def branchBIR := flipBranch (fixture% "midpoint_u32")
+def squareBIR := squareBytes doubleBIR
+def repeatedBIR : List Nat := fixture% "repeated"
+def riseBIR : List Nat := fixture% "rise"
+def fieldBIR : List Nat := fixture% "field"
+def readBIR : List Nat := fixture% "views/read"
+def callBIR : List Nat := fixture% "views/call"
+
+-- The overflowing sum lies outside the consumer domain. Its observed
+-- trap alone cannot refute that claim. Instead, show that the missing
+-- guard changes the required entry statement for *every* such graph.
+theorem refuse_entry (diff : Frozen.entry real ≠ Frozen.entry bad)
+    (fault : faultMatches bytes c g real bad = true) : c.validate bytes g = false := by
+  unfold faultMatches at fault
+  unfold Frozen.validate
+  cases h : linkRun .frozen bytes with
+  | none => rfl
+  | some l =>
+    obtain ⟨p,t⟩ := l
+    rw [h] at fault
+    simp only [Option.any_some,Bool.and_eq_true,beq_iff_eq] at fault
+    obtain ⟨⟨⟨⟨⟨⟨⟨rfl,_⟩,_⟩,_⟩,_⟩,_⟩,_⟩,wrong⟩ := fault
+    apply Bool.eq_false_iff.mpr
+    intro ok
+    have right := (Bool.and_eq_true_iff.mp ok).2
+    have a := (of_decide_eq_true (Bool.and_eq_true_iff.mp right).2).2.2.2.2.1
+    have b := (of_decide_eq_true (Bool.and_eq_true_iff.mp wrong).2).2.2.2.2.1
+    exact diff (Option.some.inj (a.symm.trans b))
+
+def stepLimit := 64
+
+def sample (bytes : List Nat) (m : Mode) (x y : Nat) :=
+  (decode bytes).bind fun p => runSteps p m 0 stepLimit (start p (inputs x y))
+
+theorem observation (e : sample bytes m x y = some z) :
+    ∃ p, decode bytes = some p ∧ Completes p m (inputs x y) z := by
+  obtain ⟨p,h,r⟩ := Option.bind_eq_some_iff.mp e
+  exact ⟨p,h,completes (runSteps_sound r)⟩
+
+theorem guard_refused :
+    (∃ p, decode doubleBIR = some p ∧
+      Completes p .frozen (inputs (2^62) 0) (.trap .overflow (some 0))) ∧
+    ∀ g, faultMatches doubleBIR doubleClaim g (doubleRun true) (doubleRun false) = true →
+      doubleClaim.validate doubleBIR g = false :=
+  ⟨observation (by decide +kernel),fun _ => refuse_entry (by decide +kernel)⟩
+
+theorem branch_refused :
+    (∃ p, decode branchBIR = some p ∧ Completes p .contract (inputs 0 1) .denied) ∧
+    ∀ fuel m ps, checkModule fuel m ps = true →
+      midpointContract.validate branchBIR m = false := by
+  have seen := observation (bytes := branchBIR) (m := .contract) (x := 0) (y := 1)
+    (z := .denied) (by decide +kernel)
+  obtain ⟨p,h,fin⟩ := seen
+  exact ⟨⟨p,h,fin⟩,fun _ _ _ => midpointContract.refuse_denied h fin.1⟩
+
+private theorem square_interprets :
+    squareClaim.Interprets (fun n => decide (n < 2^63)) (fun n => n*n) := by
+  intro D l n
+  exact ⟨(Conv.root .beta).trans (l.base.bound l.supported (n := n) (.refl _) .i64),
+    (Conv.root .beta).trans (l.product (.refl _) (.refl _))⟩
+
+private theorem zero_interprets :
+    zeroClaim.Interprets (fun n => decide (n = 1)) (fun _ => 0) := by
+  intro D l n
+  exact ⟨(Conv.root .beta).trans (l.base.same (.refl _) (.refl _)),.root .beta⟩
+
+private theorem rise_interprets :
+    riseClaim.Interprets (fun n => decide (n < 2^63)) (fun n => 1+n) := by
+  intro D l n
+  exact ⟨(Conv.root .beta).trans (l.base.bound l.supported (n := n) (.refl _) .i64),
+    (Conv.root .beta).trans (l.base.add (.refl _) (.refl _))⟩
+
+private theorem field_interprets :
+    fieldClaim.Interprets (fun n => decide (n < 2^63)) (fun _ => 1) := by
+  intro D l n
+  exact ⟨(Conv.root .beta).trans (l.base.bound l.supported (n := n) (.refl _) .i64),.root .beta⟩
+
+def Disagrees (c : Frozen) (bytes : List Nat) (x : Nat) (o : Outcome) :=
+  (∃ p, decode bytes = some p ∧ Completes p .frozen (inputs x 0) o) ∧
+    ∀ fuel g, checkGraph fuel g = true → c.validate bytes g = false
+
+theorem mismatch (spec : c.Interprets dom value) (inside : dom x = true)
+    (wrong : o ≠ Outcome.normal (value x)) (e : sample bytes .frozen x 0 = some o) :
+    Disagrees c bytes x o := by
+  obtain ⟨p,h,fin⟩ := observation e
+  exact ⟨⟨p,h,fin⟩,fun _ _ => c.refuse_mismatch spec h inside fin.1 wrong⟩
+
+theorem mul_refused : Disagrees squareClaim squareBIR (2^32) (.trap .overflow (some 0)) :=
+  mismatch square_interprets (by decide) (by decide) (by decide +kernel)
+
+theorem back_refused : Disagrees zeroClaim repeatedBIR 1 (.normal 2) :=
+  mismatch zero_interprets (by decide) (by decide) (by decide +kernel)
+
+theorem rise_refused : Disagrees riseClaim riseBIR (2^63-1) (.trap .overflow (some 8)) :=
+  mismatch rise_interprets (by decide) (by decide) (by decide +kernel)
+
+theorem field_refused : Disagrees fieldClaim fieldBIR 5 (.normal 2) :=
+  mismatch field_interprets (by decide) (by decide) (by decide +kernel)
+
+open Oath.BIR.Slice Checks.Views
+
+def viewSample (bytes : List Nat) (xs : Inputs) :=
+  (Slice.decode bytes).bind fun p => Slice.observe p (views xs) stepLimit (start p.main (scalars xs))
+
+def Rejected (bytes : List Nat) (xs : Inputs) (o : Outcome) :=
+  (∃ p, Slice.decode bytes = some p ∧ Slice.Completes p (views xs) (scalars xs) o) ∧
+    ∀ r fuel g, checkGraph fuel g = true → claim.validate r bytes g = false
+
+theorem mismatchView (ty : xs.map Arg.ty = claim.params) (inDomain : meaning.safe xs = true)
+    (wrong : o ≠ Outcome.normal 1) (e : viewSample bytes xs = some o) :
+    Rejected bytes xs o := by
+  obtain ⟨p,h,run⟩ := Option.bind_eq_some_iff.mp e
+  have fin := Slice.completes (Slice.observe_sound run)
+  refine ⟨⟨p,h,fin⟩,fun _ _ _ => claim.refuse interprets h ty inDomain fin.1 ?_⟩
+  intro n post
+  have eq : n = 1 := post.2 rfl
+  rw [eq]
+  exact wrong
+
+theorem read_refused : Rejected readBIR (marked []) (.trap .bounds (some 1)) :=
+  mismatchView rfl (by decide) (by decide) (by decide +kernel)
+
+theorem call_refused : Rejected callBIR (marked [0]) (.normal 0) :=
+  mismatchView rfl (by decide) (by decide) (by decide +kernel)
+
+theorem budget :
+    let runs := [doubleBIR,branchBIR,squareBIR,repeatedBIR,riseBIR,fieldBIR,readBIR,callBIR]
+    runs.length * stepLimit ≤ 512 ∧ (runs.map List.length).sum ≤ 8192 := by decide +kernel
+
+end Refusal
+
+#print axioms Refusal.refuse_entry
+#print axioms Refusal.observation
+#print axioms Refusal.mismatch
+#print axioms Refusal.mismatchView
+#print axioms Refusal.guard_refused
+#print axioms Refusal.branch_refused
+#print axioms Refusal.mul_refused
+#print axioms Refusal.back_refused
+#print axioms Refusal.rise_refused
+#print axioms Refusal.field_refused
+#print axioms Refusal.read_refused
+#print axioms Refusal.call_refused
+#print axioms Refusal.budget
+
+open Lean in
+run_cmd
+  for thm in [``Refusal.refuse_entry, ``Refusal.observation, ``Refusal.mismatch,
+              ``Refusal.mismatchView, ``Refusal.guard_refused, ``Refusal.branch_refused,
+              ``Refusal.mul_refused, ``Refusal.back_refused, ``Refusal.rise_refused,
+              ``Refusal.field_refused, ``Refusal.read_refused, ``Refusal.call_refused,
+              ``Refusal.budget] do
+    for ax in ← collectAxioms thm do
+      unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
+        throwError "{thm} depends on forbidden axiom {ax}"

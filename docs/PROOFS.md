@@ -265,6 +265,9 @@ This keeps the quotient and remainder symbolic throughout checking.
 
 This section covers ordinary contracts. For a proof against a separately
 approved function and domain, see [frozen attachments](FROZEN.md#writing-an-attachment).
+For a caller with read-only inputs, see [reuse a scalar proof](SLICES.md#reuse-a-scalar-proof)
+and [compare two slices](SLICES.md#compare-two-slices). Both use the same
+proof language and kernel.
 
 For a named function, `--dump-obligations` prints the statements before
 proof search. The output is a `.proof` template with a `?` for each body.
@@ -453,6 +456,10 @@ language: a dependent equality motive that varies with both endpoint and
 witness, and congruence between different fibers.
 
 ## Reading the binary search and index proofs
+
+For the linked Blood implementation, see [binary search on slices](SLICES.md).
+The following proofs work directly on mathematical lists. The linked search
+uses the same linear reference for its sorted-input guarantee.
 
 ```sh
 blood-oath proof check math/search.proof

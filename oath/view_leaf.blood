@@ -1,0 +1,90 @@
+/// Recover a scalar proof from the selected definition. Its original
+/// local globals start at either the arithmetic or the machine frontier.
+/// The graph imports machine once; all theorems below that frontier keep
+/// their addresses. Core rechecks the relocated tables with the caller.
+namespace oath
+
+struct LeafGoals {
+    goal: Goals
+    body: Trace
+    slots: Vec<u32>
+    spec: oath.core.Module
+    prefix_proofs: u64
+}
+
+priv fn leaf_code(goal: Goals) -> oath.core.Declaration fails { Problem } {
+    // The closed entry binds x, y, Fits(x), Fits(y). Its run contains
+    // only the first two variables, so reuse it under precisely x and y.
+    let g = goal.tree.clone()
+    let nat = g.prim(.Nat)
+    let run = g.call("Run",[])
+    let ty = g.bind_all([nat,nat],run,true)
+    let code = g.bind_all([nat,nat],goal.entry.run,false)
+    oath.core.Declaration { name: "leafCode", statement: g.close(ty)?, definition: .Some(g.close(code)?) }
+}
+
+fn leaf_goals(q: Program, machine: oath.core.Segment) -> LeafGoals fails { Problem } {
+    let body = trace(q)?
+    let size = body.base_size()
+    if size != BASE_SIZE && size != MACHINE_SIZE { fail Problem { why: "unsupported scalar segment" } }
+    let base = machine.spec.clone()
+    base.entries.truncate(size)
+    let n = 0u64
+    for d in base.entries { if d.definition is .None { n += 1 } }
+    let goal = reconstruct(q,body,move base,true)?
+    let spec = oath.core.Module {}
+    let slots = [i.to_u32() for i in 0..size]
+    for i in size..goal.spec.entries.len() {
+        let d = goal.spec.entries[i]
+        let statement = oath.proof.relocate(d.statement,slots) ?? fail Problem { why: "invalid scalar statement relocation" }
+        spec.entries.push(oath.core.Declaration { name: d.name.clone(), statement })
+        slots.push((MACHINE_SIZE+i-size).to_u32())
+    }
+    spec.entries.push(leaf_code(goal)?)
+    LeafGoals { goal, body, slots, spec, prefix_proofs: n }
+}
+
+fn LeafGoals.portable(a: LeafGoals) -> Goals {
+    let g = a.goal.clone()
+    let n = g.spec.entries.len()
+    g.spec.entries[n-2].name = "entry"
+    g.spec.entries[n-1].name = "live"
+    g
+}
+
+fn LeafGoals.segment(a: LeafGoals, q: Program, machine: oath.core.Segment, budget: u64, file: Option<str>)
+    -> oath.core.Segment needs { std.sys.Fs } fails { Problem }
+{
+    let proofs: Vec<oath.core.Terms> = []
+    if file is .Some(path) && path.ends_with(".ocp") {
+        let ocs = load(peer(path))?
+        if !std.bytes.eq(ocs.view_of(),statements(a.goal.spec)?.view_of()) {
+            fail Problem { why: "scalar certificate differs from the selected midpoint and its full contract" }
+        }
+        proofs = proof_tables(a.goal.spec,load(path)?.view_of())?
+    } else {
+        if a.prefix_proofs > machine.proofs.len() { fail Problem { why: "incomplete machine evidence" } }
+        proofs = [machine.proofs[i].clone() for i in 0..a.prefix_proofs]
+        if file is .Some(path) {
+            let bytes = std.sys.Fs.read_regular_bounded(path,oath.proof.MAX_BYTES)
+                ?? fail Problem { why: "cannot read scalar attachment at $path" }
+            let text = std.bytes.to_str(bytes.view_of()) ?? fail Problem { why: "invalid scalar attachment" }
+            proofs.append_move(attached(a.portable(),a.body,text,false)?)
+        } else {
+            if budget == 0 || budget < a.body.events.len() || budget > MAX_SEARCH {
+                fail Problem { why: "scalar proof search budget exhausted; supply --callee-proof or replay a linked graph" }
+            }
+            produce(a.goal,a.body,mut proofs,budget)?
+        }
+    }
+    let _ = try { oath.core.check_module(a.goal.spec,proofs)? } catch {
+        oath.core.Rejection { slot, reason } => fail Problem { why: "core rejected scalar declaration $slot: ${refusal(reason)}" }
+    }
+    confirm_return(q,a.body,[0,1])?
+    let part = oath.core.Segment { deps: [0], spec: a.spec.clone() }
+    for i in a.prefix_proofs..proofs.len() {
+        let proof = oath.proof.relocate(proofs[i],a.slots) ?? fail Problem { why: "invalid scalar proof relocation" }
+        part.proofs.push(move proof)
+    }
+    part
+}

@@ -1,0 +1,94 @@
+/// Compute with the actual linked leaf. A concrete fault is observed
+/// only at the corresponding event on the executed path; speculative
+/// values from other branches have no authority over the outcome.
+namespace oath
+
+struct LeafTrace { id: u32, index: u32, body: Trace }
+
+fn Program.leaf_traces(p: Program) -> Vec<LeafTrace> fails { Problem } {
+    let leaves: Vec<LeafTrace> = []
+    for leaf in p.leaves {
+        let q = p.leaf(leaf.id)?
+        let body = trace(q)?
+        if body.fueled() || body.scan is .Some || body.inputs != 2 || body.result_width != 32 ||
+           body.values[0].width != 32 || body.values[1].width != 32 { fail Problem { why: "unsupported scalar leaf" } }
+        leaves.push(LeafTrace { id: leaf.id, index: function_index(p.module,leaf.id)?, body })
+    }
+    leaves
+}
+
+fn Trace.validate_args(t: Trace, args: Vec<ViewArg>) fails { Problem } {
+    let bad = Problem { why: "invalid typed witness" }
+    if !t.views || args.len() != t.inputs { fail bad }
+    let remaining = compiler.MAX_SEQUENCE_ITEMS
+    for i in 0..args.len() {
+        let a = args[i]
+        if t.values[i].expr is .View(ty) {
+            if a.ty != ty || a.word != 0 || a.items.len() > remaining ||
+               (ty is .Array(n) && a.items.len() != n.to_u64()) { fail bad }
+            remaining -= a.items.len()
+        } else if a.items.len() != 0 || a.word > t.values[i].maximum_value() ||
+                  a.ty != (if t.values[i].width == 32 { .U32 } else { .U64 }) { fail bad }
+    }
+}
+
+fn Trace.observe_views(t: Trace, args: Vec<ViewArg>, leaves: Vec<LeafTrace>) -> Outcome fails { Problem } {
+    t.validate_args(args)?
+    let input: Vec<u64> = [a.word for a in args]
+    let state: Vec<u64> = if t.cycle is .Some(s) { Vec.filled(s.cells.len(),0u64) } else { [] }
+    let current = Activation {}
+    let cost = t.values.len()+t.events.len()+1
+    for v in t.values {
+        if v.expr is .Invoke { callee, .. } {
+            for l in leaves {
+                if l.id == callee { cost += l.body.values.len()+l.body.events.len()+1 }
+            }
+        }
+    }
+    let work = OBSERVATION_WORK
+    for _i in 0..REPLAY_STEPS {
+        if work < cost { break }
+        work -= cost
+        let result = t.visit(input,0,true,current,mut state,args,leaves)?
+        if !(result is .Repeat) { return result }
+        current.resume = t.step_start
+    }
+    fail Problem { why: "structured observation budget exhausted" }
+}
+
+fn execute_views(p: Program, args: Vec<ViewArg>) -> blood.eval.Val fails { blood.eval.Trap, blood.eval.Gap } {
+    let heap = blood.eval.heap_new()
+    let input: Vec<blood.eval.Val> = []
+    for a in args {
+        if !a.ty.sequence() { input.push(.Bits { bits: a.word }); continue }
+        let items: Vec<blood.eval.Val> = [blood.eval.Val.Bits { bits: x.to_u64() } for x in a.items]
+        if a.ty is .Array {
+            input.push(blood.eval.heap_put_move(mut heap,.Record { fields: move items }))
+        } else {
+            let buf = blood.eval.heap_put_move(mut heap,.Buf { items: move items })
+            input.push(blood.eval.heap_view(mut heap,buf,0,a.items.len())?)
+        }
+    }
+    let how = blood.eval.EvalRun { budget: blood.eval.Budget { max_steps: REPLAY_STEPS } }
+    blood.eval.eval_run(p.module,0,input,mut heap,move how)?.value
+}
+
+fn observe_library(p: Program, t: Trace, args: Vec<ViewArg>) -> Outcome fails { Problem } {
+    let r = t.observe_views(args,p.leaf_traces()?)?
+    let bad = Problem { why: "Blood's outcome or source location disagrees with the structured model" }
+    if r is .Fault { kind: .None, site, .. } { fail Problem { why: "compiler-inferred guard is false", site: .Some(site) } }
+    let v = try {
+        execute_views(p,args)?
+    } catch {
+        blood.eval.Trap { kind: .StepBudgetExceeded, .. } => fail Problem { why: "structured replay exceeded $REPLAY_STEPS steps" }
+        blood.eval.Trap { kind, func, site, .. } => {
+            let .Fault { kind: .Some(k), site: at, caller } = r else { fail bad }
+            let blame = if k is .RequiresViolation { caller ?? at } else { at }
+            if kind != k || func != blame.function || site != blame.origin { fail bad }
+            return r
+        }
+        blood.eval.Gap { what } => fail Problem { why: "Blood could not replay the structured input: $what" }
+    }
+    if !(v is .Bits { bits } && r is .Normal(n) && bits == n) { fail bad }
+    r
+}

@@ -110,6 +110,7 @@ priv fn frozen_input(opt: Options, key: str) -> Option<str> needs { std.sys.Fs }
 fn run_frozen(p: Program, path: str, opt: Options, mut report: Report) -> Option<Verdict>
     needs { std.sys.Fs } fails { Problem }
 {
+    if p.views { return run_views(p,path,opt,mut report)? }
     report.mode = "frozen"
     report.evidence_format = LINKED_GRAPH
     report.implementation = implementation(p)
