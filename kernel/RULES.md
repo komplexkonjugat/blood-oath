@@ -28,7 +28,7 @@ The core checks terms. Source lowering and [BIR translation](../oath/trace.blood
 are separate assumptions of linked Blood replay. A separate [Lean check](#independent-certification)
 relates selected judgments to the scalar BIR machine.
 See the [linked goals](../docs/BRIDGE.md) for the precise subject fields,
-the four prefix digests, and examples of the generated terms.
+the five prefix digests, and examples of the generated terms.
 
 For each assignment in range, the [run](../math/run.proof) must return
 normally exactly when the specified domain holds, and be excluded exactly
@@ -66,6 +66,14 @@ are [definitions and theorems](../math/loops.proof) in the existing
 calculus. Contract replay pins 219 declarations. A frozen loop root
 imports `spec` first and the 17-declaration extension of `machine` second.
 
+For [direct recursion](../docs/BRIDGE.md#direct-recursion), the count
+bounds call depth. At zero a recursive call fails; at successor depth
+its body binds successive results using the same smaller depth for each
+sibling. The [library](../math/recursion.proof) uses ordinary induction
+and dependent pairs. The measure and decrease proof stay private.
+Contract replay pins 240 declarations. A recursive frozen root imports
+`spec`, `loops`, then the 21 additional declarations in `recursion`.
+
 An [equivalence graph](../docs/FROZEN.md#check-a-substitution) has an
 additional root. Linked replay reconstructs both pairs of `entry` and
 `live` declarations, the ordered imports and the equality statement
@@ -81,8 +89,8 @@ Only contract mode permits unsigned wrapping addition and subtraction
 using `wrap_add` and `wrap_sub`. The bridge checks both successors, the order and sites
 of contract failures and coverage at returns. It trusts Blood's lowering
 of the source expressions. Acyclic jumps to lower block numbers are
-allowed. Active recursive calls and all cycles outside the scalar loop
-and scan rules are refused.
+allowed. Mutual recursion, multiple recursive bodies and block cycles
+outside the scalar loop and scan rules are refused.
 
 The [scan rule](../oath/scan.blood) requires a straight-line preheader
 that builds one immutable Boolean array from one to eight arguments in
