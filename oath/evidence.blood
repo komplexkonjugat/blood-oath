@@ -108,6 +108,7 @@ fn Trace.library(t: Trace, p: Program) -> str {
 }
 
 fn obligations(p: Program, t: Trace) -> Goals needs { std.sys.Fs } fails { Problem } {
+    t.contract_mode()?
     let bytes = load("${t.library(p)}.ocs")?
     reconstruct(p,t,move parse_spec(bytes.view_of())?)?
 }

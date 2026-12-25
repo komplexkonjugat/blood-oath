@@ -2,7 +2,11 @@
 /// Expand sharing for readability. Refuse an oversized rendering in full.
 namespace oath
 
-priv struct Display { remaining: u64 = 32768, names: Vec<str> = [] }
+priv struct Display {
+    remaining: u64 = 32768
+    names: Vec<str> = []
+    linked_graph: bool = false
+}
 
 priv fn Display.name(out: Display, level: u64) -> str {
     out.names.get_cloned(level) ?? "v$level"
@@ -35,7 +39,11 @@ priv fn Display.show(mut out: Display, m: oath.core.Module, g: oath.core.Terms, 
     let node = g.nodes[id.to_u64()]
     match node {
         .Var(i) => out.name(depth-1-i.to_u64())
-        .Global(i) => m.entries[i.to_u64()].name.clone()
+        .Global(i) => {
+            if i.to_u64() >= m.entries.len() { fail Problem { why: "unbound reference in linked goal" } }
+            let name = m.entries[i.to_u64()].name
+            if out.linked_graph && i.to_u64() < MACHINE_SIZE { "machine.$name" } else { name.clone() }
+        }
         .Const(.Zero) => "0"
         .Const(.Nat) => "Nat"
         .Const(.Bool) => "Bool"
@@ -71,8 +79,10 @@ priv fn Display.show(mut out: Display, m: oath.core.Module, g: oath.core.Terms, 
             args.reverse()
             let inner = "$pad  "
             for i in 0..args.len() {
-                let split = (name == "branch" && i > 0) || (name == "guard" && i == 1) ||
-                    ((name == "Correct" || name == "Admitted") && i+1 == args.len())
+                let split = ((name == "branch" || name == "machine.branch") && i > 0) ||
+                    ((name == "guard" || name == "machine.guard") && i == 1) ||
+                    ((name == "Correct" || name == "Admitted" || name == "machine.Admitted" ||
+                      name == "machine.OnDomain") && i+1 == args.len())
                 let text = out.show(m,g,args[i],depth,if split { inner } else { pad })?
                 parts.push(if split { "\n$inner$text" } else { text })
             }
@@ -170,4 +180,43 @@ fn template(p: Program) -> str needs { std.sys.Fs } fails { Problem } {
     }
     let _ = attached(goal,t,text,true)?
     text
+}
+
+/// Stable roles, with all imported references qualified. Re-elaborate the
+/// printed signatures in a goal-only module after the same spec prefix.
+/// The holes are skipped here and rejected on an actual proof submission.
+fn frozen_template(p: Program, a: Approved, roots: Roots) -> str fails { Problem } {
+    let g = a.tree()
+    let m = oath.core.Module {}
+    for name in g.names {
+        m.entries.push(oath.core.Declaration { name: name.clone(), statement: oath.core.Terms {} })
+    }
+    let out = Display { linked_graph: true }
+    for param in p.sources[0].params { out.bind(g,param) }
+    out.bind(g,"r")
+    let header = "import spec\n"
+    let text = ""
+    for i in 0..roots.roles.len() {
+        let ty = roots.spec.entries[i].statement
+        let root = (ty.nodes.len()-1).to_u32()
+        let args: Vec<str> = []
+        while ty.nodes[root.to_u64()] is .Pi { domain, body } {
+            let depth = args.len()
+            let t = out.show(m,ty,domain,depth,"  ")?
+            args.push("${out.name(depth)}: $t")
+            root = body
+        }
+        let params = if args.len() == 0 { "" } else { "(${std.text.join(args,", ")})" }
+        let claim = out.show(m,ty,root,args.len(),"  ")?
+        text = "$text\ntheorem ${roots.roles[i]}$params ->\n  $claim {\n    ?\n}\n"
+    }
+    let sources = a.sources.clone()
+    if header.len+text.len > sources.remaining || sources.edges == 0 { fail Problem { why: "proof template exceeds import budget" } }
+    sources.imports.push(oath.proof.Imports { name: "goal", deps: [a.prefix.len()-1] })
+    sources.texts.push(text.clone())
+    let graph = compile_graph(sources,a.prefix[0],true)?
+    let last = graph.len()-1
+    seal_roles(roots,mut graph[last])?
+    require_roots(a,roots,graph)?
+    "$header$text"
 }

@@ -1,0 +1,183 @@
+/// The consumer reads the specification before opening any attachment.
+/// The only supplied module accepted here is a byte-pinned machine library.
+namespace oath
+
+struct Approved {
+    manifest: Manifest
+    sources: oath.math.Sources
+    prefix: Vec<oath.core.Segment>
+    claim: str
+}
+
+fn machine_library(base: str) -> oath.core.Segment needs { std.sys.Fs } fails { Problem } {
+    let bytes = load("$base-machine.ocs")?
+    let spec = parse_spec(bytes.view_of())?
+    let lib = load("$base-machine.ocp")?
+    let proofs = proof_tables(spec,lib.view_of())?
+    oath.core.Segment { spec, proofs }
+}
+
+fn source_problem(d: oath.proof.Diagnostic) -> Problem {
+    let detail = if d.expected == "" && d.inferred == "" { "" } else { "; expected ${d.expected}, inferred ${d.inferred}" }
+    Problem { why: "${d.file}:${d.at.line}:${d.at.column} ${d.declaration}: ${d.message}$detail" }
+}
+
+fn compile_graph(s: oath.math.Sources, machine: oath.core.Segment, template: bool = false)
+    -> Vec<oath.core.Segment> fails { Problem }
+{
+    let c = match (try oath.proof.elaborate_graph(s.imports,s.texts,template,.Some(machine.clone()))) {
+        .Ok(result) => result
+        .Err(d) => {
+            s.locate(mut d)
+            fail source_problem(d)
+        }
+    }
+    move c.graph
+}
+
+fn specification(path: str, machine: oath.core.Segment) -> Approved needs { std.sys.Fs } fails { Problem } {
+    if machine.deps.len() != 0 { fail Problem { why: "unexpected imports in machine library" } }
+    require_pin(machine.spec,MACHINE_SIZE,MACHINE_SHA256)?
+    let m = manifest(path)?
+    let full = std.sys.Fs.resolve(path) ?? fail Problem { why: "invalid manifest path" }
+    let base = std.path.parent_in(std.path.host_flavor(),full) ?? fail Problem { why: "missing manifest directory" }
+    let sources = match (try oath.math.linked_sources("$base/${m.spec}")) {
+        .Ok(s) => s
+        .Err(d) => fail source_problem(d)
+    }
+    let prefix = compile_graph(sources,machine)?
+    let claim = checked_claim(m,prefix)?
+    Approved { manifest: m, sources, prefix, claim }
+}
+
+fn require_interface(m: Manifest, p: Program, t: Trace) fails { Problem } {
+    if p.target != m.target { fail Problem { why: "selected entry does not match manifest target" } }
+    if p.target == "example.midpoint" || p.target == "example.midpoint_u32" || p.target == "example.first" {
+        fail Problem { why: "published targets require their independent contract policy" }
+    }
+    let bad = Problem { why: "frozen word interface does not match the linked BIR" }
+    if t.scan is .Some || t.inputs != m.inputs.len() ||
+       word(m.result)? != (Word { width: t.result_width, signed: t.result_signed }) { fail bad }
+    for i in 0..t.inputs {
+        if word(m.inputs[i])? != (Word { width: t.values[i].width, signed: t.values[i].signed }) { fail bad }
+    }
+    for v in t.values {
+        if v.expr is .Binary { op: .IntAddWrap | .IntSubWrap | .IntMulWrap, .. } {
+            fail Problem { why: "wrapping operations are unsupported in frozen mode" }
+        }
+        if v.expr is .Binary { op: .IntDivChecked | .IntDivNonZero | .IntRemChecked | .IntRemNonZero, y, .. } &&
+           !(t.values[y].expr is .Literal) {
+            fail Problem { why: "frozen division and remainder require constant divisors" }
+        }
+    }
+}
+
+// Expose the machine vocabulary to the translator, and qualify every
+// external name. In particular a user definition of `guard` or `add`
+// cannot change execution, even if proposed by the approved specification.
+fn Approved.tree(a: Approved) -> Tree {
+    let g = Tree {}
+    for i in 0..a.prefix.len() {
+        let owner = a.sources.imports[i].name
+        for d in a.prefix[i].spec.entries {
+            g.register(if i == 0 { d.name } else { "$owner.${d.name}" })
+        }
+    }
+    g
+}
+
+struct Roots {
+    spec: oath.core.Module = oath.core.Module {}
+    roles: Vec<str> = []
+}
+
+fn Roots.add(mut roots: Roots, g: Tree, role: str, suffix: str, term: u32) fails { Problem } {
+    let statement = g.close(term)?
+    roots.roles.push(role.clone())
+    roots.spec.entries.push(oath.core.Declaration { name: "${role}_$suffix", statement })
+}
+
+/// All mathematical inputs are quantified. Representation is part of
+/// normal execution under D, never a premise narrowing an approved domain.
+priv fn frozen_run(mut g: Tree, t: Trace, xs: Vec<u32>) -> u32 fails { Problem } {
+    let ws = Widths { narrow: 0, w: 0, double: 0 }
+    let run = execution(mut g,t,ws,xs)?
+    for j in 0..t.inputs {
+        let i = t.inputs-1-j
+        let c = if t.values[i].signed { g.call("I64NatBool",[xs[i]]) } else {
+            let w = g.num(t.values[i].width)
+            let cap = g.call("capacity",[w])
+            g.call("le",[xs[i],cap])
+        }
+        run = g.call("guard",[c,run])
+    }
+    run
+}
+
+fn frozen_roots(a: Approved, t: Trace, key: str) -> Roots fails { Problem } {
+    let g = a.tree()
+    let m = a.manifest
+    let nat = g.prim(.Nat)
+    let xs: Vec<u32> = []
+    let args: Vec<u32> = []
+    for i in 0..t.inputs {
+        xs.push(g.var(i))
+        args.push(g.num(m.witness[i]))
+    }
+    let domain = g.call("spec.${m.domain}",xs)
+    let answer = g.call("spec.${m.function}",xs)
+    let r = g.var(t.inputs)
+    let eq = g.builtin(.Id,[nat,r,answer])
+    let post = g.bind_all([nat],eq,false)
+    let run = frozen_run(mut g,t,xs)?
+    let claim = g.call("OnDomain",[domain,post,run])
+    let entry = g.bind_all(Vec.filled(t.inputs,nat),claim,true)
+    let admitted = g.call("spec.${m.domain}",args)
+    let concrete = frozen_run(mut g,t,args)?
+    let live = g.call("Admitted",[admitted,concrete])
+    let roots = Roots {}
+    roots.add(g,"entry",key[0..32],entry)?
+    roots.add(g,"live",key[32..64],live)?
+    roots
+}
+
+/// The root directly imports the specification first. Its DFS postorder
+/// must therefore begin with the exact prefix used to build the statements.
+/// All root globals point into that prefix. No producer-chosen offset is
+/// used here, even when private modules have different dependency orders.
+fn require_roots(a: Approved, roots: Roots, graph: Vec<oath.core.Segment>) fails { Problem } {
+    let n = a.prefix.len()
+    let bad = Problem { why: "graph differs from the consumer's specification or reconstructed goals" }
+    if graph.len() <= n { fail bad }
+    for i in 0..n {
+        if graph[i].deps != a.prefix[i].deps || graph[i].spec != a.prefix[i].spec { fail bad }
+    }
+    let root = graph[graph.len()-1]
+    if root.deps.get_cloned(0) != .Some(n-1) || root.spec != roots.spec { fail bad }
+}
+
+/// Resolve source roles only in the final module. Retain the consumer's
+/// own statement tables and labels, never an interchangeable proposition.
+fn seal_roles(roots: Roots, mut part: oath.core.Segment) fails { Problem } {
+    if part.spec.entries.len() != roots.roles.len() { fail Problem { why: "wrong number of proof roles" } }
+    for i in 0..roots.roles.len() {
+        let d = part.spec.entries[i]
+        let role = roots.roles[i]
+        let ty = roots.spec.entries[i].statement
+        let canonical = oath.proof.compact(ty,(ty.nodes.len()-1).to_u32()) ?? fail Problem { why: "invalid root syntax" }
+        if d.name != role || d.definition is .Some || d.statement != canonical {
+            fail Problem { why: "expected the exact reconstructed theorem `$role`" }
+        }
+    }
+    part.spec = roots.spec.clone()
+}
+
+fn attachment_graph(a: Approved, roots: Roots, path: str) -> oath.proof.GraphFrames needs { std.sys.Fs } fails { Problem } {
+    let sources = a.sources.clone()
+    if (try sources.attach(path)) is .Err(d) { fail source_problem(d) }
+    let graph = compile_graph(sources,a.prefix[0])?
+    let last = graph.len()-1
+    seal_roles(roots,mut graph[last])?
+    require_roots(a,roots,graph)?
+    try { oath.proof.encode_graph(graph)? } catch { oath.core.BadFrame { why } => fail Problem { why } }
+}

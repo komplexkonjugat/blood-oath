@@ -10,12 +10,15 @@ struct Part {
     lines: u64
 }
 
-struct Sources {
+pub struct Sources {
     // Zero while visiting; otherwise one plus the DFS postorder index.
     files: Map<str, u64> = Map.new<str, u64>()
     parts: Vec<Part> = []
     texts: Vec<str> = []
     imports: Vec<oath.proof.Imports> = []
+    // Linked mode reserves two imports. Sibling files with these names
+    // never replace the consumer's choice of machine or specification.
+    fixed: Map<str,u64> = Map.new()
     edges: u64 = oath.core.GRAPH_EDGES
     remaining: u64 = oath.proof.MAX_BYTES
     offset: u64 = 0
@@ -42,7 +45,26 @@ fn Sources.load(mut s: Sources, path: str, dag: bool = false) needs { std.sys.Fs
     let _ = s.visit(path,dag,1)?
 }
 
-priv fn Sources.visit(mut s: Sources, path: str, dag: bool, depth: u64) -> u64
+pub fn linked_sources(path: str) -> Sources needs { std.sys.Fs } fails { oath.proof.Diagnostic } {
+    let s = Sources { texts: [""], imports: [oath.proof.Imports { name: "machine" }] }
+    s.fixed.insert("machine",0)
+    let spec = s.visit(path,true,1,"spec")?
+    if s.imports[spec].deps.get_cloned(0) != .Some(0) {
+        fail failure(path,"the specification must import machine first")
+    }
+    s.fixed.insert("spec",spec)
+    s
+}
+
+pub fn Sources.attach(mut s: Sources, path: str) needs { std.sys.Fs } fails { oath.proof.Diagnostic } {
+    let spec = s.fixed.get_cloned("spec") ?? fail failure(path,"missing specification")
+    let goal = s.visit(path,true,1,"goal")?
+    if goal <= spec || s.imports[goal].name != "goal" || s.imports[goal].deps.get_cloned(0) != .Some(spec) {
+        fail failure(path,"the proof attachment must import spec first")
+    }
+}
+
+priv fn Sources.visit(mut s: Sources, path: str, dag: bool, depth: u64, role: str = "") -> u64
     needs { std.sys.Fs } fails { oath.proof.Diagnostic }
 {
     if dag && depth > oath.core.GRAPH_DEPTH { fail failure(path,"proof import depth exceeded") }
@@ -77,7 +99,7 @@ priv fn Sources.visit(mut s: Sources, path: str, dag: bool, depth: u64) -> u64
             if s.edges == 0 { fail failure(path,"too many proof imports") }
             s.edges -= 1
         }
-        let d = s.visit("$parent/$name.proof",dag,depth+1)?
+        let d = s.fixed.get_cloned(name) ?? s.visit("$parent/$name.proof",dag,depth+1)?
         if dag {
             if deps.contains(d) { fail failure(path,"duplicate direct import `$name`") }
             deps.push(d)
@@ -85,10 +107,11 @@ priv fn Sources.visit(mut s: Sources, path: str, dag: bool, depth: u64) -> u64
     }
     if dag {
         let file = std.path.file_name_in(std.path.host_flavor(),full) ?? fail failure(path,"invalid module path")
-        if !file.ends_with(".proof") || !valid_name(file[0..file.len-6]) {
+        if !file.ends_with(".proof") || (role == "" && !valid_name(file[0..file.len-6])) {
             fail failure(path,"expected a module named `name.proof`")
         }
-        s.imports.push(oath.proof.Imports { name: file[0..file.len-6].clone(), deps })
+        let name = if role == "" { file[0..file.len-6].clone() } else { role.clone() }
+        s.imports.push(oath.proof.Imports { name, deps })
     }
     s.parts.push(Part { path: path.clone(), start: s.offset, line: s.line, skipped, lines: header_lines })
     let rest = text[skipped..text.len].clone()
@@ -100,7 +123,7 @@ priv fn Sources.visit(mut s: Sources, path: str, dag: bool, depth: u64) -> u64
     s.texts.len()-1
 }
 
-fn Sources.locate(s: Sources, mut d: oath.proof.Diagnostic) {
+pub fn Sources.locate(s: Sources, mut d: oath.proof.Diagnostic) {
     if d.file != "" { return }
     for i in 0..s.parts.len() {
         let part = s.parts[s.parts.len() - 1 - i]
