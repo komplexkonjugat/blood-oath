@@ -53,7 +53,7 @@ private def check (modules names : Array String) : IO Unit := IO.FS.withTempDir 
 
 def main (args : List String) : IO Unit := do
   let names ← roots "Audit.lean"
-  unless names.size >= 123 &&
+  unless names.size >= 149 &&
       ["Oath.action_replace","Oath.action_up","Oath.Red.betaMany","Oath.Ty.appMany",
        "Oath.checkModule_sound","Oath.consistency","Oath.module_consistency",
        "Oath.extension_consistency","Oath.checkModule_prefixes","Oath.Red.opaqueSlot",
@@ -66,14 +66,22 @@ def main (args : List String) : IO Unit := do
        "Oath.Examples.diamond_derivable","Oath.Examples.diamond_sibling",
        "Oath.Examples.diamond_dependency","Oath.Examples.diamond_reordered",
        "Oath.Segments.table_stack","Oath.Segments.extend_bindings","Oath.Segments.chainBindings",
-       "Oath.Segments.theoremStep","Oath.Model.sound","Oath.BIR.denied_iff",
+       "Oath.Segments.theoremStep","Oath.Segments.afterPart","Oath.Segments.finishParts",
+       "Oath.Segments.Chunk.declareStep","Oath.Segments.splitStep","Oath.Model.sound","Oath.BIR.denied_iff",
        "Oath.BIR.Finishes.progress","Oath.BIR.Finishes.deterministic","Oath.BIR.Finishes.terminates",
        "Oath.BIR.runSteps_sound","Oath.BIR.Contract.refuse_denied",
        "Oath.BIR.trace_sound","Oath.BIR.reconstruct_sound","Oath.BIR.checked_root",
        "Oath.BIR.checked_def","Oath.BIR.canonical_number","Oath.BIR.canonical_bit",
        "Oath.BIR.canonical_pair","Oath.BIR.path_number","Oath.BIR.path_bit",
        "Oath.BIR.Library.tree","Oath.BIR.Library.correct","Oath.BIR.Library.onDomain",
-       "Oath.BIR.Contract.checkModule_adequate","Oath.BIR.Frozen.checkGraph_adequate"].all names.contains do
+       "Oath.BIR.Library.product","Oath.BIR.Library.quotient","Oath.BIR.explore_sound",
+       "Oath.BIR.Loop.recover_sound","Oath.BIR.Loop.tuple_reads","Oath.BIR.Loop.pins_of_checked",
+       "Oath.BIR.Loop.witness","Oath.BIR.Loop.Pins.finite","Oath.BIR.Loop.Pins.terminates",
+       "Oath.BIR.Loop.Pins.exactRun","Oath.BIR.Loop.Pins.live","Oath.BIR.Loop.Pins.equalRuns",
+       "Oath.BIR.Loop.Body.denotes","Oath.BIR.Loop.normal_execution","Oath.BIR.Loop.denied_execution",
+       "Oath.BIR.Computation.family_denotes","Oath.BIR.Computation.correct","Oath.BIR.Computation.admitted",
+       "Oath.BIR.Contract.checkModule_adequate","Oath.BIR.Frozen.checkGraph_adequate",
+       "Oath.BIR.Frozen.refuse_mismatch","Oath.BIR.Equiv.sound","Oath.BIR.Equiv.checkGraph_adequate"].all names.contains do
     throw (IO.userError "incomplete formal theorem selection")
   match args with
   | [] => check #["Oath","Oath.Examples"] names
@@ -92,5 +100,17 @@ def main (args : List String) : IO Unit := do
             "remaining_semantics","midpoint_semantics","double_semantics",
             "guard_fault_checked","guard_fault_refused","branch_fault_refused"].all scalar.contains do
       throw (IO.userError "incomplete scalar theorem selection")
-    check #["Oath","Oath.Examples","KernelReplay","ScalarReplay"] (names ++ pairs ++ scalar)
+    let runs ← roots "LoopReplay.lean"
+    let loops ← roots "LoopSemantics.lean"
+    let controls ← roots "FaultReplay.lean"
+    unless ["countdown_checked","repeated_graph_run","repeated_graph_checked",
+            "equiv_graph_run","equiv_graph_checked"].all runs.contains &&
+           ["countdown_validated","repeated_validated","equiv_validated",
+            "countdown_adequate","repeated_adequate","equiv_adequate",
+            "countdown_semantics","repeated_semantics","equiv_semantics"].all loops.contains &&
+           ["mul_fault_checked","mul_fault_refused","back_fault_checked","back_fault_refused"].all
+             controls.contains do
+      throw (IO.userError "incomplete loop or fault theorem selection")
+    check #["Oath","Oath.Examples","KernelReplay","ScalarReplay","LoopReplay","LoopSemantics","FaultReplay"]
+      (names ++ pairs ++ scalar ++ runs ++ loops ++ controls)
   | _ => throw (IO.userError "usage: lean --run External.lean [--artifacts]")

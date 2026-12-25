@@ -10,11 +10,11 @@ open Oath Oath.BIR
 private def run (p : Program) (x y : Nat) (m := Mode.contract) (depth := 0) :=
   runSteps p m depth 128 (start p (inputs x y))
 
-private def machine (bytes : List Nat) : IO Program := do
-  let some p := decode bytes | throw (IO.userError "expected a valid scalar envelope")
+def machine (bytes : List Nat) : IO Program := do
+  let some p := decode bytes | throw (IO.userError "expected a valid BIR envelope")
   return p
 
-private def envelope (dir : System.FilePath) (name : String) (blocks : Nat) : IO (List Nat) := do
+def envelope (dir : System.FilePath) (name : String) (blocks : Nat) : IO (List Nat) := do
   let raw ← Oath.Frame.readFile (dir / s!"{name}.bir") 65536
   let bytes := raw.data.toList.map UInt8.toNat
   let p ← machine bytes
@@ -29,13 +29,13 @@ private def envelope (dir : System.FilePath) (name : String) (blocks : Nat) : IO
 
 -- Locate the packed frame after the variable-length target and reference
 -- hashes. Mutation offsets below are local to the pinned v31 test functions.
-private def frameStart (bytes : List Nat) (regs : Nat) : IO Nat := do
+def frameStart (bytes : List Nat) (regs : Nat) : IO Nat := do
   let indices := bytes.zipIdx.filterMap fun (b,i) =>
     if b == 178 && (bytes.drop (i+1)).take 2 == [1,regs] then some i else none
   let [i] := indices | throw (IO.userError "expected a single packed function")
   return i
 
-private def malformed (bytes : List Nat) (start : Nat)
+def malformed (bytes : List Nat) (start : Nat)
     (edits : List (String × Nat × Nat)) : IO Unit := do
   for (label,i,v) in edits do
     require label (decode (bytes.set (start+i) v)).isNone
@@ -139,7 +139,7 @@ private def doubleTests (r : Runner) (dir : System.FilePath) : IO Unit := do
     (matchesRoots (Graph.statements parsed) (Frozen.entry (.scalar bad)) (doubleClaim.live (.scalar bad)) &&
       !doubleClaim.validate bytes parsed && !doubleClaim.validate inferred parsed)
 
-private def contract (dir : System.FilePath) (name : String) : IO (Oath.Module × List Terms) := do
+def contract (dir : System.FilePath) (name : String) : IO (Oath.Module × List Terms) := do
   let s ← Oath.Frame.readFile (dir / s!"{name}.ocs")
   let p ← Oath.Frame.readFile (dir / s!"{name}.ocp")
   let .ok data := Oath.Frame.decode s p | throw (IO.userError name)

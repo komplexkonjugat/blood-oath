@@ -132,5 +132,17 @@ theorem checkGraph_adequate (spec : c.Interprets dom value) (ok : checkGraph fue
   have l := signed_of_checked h (library_of_checked h lib) signed
   exact ⟨p,a,(c.rootsAt_sound spec h l (fun e => Loop.pins_of_checked h (pins e)) r roots).2⟩
 
+/-- A disagreeing execution on the approved domain rules out *every*
+    checked graph for this specification and envelope. -/
+theorem refuse_mismatch (spec : c.Interprets dom value) (dec : decode bytes = some p)
+    (inside : dom x = true) (fin : Executes p .frozen (inputs x 0) o)
+    (wrong : o ≠ .normal (value x)) (ok : checkGraph fuel g = true) :
+    c.validate bytes g = false := by
+  apply Bool.eq_false_iff.mpr
+  intro accepted
+  obtain ⟨q,h,good⟩ := c.checkGraph_adequate spec ok accepted
+  cases Option.some.inj (h.symm.trans dec)
+  exact wrong ((good.point x inside).2.2.2 _ fin)
+
 end Frozen
 end Oath.BIR
