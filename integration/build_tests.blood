@@ -48,9 +48,11 @@ test "distribution proof and replay require the bundled standard library" provid
     let temp = std.r#test.TempDir.with_prefix("oath-dist")?
     let stage = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
-    let bin = "$stage/blood-oath/bin"
+    let producer = "$stage/blood-oath"
+    let bin = "$producer/bin"
     std.sys.Fs.make_dir_all(bin)?
     for entry in std.fs_ops.walk_dir(OUTPUT)? {
+        if entry.path == "$OUTPUT/.oath-build" { continue }
         if entry.path == "$OUTPUT/proofs" || entry.path.starts_with("$OUTPUT/proofs/") { continue }
         let dest = "$bin${entry.path[OUTPUT.len()..]}"
         if entry.is_dir { std.sys.Fs.make_dir_all(dest)? }
@@ -58,12 +60,33 @@ test "distribution proof and replay require the bundled standard library" provid
     }
 
     // Both verification processes must succeed despite an unusable host override.
+    let root = "$stage/unpacked/blood-oath"
     let invalid = std.sys.Env.snapshot().set("BLOOD_STD_STORE", "$stage/missing")?
     provide { std.sys.Env.Fixed(move invalid) } {
-        let _ = bundle(stage)?
+        if std.sys.Fs.exists("$OUTPUT/proofs")? {
+            // --dist already proved and replayed the whole corpus. Prove a
+            // fresh midpoint to identify the archive, then test a private
+            // extraction of the exact installation before removing files.
+            copy_slice_sources(producer)?
+            std.sys.Fs.make_dir_all("$producer/proofs")?
+            let prove = bundled_command(producer, ["prove","examples","example.midpoint","--out","proofs/midpoint.ocp","--json"])?
+            assert prove.env == .Some(["PATH=/nonexistent"])
+            let fresh = checked(prove)?
+            let name = archive_name(fresh,"midpoint")?
+            std.sys.Fs.make_dir_all("$stage/unpacked")?
+            let _ = run("tar", ["-xzf","build/$name","-C","$stage/unpacked"])?
+            require_same_package("$root/bin",bin)?
+            require_same_package("$root/proofs","$OUTPUT/proofs")?
+            assert fresh == std.sys.Fs.read_text("$root/midpoint.json")?
+            let replay = bundled_command(root, ["replay","examples","example.midpoint","proofs/midpoint.ocp","--json"])?
+            assert replay.env == .Some(["PATH=/nonexistent"])
+            assert checked(replay)? == fresh
+        } else {
+            // A plain build has no distribution to unpack.
+            let _ = bundle(stage)?
+        }
     }
 
-    let root = "$stage/unpacked/blood-oath"
     let report = std.sys.Fs.read_text("$root/midpoint.json")?
     let mid = std.json.Value.parse(report)?
     let version = std.json.Value.parse(checked(bundled_command(root,["--version","--json"])?)?)?
