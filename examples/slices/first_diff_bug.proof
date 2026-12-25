@@ -1,0 +1,11 @@
+import spec
+
+theorem domain ->
+    let a = Link(Nat,1,Link(Nat,3,Empty(Nat)));
+    let b = Link(Nat,1,Link(Nat,2,Empty(Nat)));
+    Holds(both(both(both(both(words32(a),le(length(Nat,a),capacity(64))),
+        both(both(words32(b),le(length(Nat,b),capacity(64))),True)),FitsIndex(a,b)),Always(a,b))) {
+    refl
+}
+theorem expected ->
+    FirstDiff(Link(Nat,1,Link(Nat,3,Empty(Nat))),Link(Nat,1,Link(Nat,2,Empty(Nat)))) == 1 { refl }

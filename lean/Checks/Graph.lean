@@ -245,7 +245,8 @@ def graphCorpus (r : Runner) (dir : System.FilePath) : IO Unit := do
       ("transfer",16,320650),("views",25,923175),("double",4,333995),("repeated",6,402754),("equiv",8,417621),
       ("bisect",8,444367),("split",8,458461),("bisect-split",11,539899),
       ("lower",10,1431431),("lower_alt",10,1425064),("lower_swap",13,1480384),
-      ("upper",10,1424159),("upper_alt",10,1417792),("upper_swap",13,1473112)] do
+      ("upper",10,1424159),("upper_alt",10,1417792),("upper_swap",13,1473112),
+      ("first_diff",6,1117087)] do
     let s := dir / s!"{name}.ogs"
     let p := dir / s!"{name}.ogp"
     let bytes ← Frame.graphFiles s p

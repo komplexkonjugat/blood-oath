@@ -123,7 +123,8 @@ test "distribution proof and replay require the bundled standard library" provid
         let replay = bundled_command(root, ["replay","examples","example.$t","proofs/$t.ocp","--json"])?
         assert checked(replay)? == std.sys.Fs.read_text("$root/$t.json")?
     }
-    for name in ["ranges","replace","interval","midpoint_alt","lower","upper","tie","bounds","adjacent"] {
+    for name in ["ranges","replace","interval","midpoint_alt","lower","upper","tie","bounds","adjacent",
+                 "suffix","first_diff","first_diff_bug"] {
         std.sys.Fs.remove("$root/examples/slices/$name.proof")?
     }
     for ext in ["ogs","ogp"] { std.sys.Fs.remove("$root/bin/bridge-views.$ext")? }

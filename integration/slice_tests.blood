@@ -40,7 +40,7 @@ test "binary search reuses the scalar proof and checks both caller substitutions
                            "--expect-claim",bootstrap.LOWER,"--proof","examples/slices/lower.proof","--budget","0"]
     let missing = report(exe,dir,lower.clone(),2)?
     assert (missing.get("reason")?.as_str() ?? "").contains("scalar proof search budget exhausted")
-    for c in bootstrap.slice_cases() {
+    for c in bootstrap.search_cases() {
         let (nodes,fuel) = match c.name {
             "lower" => (42451u64,1340937u64)
             "upper" => (42451u64,1336419u64)
@@ -107,12 +107,12 @@ test "stock Blood runs the search source unchanged and emits the same linked BIR
     std.sys.Fs.make_dir_all("$dir/proofs")?
     let marked = std.sys.Fs.read_text("$dir/examples/midpoint.blood")?
     let _ = report(exe,dir,["prove","examples","example.midpoint_u32","--out","proofs/midpoint_u32.ocp"],0)?
-    let cases = bootstrap.slice_cases()
+    let cases = bootstrap.search_cases()
     let original = invoke(exe,dir,bootstrap.slice_args(cases[0],false),0)?
     std.sys.Fs.write_atomic("$dir/examples/midpoint.blood",marked.replace("@oath\n",""))?
     for engine in ["vm","native"] {
         let r = report("blood","$dir/examples",["test","--engine",engine.clone()],0)?
-        assert r.get("executed")?.as_u64() == .Some(2u64) && r.get("passed")?.as_u64() == .Some(2u64)
+        assert r.get("executed")?.as_u64() == .Some(4u64) && r.get("passed")?.as_u64() == .Some(4u64)
     }
     // The marker is part of the scalar source identity, even though its
     // removal leaves all instructions unchanged. Re-prove the clean leaf.
@@ -123,4 +123,46 @@ test "stock Blood runs the search source unchanged and emits the same linked BIR
     let b = std.json.Value.parse(plain.stdout)?
     for key in ["bir","claim","structured"] { assert a.get(key)? == b.get(key)? }
     assert a.get("evidence_id")? != b.get("evidence_id")?
+}
+
+@timeout(secs: 120)
+test "first difference binds both views on positive, negative and cached replay" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-diff")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    bootstrap.copy_slice_sources(dir)?
+    std.sys.Fs.make_dir_all("$dir/proofs")?
+    let cases = bootstrap.diff_cases()
+    let good = slice_replay(exe,dir,cases[0])?
+    let bad = slice_replay(exe,dir,cases[1])?
+    assert good.get("claim")? == bad.get("claim")? && good.get("bir")? != bad.get("bir")?
+    assert good.get("structured")? == bad.get("structured")?
+    assert good.get("structured")?.get("inputs")? == std.json.Value.parse("[\"[u32]\",\"[u32]\"]")?
+    assert good.get("structured")?.get("values")? == std.json.Value.parse("[[1,3],[1,2]]")?
+    assert good.get("graph")?.get("fuel")?.as_u64() == .Some(1045589u64)
+    assert good.get("graph")?.get("nodes")?.as_u64() == .Some(37096u64)
+    assert bad.get("graph")?.get("fuel")?.as_u64() == .Some(884700u64)
+    assert bad.get("graph")?.get("nodes")?.as_u64() == .Some(34354u64)
+    let fault = bad.get("counterexample")?
+    assert fault.get("kind")?.as_str() == .Some("mismatch")
+    assert fault.get("expected")?.as_u64() == .Some(1u64) && fault.get("observed")?.as_u64() == .Some(2u64)
+    let path = "$dir/examples/slices/first_diff.oath"
+    let manifest = std.sys.Fs.read_text(path)?
+    for changed in ["[[1,2],[1,3]]","[[1],[3,1,2]]","[[],[1,3,1,2]]"] {
+        std.sys.Fs.write_atomic(path,manifest.replace("[[1,3],[1,2]]",changed))?
+        let _ = invoke(exe,dir,bootstrap.slice_args(cases[0],true),2)?
+        let _ = report(exe,dir,["prove","examples","example.first_diff","--frozen","examples/slices/first_diff.oath",
+            "--expect-claim",bootstrap.FIRST_DIFF,"--cache","cache","--budget","0"],2)?
+    }
+    std.sys.Fs.write_atomic(path,manifest)?
+    let _ = report(exe,dir,["prove","examples","example.first_diff_bug","--frozen","examples/slices/first_diff_bug.oath",
+        "--expect-claim",bootstrap.FIRST_DIFF,"--counterexample","[[1,2],[1,3]]:1","--cache","cache","--budget","0"],2)?
+    let _ = report(exe,dir,["replay","examples","example.first_diff_bug","proofs/first_diff.ogp",
+        "--frozen","examples/slices/first_diff_bug.oath","--expect-claim",bootstrap.FIRST_DIFF],2)?
+    let src = "$dir/examples/first_diff.blood"
+    let original = std.sys.Fs.read_text(src)?
+    // Keep the entry names and argument types; change the second read.
+    std.sys.Fs.write_atomic(src,original.replace("b[i.to_u64()]","a[i.to_u64()]"))?
+    for c in cases { let _ = invoke(exe,dir,bootstrap.slice_args(c,true),2)? }
 }
