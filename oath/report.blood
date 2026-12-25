@@ -83,7 +83,7 @@ fn Report.accept(mut r: Report, move result: Verdict) {
         }
         .Refuted(v) => {
             r.verdict = "REFUTED"
-            r.evidence_format = VIOLATION
+            r.evidence_format = if r.mode == "frozen" { COUNTEREXAMPLE } else { VIOLATION }
             r.counterexample = .Some(move v)
         }
     }
@@ -106,7 +106,10 @@ fn Report.render(r: Report) -> str {
     let model = if r.platform == "" { r.model } else { "${r.model} ${r.platform}" }
     out = "$out  verifier    Blood Oath ${r.oath_version}\n  compiler    Blood ${r.blood_version} (${r.blood_revision})\n  model       $model\n"
     if r.counterexample is .Some { out = "$out  evaluator   blood.eval (${r.evidence_format})\n" }
-    else { out = "$out  checker     ${r.checker} (${r.evidence_format})\n  axioms      none\n" }
+    if r.counterexample is .None || r.graph is .Some {
+        let format = if r.graph is .Some { LINKED_GRAPH } else { r.evidence_format }
+        out = "$out  checker     ${r.checker} ($format)\n  axioms      none\n"
+    }
     if r.bir != "" { out = "$out  BIR v${r.bir_version}     ${r.bir}\n" }
     if r.std_store != "" { out = "$out  std-store   ${r.std_store}\n" }
     if r.claim != "" { out = "$out  claim       ${r.claim}\n" }
@@ -136,7 +139,11 @@ fn Report.render(r: Report) -> str {
     if r.counterexample is .Some(v) {
         let args: Vec<str> = ["${a.name} = ${a.value}" for a in v.input]
         let input = if args.len() == 0 { "()" } else { std.text.join(args, ", ") }
-        out = "$out  input       $input\n  trap        ${v.trap}\n  at          ${v.at.render(r.file)}\n"
+        out = "$out  input       $input\n"
+        if v.expected is .Some(want) && v.observed is .Some(got) {
+            out = "$out  expected    $want (checked)\n  observed    $got\n"
+        } else { out = "$out  trap        ${v.trap}\n" }
+        out = "$out  at          ${v.at.render(r.file)}\n"
         if v.requires_at is .Some(loc) { out = "$out  requires    ${loc.render(r.file)}\n" }
     }
     if r.reason != "" { out = "$out  reason      ${r.reason}\n" }

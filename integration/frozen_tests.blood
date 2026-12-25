@@ -5,8 +5,79 @@ namespace integration
 const APPROVED_DOUBLE: str = "ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3"
 
 fn copy_double(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    for file in ["double.blood","double.oath","double.proof","spec.proof","bounds.proof"] {
+    for file in ["double.blood","double.oath","double.proof","spec.proof","bounds.proof","five.proof"] {
         std.sys.Fs.write_atomic("$dir/$file",std.sys.Fs.read_text("examples/frozen/$file")?)?
+    }
+}
+
+@timeout(secs: 180)
+test "OCV2 CLI binds a checked expectation or domain-only trap and repeats the evaluator on replay" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-refute")?
+    let dir = temp.path()
+    defer std.r#test.TempDir.close_quiet(move temp)
+    copy_double(dir)?
+    let head = "namespace demo\npub fn double(x: i64) -> i64"
+    std.sys.Fs.write_atomic("$dir/double.blood","$head { x + 1 }")?
+    let produce: Vec<str> = ["prove","double.blood","demo.double","--proof","five.proof","--counterexample","5:10",
+                             "--budget","0","--cache","cache","--out","bad.ocv","--dump"]
+    let replay: Vec<str> = ["replay","double.blood","demo.double","bad.ocv","--dump"]
+    let hit: Vec<str> = ["prove","double.blood","demo.double","--budget","0","--cache","cache","--dump"]
+    let pending = linked(exe,dir,["prove","double.blood","demo.double","--counterexample","5:10","--dump-obligations"],0)?
+    let goals = pending.get("goals")?.as_str() ?? ""
+    assert goals.contains("theorem domain") && goals.contains("machine.Holds(spec.D(5))")
+    assert goals.contains("theorem expected") && goals.contains("Id(Nat,spec.S(5),10)")
+    let v = linked(exe,dir,produce.clone(),1)?
+    assert v.get("verdict")?.as_str() == .Some("REFUTED") && v.get("evidence_format")?.as_str() == .Some("OCV2")
+    assert v.get("cached")?.as_bool() == .Some(false) && v.get("goals")? == pending.get("goals")?
+    let c = v.get("counterexample")?
+    let x = c.get("input")?.at(0)?
+    assert x.get("width")?.as_u64() == .Some(64u64) && x.get("signed")?.as_bool() == .Some(true)
+    assert x.get("value")?.as_u64() == .Some(5u64) && c.get("result")?.get("signed")?.as_bool() == .Some(true)
+    assert c.get("kind")?.as_str() == .Some("mismatch") && c.get("expected")?.as_u64() == .Some(10u64)
+    assert c.get("observed")?.as_u64() == .Some(6u64) && c.get("trap")?.as_str() == .Some("")
+    let body = std.sys.Fs.read("$dir/bad.ocv")?
+    assert std.bytes.eq(body.view_of()[0..4],"OCV2") && !std.sys.Fs.exists("$dir/bad.ogs")?
+    std.sys.Fs.remove("$dir/five.proof")?
+    for result in [linked(exe,dir,replay.clone(),1)?,linked(exe,dir,hit.clone(),1)?] {
+        for field in ["verdict","claim","implementation","subject","witness","evidence_id","graph","goals","counterexample"] {
+            assert result.get(field)? == v.get(field)?
+        }
+    }
+    let specific = hit.clone()
+    specific.append_move(["--counterexample","5:10","--out","copy.ocv"])
+    assert linked(exe,dir,move specific,1)?.get("cached")?.as_bool() == .Some(true)
+    assert std.sys.Fs.read("$dir/copy.ocv")? == body
+    for wrong in ["6:12","5:11","5:trap"] {
+        let args = hit.clone()
+        args.append_move(["--counterexample",wrong.clone()])
+        assert linked(exe,dir,move args,2)?.get("verdict")?.as_str() == .Some("UNKNOWN")
+    }
+    // Missing attachments may never fall back to a cache or evaluator-only
+    // verdict. A narrower domain and a changed program each invalidate replay.
+    let _ = linked(exe,dir,produce.clone(),2)?
+    let _ = report(exe,dir,replay.clone(),2)?
+    std.sys.Fs.write_atomic("$dir/spec.proof",std.sys.Fs.read_text("$dir/spec.proof")?.replace("1000000","999999"))?
+    for request in [replay.clone(),hit.clone()] {
+        let err = linked(exe,dir,request.clone(),2)?
+        assert (err.get("reason")?.as_str() ?? "").contains("differs from --expect-claim")
+    }
+    copy_double(dir)?
+    let _ = linked(exe,dir,replay.clone(),2)?
+    assert linked(exe,dir,produce.clone(),2)?.get("verdict")?.as_str() == .Some("UNKNOWN")
+    assert std.sys.Fs.read("$dir/bad.ocv")? == body
+
+    std.sys.Fs.write_atomic("$dir/double.blood","$head { x + 9223372036854775807 }")?
+    std.sys.Fs.write_atomic("$dir/trap.proof","import spec\ntheorem domain -> Holds(D(5)) { num_le(5,1000000) }")?
+    let trap = linked(exe,dir,["prove","double.blood","demo.double","--counterexample","5:trap","--proof","trap.proof",
+                               "--out","bad.ocv","--cache","cache","--dump"],1)?
+    let c2 = trap.get("counterexample")?
+    assert c2.get("trap")?.as_str() == .Some("integer_overflow") && c2.get("kind")?.as_str() == .Some("trap")
+    assert !(trap.get("goals")?.as_str() ?? "").contains("theorem expected")
+    assert trap.get("claim")? == v.get("claim")? && trap.get("implementation")? != v.get("implementation")?
+    for request in [replay.clone(),hit.clone()] {
+        let again = linked(exe,dir,request.clone(),1)?
+        assert again.get("counterexample")? == c2 && again.get("evidence_id")? == trap.get("evidence_id")?
     }
 }
 

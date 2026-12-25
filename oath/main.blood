@@ -1,6 +1,6 @@
 namespace oath
 
-priv const USAGE: str = "Blood Oath verification:\n  blood-oath prove PATH FUNCTION --dump-obligations [--json]\n  blood-oath prove PATH FUNCTION [--proof FILE.proof] [--out FILE.ocp] [--cache DIR] [--budget N] [--dump] [--json]\n  blood-oath prove [PATH] [--cache DIR] [--budget N] [--dump] [--json]\n  blood-oath replay PATH FUNCTION EVIDENCE [--dump] [--json]\n  blood-oath claim FILE.oath [--json]\nFor a frozen claim add --frozen FILE.oath --expect-claim DIGEST to named prove or replay.\nUse an independently approved digest. The claim command only computes a candidate.\nPATH is a Blood file, package or workspace (default: current directory).\nOmit FUNCTION to select every @oath function. --budget bounds proof search (0 to 200000).\n--dump-obligations prints a proof template without verification. --proof bypasses search and cache reads.\nContract proofs use .ocs/.ocp, frozen proofs .ogs/.ogp. --dump prints the checked linked goals.\nExit: 0 proved or template printed, 1 refuted, 2 unknown or invalid usage.\n"
+priv const USAGE: str = "Blood Oath verification:\n  blood-oath prove PATH FUNCTION --dump-obligations [--json]\n  blood-oath prove PATH FUNCTION [--proof FILE.proof] [--out FILE.ocp] [--cache DIR] [--budget N] [--dump] [--json]\n  blood-oath prove [PATH] [--cache DIR] [--budget N] [--dump] [--json]\n  blood-oath replay PATH FUNCTION EVIDENCE [--dump] [--json]\n  blood-oath claim FILE.oath [--json]\nFor a frozen claim add --frozen FILE.oath --expect-claim DIGEST to named prove or replay.\nUse an independently approved digest. The claim command only computes a candidate.\nFor a frozen refutation add --counterexample INPUT[,INPUT...]:EXPECTED or :trap to prove.\nSupply --proof FILE.proof for the pointwise goals, or inspect them with --dump-obligations.\nPATH is a Blood file, package or workspace (default: current directory).\nOmit FUNCTION to select every @oath function. --budget bounds proof search (0 to 200000).\n--dump-obligations prints a proof template without verification. --proof bypasses search and cache reads.\nContract proofs use .ocs/.ocp, frozen proofs .ogs/.ogp, counterexamples .ocv. --dump prints the checked linked goals.\nExit: 0 proved or template printed, 1 refuted, 2 unknown or invalid usage.\n"
 
 struct Options {
     file: str
@@ -10,6 +10,7 @@ struct Options {
     attachment: Option<str> = .None
     frozen: Option<str> = .None
     expected: Option<str> = .None
+    counter: Option<str> = .None
     obligations: bool = false
     output: Option<str> = .None
     cache: Option<str> = .None
@@ -55,6 +56,7 @@ fn options(args: Vec<str>) -> Option<Options> {
         if flag == "--frozen" && !opt.marked && opt.frozen is .None { opt.frozen = .Some(value.clone()) }
         else if flag == "--expect-claim" && !opt.marked && opt.expected is .None { opt.expected = .Some(value.clone()) }
         else if opt.evidence is .Some { return .None }
+        else if flag == "--counterexample" && !opt.marked && opt.counter is .None { opt.counter = .Some(value.clone()) }
         else if flag == "--out" && !opt.marked && opt.output is .None { opt.output = .Some(value.clone()) }
         else if flag == "--proof" && !opt.marked && opt.attachment is .None && value.ends_with(".proof") {
             opt.attachment = .Some(value.clone())
@@ -66,7 +68,7 @@ fn options(args: Vec<str>) -> Option<Options> {
             if opt.budget > MAX_SEARCH { return .None }
         } else { return .None }
     }
-    if opt.expected is .Some && opt.frozen is .None { return .None }
+    if (opt.expected is .Some || opt.counter is .Some) && opt.frozen is .None { return .None }
     if opt.obligations && (opt.dump || opt.output is .Some || opt.attachment is .Some ||
                            opt.cache is .Some || has_budget) { return .None }
     .Some(move opt)

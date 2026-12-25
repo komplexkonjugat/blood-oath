@@ -1,17 +1,19 @@
 namespace oath
 
-// Values are unsigned in the current model. Signed words would require
-// reporting the width and signed interpretation in counterexamples.
 @derive(std.Json)
-struct Binding { name: str, value: u64 }
+struct Binding { name: str, value: u64, width: u64, signed: bool }
 @derive(std.Json)
 struct Location { function: str, file: str, line: u32 = 0, column: u32 = 0, expression: str = "" }
 @derive(std.Json)
 struct Violation {
     input: Vec<Binding>
+    kind: str = "trap"
     trap: str
     at: Location
     requires_at: Option<Location> = .None
+    result: Option<Word> = .None
+    expected: Option<u64> = .None
+    observed: Option<u64> = .None
 }
 
 enum Verdict {
@@ -52,15 +54,15 @@ priv fn execute(p: Program, t: Trace, input: Vec<u64>) -> blood.eval.Val fails {
     blood.eval.eval_run(p.module, 0, args, mut heap, move how)?.value
 }
 
-/// Run the very same values used in the Admitted theorem.
-fn confirm_return(p: Program, t: Trace, input: Vec<u64>) fails { Problem } {
-    let .Normal(bits) = t.observe(input)? else { fail Problem { why: "invalid normal-return witness" } }
+/// Return bits only if the translated run and blood.eval agree exactly.
+fn normal_value(p: Program, t: Trace, input: Vec<u64>, context: str) -> u64 fails { Problem } {
+    let .Normal(bits) = t.observe(input)? else { fail Problem { why: "invalid $context" } }
     let expected = argument(t.result_width,bits)
     let actual = try { execute(p,t,input)? } catch {
         blood.eval.Trap { kind: .StepBudgetExceeded, .. } =>
-            fail Problem { why: "Blood exceeded $REPLAY_STEPS steps replaying the normal-return witness" }
-        blood.eval.Trap { .. } => fail Problem { why: "the normal-return witness trapped in Blood" }
-        blood.eval.Gap { what } => fail Problem { why: "Blood could not replay the normal-return witness: $what" }
+            fail Problem { why: "Blood exceeded $REPLAY_STEPS steps replaying the $context" }
+        blood.eval.Trap { .. } => fail Problem { why: "the $context trapped in Blood" }
+        blood.eval.Gap { what } => fail Problem { why: "Blood could not replay the $context: $what" }
     }
     let same = match (expected, actual) {
         (.Unit, .Unit) => true
@@ -69,23 +71,37 @@ fn confirm_return(p: Program, t: Trace, input: Vec<u64>) fails { Problem } {
         _ => false
     }
     if !same { fail Problem { why: "Blood's return value disagrees with the model" } }
+    bits
+}
+
+/// Run the very same values used in the Admitted theorem.
+fn confirm_return(p: Program, t: Trace, input: Vec<u64>) fails { Problem } {
+    let _ = normal_value(p,t,input,"normal-return witness")?
+}
+
+fn bindings(p: Program, t: Trace, input: Vec<u64>) -> Vec<Binding> {
+    [Binding { name: p.sources[0].params[i].clone(), value: input[i],
+               width: t.values[i].width, signed: t.values[i].signed } for i in 0..t.inputs]
 }
 
 /// Replay in Blood's own evaluator. A requires_violation in a callee is
 /// blamed on its caller, so retain the callee's failed clause separately.
-priv fn confirm(p: Program, t: Trace, input: Vec<u64>) -> Violation fails { Problem } {
-    let .Fault { kind: observed_kind, site: at, caller } = t.observe(input)? else {
+fn confirm_trap(p: Program, t: Trace, input: Vec<u64>, frozen: bool) -> (Violation,Site) fails { Problem } {
+    let .Fault { kind: observed_kind, site: at, caller } = t.observe(input,frozen)? else {
         fail Problem { why: "counterexample returns normally or fails the entry precondition" }
     }
-    let kind = observed_kind ?? fail Problem { why: "compiler-inferred guard is false", site: .Some(at) }
-    let bindings: Vec<Binding> = []
-    for i in 0..t.inputs {
-        bindings.push(Binding { name: p.sources[0].params[i].clone(), value: input[i] })
+    let kind = observed_kind ?? {
+        let why = if frozen { "compiler-inferred guard is false or value outside representation" }
+            else { "compiler-inferred guard is false" }
+        fail Problem { why, site: .Some(at) }
+    }
+    if frozen && !(kind is .IntegerOverflow | .DivisionByZero | .AssertionFailed | .RequiresViolation | .EnsuresViolation) {
+        fail Problem { why: "unsupported frozen trap", site: .Some(at) }
     }
     let expected = at
     let requires_at: Option<Location> = .None
-    if kind is .RequiresViolation {
-        expected = caller ?? fail Problem { why: "entry precondition excluded the counterexample" }
+    if kind is .RequiresViolation && caller is .Some(site) {
+        expected = site
         requires_at = .Some(locate(p,at))
     }
     try {
@@ -97,7 +113,8 @@ priv fn confirm(p: Program, t: Trace, input: Vec<u64>) -> Violation fails { Prob
             if kind != observed || expected.function != func || expected.origin != site {
                 fail Problem { why: "Blood's trap or source location disagrees with the model" }
             }
-            return Violation { input: bindings, trap: compiler.trap_name(kind), at: locate(p, expected), requires_at }
+            let v = Violation { input: bindings(p,t,input), trap: compiler.trap_name(kind), at: locate(p, expected), requires_at }
+            return (move v,expected)
         }
         blood.eval.Gap { what } => fail Problem { why: "Blood could not replay the counterexample: $what" }
     }
@@ -111,7 +128,8 @@ fn replay(p: Program, e: Evidence) -> Verdict fails { Problem } {
     t.contract_mode()?
     if e.spec.len() == 0 {
         let .Violation(input) = decode(p.key,e.body.view_of())? else { fail Problem { why: "missing counterexample" } }
-        return .Refuted(confirm(p,t,input)?)
+        let (v,_) = confirm_trap(p,t,input,false)?
+        return .Refuted(move v)
     }
     let base = prefix(e.spec.view_of(),t)?
     let goal = reconstruct(p,t,move base)?

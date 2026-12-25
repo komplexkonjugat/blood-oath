@@ -30,7 +30,11 @@ priv struct EvidenceKey {
     ogp: str
 }
 
-struct Artifact { frames: oath.proof.GraphFrames }
+struct Artifact {
+    frames: oath.proof.GraphFrames
+    // Populated only after independent core checking and evaluator replay.
+    ocv: Vec<u8> = []
+}
 
 fn Artifact.decode(e: Artifact) -> Vec<oath.core.Segment> fails { Problem } {
     try { oath.proof.decode_graph(e.frames.statements.view_of(),e.frames.evidence.view_of())? }
@@ -47,7 +51,11 @@ priv fn Artifact.describe(e: Artifact, mut report: Report, count: u64, cost: oat
     let key = EvidenceKey { claim: report.claim.clone(), implementation: report.implementation.clone(),
                             kind: "entry", witness: report.witness.clone(),
                             ogs: stats.ogs_sha256.clone(), ogp: stats.ogp_sha256.clone() }
-    report.evidence_id = sha(blood.codec.pack(key).view_of())
+    if e.ocv.len() == 0 { report.evidence_id = sha(blood.codec.pack(key).view_of()) }
+    else {
+        key.kind = COUNTEREXAMPLE
+        report.evidence_id = sha(blood.codec.pack((move key,sha(e.ocv.view_of()))).view_of())
+    }
     report.graph = .Some(move stats)
 }
 
@@ -68,6 +76,7 @@ fn read_artifact(path: str) -> Artifact needs { std.sys.Fs } fails { Problem } {
 }
 
 fn Artifact.store(e: Artifact, source: str, manifest: str, path: str) needs { std.sys.Fs } fails { Problem } {
+    if e.ocv.len() != 0 { return store_counter(source,manifest,path,e.ocv)? }
     let peer = graph_peer(path)?
     for dest in [path.clone(),peer.clone()] {
         validate_output(source,dest)?
@@ -82,9 +91,13 @@ fn Artifact.store(e: Artifact, source: str, manifest: str, path: str) needs { st
 priv fn frozen_input(opt: Options, key: str) -> Option<str> needs { std.sys.Fs } fails { Problem } {
     if opt.evidence is .Some || opt.attachment is .Some { return opt.evidence.clone() }
     let dir = opt.cache ?? return .None
-    let path = "$dir/$key.ogp"
-    let exists = std.sys.Fs.exists(path) ?? fail Problem { why: "cannot inspect the evidence cache at $dir" }
-    if exists { .Some(path) } else { .None }
+    for ext in ["ogp","ocv"] {
+        if opt.counter is .Some && ext != "ocv" { continue }
+        let path = "$dir/$key.$ext"
+        let exists = std.sys.Fs.exists(path) ?? fail Problem { why: "cannot inspect the evidence cache at $dir" }
+        if exists { return .Some(path) }
+    }
+    .None
 }
 
 /// Take no proof-search path in frozen mode. Cache hits, explicit replay
@@ -102,8 +115,20 @@ fn run_frozen(p: Program, path: str, opt: Options, mut report: Report) -> Option
     let src = frozen_input(opt,key)?
     let artifact = Artifact { frames: oath.proof.GraphFrames {} }
     let graph: Vec<oath.core.Segment> = []
+    let request: Option<Point> = .None
+    let supplied: Option<CounterHeader> = .None
+    if opt.counter is .Some(text) { request = .Some(point(text)?) }
     let machine = if src is .Some(file) {
-        artifact = read_artifact(file)?
+        if file.ends_with(".ocv") {
+            let (h,e) = read_counter(file)?
+            let x = h.point()
+            if request is .Some(wanted) {
+                if x != wanted { fail Problem { why: "cached counterexample differs from the requested point" } }
+            }
+            request = .Some(move x)
+            supplied = .Some(move h)
+            artifact = move e
+        } else { artifact = read_artifact(file)? }
         graph = artifact.decode()?
         graph[0].clone()
     } else { machine_library(p.base)? }
@@ -112,8 +137,14 @@ fn run_frozen(p: Program, path: str, opt: Options, mut report: Report) -> Option
     if expected != a.claim { fail Problem { why: "frozen specification differs from --expect-claim" } }
     let t = trace(p)?
     require_interface(a.manifest,p,t)?
-    report.witness = a.manifest.witness.clone()
-    let roots = frozen_roots(a,t,key)?
+    let roots = if request is .Some(x) {
+        report.witness = x.input.clone()
+        report.evidence_format = COUNTEREXAMPLE
+        counter_roots(a,x,key)?
+    } else {
+        report.witness = a.manifest.witness.clone()
+        frozen_roots(a,t,key)?
+    }
     if opt.obligations {
         report.goals = frozen_template(p,a,roots)?
         return .None
@@ -125,12 +156,25 @@ fn run_frozen(p: Program, path: str, opt: Options, mut report: Report) -> Option
     }
     require_roots(a,roots,graph)?
     let cost = checked_graph(graph)?
-    confirm_return(p,t,a.manifest.witness)?
+    let verdict: Verdict = if request is .Some(x) {
+        let (h,v) = confirm_counter(p,t,x,a.claim,report.implementation)?
+        if supplied is .Some(record) {
+            if record != h { fail Problem { why: "OCV2 binding or typed observation differs from replay" } }
+        }
+        artifact.ocv = counter_bytes(h,artifact)?
+        .Refuted(move v)
+    } else {
+        confirm_return(p,t,a.manifest.witness)?
+        let usage = oath.core.Usage { fuel: cost.fuel, peak_nodes: cost.peak_nodes }
+        .Proved { admitted: "unavailable", excluded: "unavailable", total: "unavailable",
+                  nodes: cost.nodes, usage, ocs: 0, ocp: 0 }
+    }
     if opt.dump { report.goals = frozen_template(p,a,roots)? }
     let dest = src.clone() ?? ""
     if src is .None && opt.cache is .Some(dir) {
         std.sys.Fs.make_dir_all(dir) ?? fail Problem { why: "cannot create the evidence cache at $dir" }
-        dest = "$dir/$key.ogp"
+        let ext = if request is .Some { "ocv" } else { "ogp" }
+        dest = "$dir/$key.$ext"
         artifact.store(opt.file,path,dest)?
     }
     if opt.output is .Some(output) {
@@ -140,7 +184,5 @@ fn run_frozen(p: Program, path: str, opt: Options, mut report: Report) -> Option
     report.evidence = move dest
     report.cached = src is .Some && opt.evidence is .None
     artifact.describe(mut report,graph.len(),cost)
-    let usage = oath.core.Usage { fuel: cost.fuel, peak_nodes: cost.peak_nodes }
-    .Some(.Proved { admitted: "unavailable", excluded: "unavailable", total: "unavailable",
-                    nodes: cost.nodes, usage, ocs: 0, ocp: 0 })
+    .Some(move verdict)
 }

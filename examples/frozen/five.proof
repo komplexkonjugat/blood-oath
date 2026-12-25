@@ -1,0 +1,4 @@
+import spec
+
+theorem domain -> Holds(D(5)) { num_le(5,1000000) }
+theorem expected -> S(5) == 10 { num_mul(2,5) }
