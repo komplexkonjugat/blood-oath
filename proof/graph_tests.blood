@@ -1,0 +1,140 @@
+namespace oath.proof
+
+priv fn nat_segment(name: str, deps: Vec<u64> = []) -> oath.core.Segment {
+    let d = oath.core.Declaration { name: name.clone(), statement: oath.core.Terms { nodes: [.Const(.Nat)] } }
+    oath.core.Segment { deps: deps.clone(), spec: oath.core.Module { entries: [d] },
+                        proofs: [oath.core.Terms { nodes: [.Const(.Zero)] }] }
+}
+
+priv fn decode(pair: GraphFrames) -> Vec<oath.core.Segment> fails { oath.core.BadFrame } {
+    decode_graph(pair.statements.view_of(),pair.evidence.view_of())?
+}
+
+priv fn repair_subject(mut pair: GraphFrames) {
+    let sum = std.crypto.sha256(pair.statements.view_of())
+    for i in 0..32 { pair.evidence[i+4] = sum[i] }
+}
+
+test "graph framing has stable identities, fixed order and no unconsumed bytes" {
+    let pair = encode_graph([nat_segment("n")])?
+    let s = pair.statements.view_of()
+    let p = pair.evidence.view_of()
+    assert s.len == 82 && p.len == 174
+    assert std.enc.hex_str(s[5..37]) == "1b0ce2cbc9dbdb75ecee4c9314f52f4a86a1e623d3815574edcf80ee2269b249"
+    assert std.enc.hex_str(p[142..174]) == "74baf00e2beed03b100bbe5b15b5c249090cc3ef2eba4feb391361532dbbf171"
+    assert std.enc.hex_str(std.crypto.sha256(s)) == "3b8ce3ea99fb83adbcd7152ab9c0d443e2b18dff7e39937fb97756a008594044"
+    assert std.enc.hex_str(std.crypto.sha256(p)) == "5e0151727576e21f304076f20012e5ad063b454cc8d4ed4d7cdaa8ec9849a3b2"
+    let roundtrip = encode_graph(decode(pair)?)?
+    assert roundtrip.statements == pair.statements && roundtrip.evidence == pair.evidence
+    for i in [0u64,3,4,5,37,38,39,45,50,81] {
+        let bad = pair.clone()
+        bad.statements[i] ^= 1
+        repair_subject(mut bad)
+        assert (try decode(bad)) is .Err(_)
+    }
+    for i in [0u64,3,4,36,37,69,70,74,109,141,142,173] {
+        let bad = pair.clone()
+        bad.evidence[i] ^= 1
+        assert (try decode(bad)) is .Err(_)
+    }
+    let extra = pair.clone()
+    extra.statements.push(0)
+    repair_subject(mut extra)
+    assert (try decode(extra)) is .Err(_)
+    let extra_proof = pair.clone()
+    extra_proof.evidence.push(0)
+    assert (try decode(extra_proof)) is .Err(_)
+    for i in 0..s.len { assert (try decode_graph(s[0..i],p)) is .Err(_) }
+    for i in 0..p.len { assert (try decode_graph(s,p[0..i])) is .Err(_) }
+}
+
+priv fn padded(data: Vec<u8>, at: u64) -> Vec<u8> {
+    let bytes = data.slice(0,at)
+    bytes.push(data[at] | 128)
+    bytes.push(0)
+    bytes.push_bytes(data.view_of()[at+1..data.len()])
+    bytes
+}
+
+test "graph varints must be minimal and every nested digest is checked" {
+    let pair = encode_graph([nat_segment("n")])?
+    for i in [4u64,37,38] {
+        let bad = pair.clone()
+        bad.statements = padded(pair.statements,i)
+        repair_subject(mut bad)
+        assert (try decode(bad)) is .Err(_)
+    }
+    for i in [36u64,69] {
+        let bad = pair.clone()
+        bad.evidence = padded(pair.evidence,i)
+        assert (try decode(bad)) is .Err(_)
+    }
+    // Recompute the outer proof ID; the old OCP checksum must still fail.
+    // Repair that too, leaving just the wrong nested OCS subject.
+    for repaired in [false,true] {
+        let bad = pair.clone()
+        bad.evidence[74] ^= 1
+        if repaired {
+            let sum = std.crypto.sha256(bad.evidence.view_of()[70..110])
+            for i in 0..32 { bad.evidence[i+110] = sum[i] }
+        }
+        let id = identity("oath.proof.v1",bad.evidence.view_of()[37..69],bad.evidence.view_of()[70..142])
+        for i in 0..32 { bad.evidence[i+142] = id[i] }
+        if repaired {
+            assert (try decode(bad)) is .Err(oath.core.BadFrame { why: "evidence belongs to different statements or definitions" })
+        } else { assert (try decode(bad)) is .Err(oath.core.BadFrame { why: "proof checksum mismatch" }) }
+    }
+}
+
+test "graph subject depends on ordered imports and transparent syntax but excludes opaque proofs" {
+    let g: Vec<oath.core.Segment> = [nat_segment("n"),nat_segment("other"),nat_segment("reuse",[0,1])]
+    g[2].proofs[0].nodes = [.Global(0)]
+    let pair = encode_graph(g)?
+    assert encode_graph(g,false)?.statements == pair.statements
+    let _ = replay_graph(pair.statements.view_of(),pair.evidence.view_of())?
+    let changed = g.clone()
+    changed[0].proofs[0].nodes = [.Const(.Succ),.Const(.Zero),.App { callee: 0, argument: 1 }]
+    let replacement = encode_graph(changed)?
+    assert replacement.statements == pair.statements && replacement.evidence != pair.evidence
+    let _ = replay_graph(pair.statements.view_of(),replacement.evidence.view_of())?
+    // A type error in an imported proof, with *all* integrity fields repaired.
+    changed[0].proofs[0].nodes = [.Const(.True)]
+    let forged = encode_graph(changed)?
+    assert forged.statements == pair.statements
+    let raw = decode(forged)?
+    assert (try oath.core.check_graph(raw)) is .Err(oath.core.Rejection { slot: 0, reason: .TypeMismatch })
+    let other = g.clone()
+    other[0].spec.entries[0].name = "renamed"
+    let renamed = encode_graph(other)?
+    assert (try decode_graph(renamed.statements.view_of(),pair.evidence.view_of())) is .Err(_)
+    let reordered: Vec<oath.core.Segment> = [g[1].clone(),g[0].clone(),g[2].clone()]
+    let reversed = encode_graph(reordered)?
+    let n = pair.statements.len()
+    assert pair.statements.slice(n-32,n) != reversed.statements.slice(n-32,n)
+    g[0].spec.entries[0].definition = .Some(g[0].proofs[0].clone())
+    g[0].proofs.truncate(0)
+    let transparent = encode_graph(g)?
+    g[0].spec.entries[0].definition = .Some(oath.core.Terms { nodes: [.Const(.Zero),.Const(.Zero)] })
+    let modified = encode_graph(g)?
+    assert transparent.statements != modified.statements
+    assert (try decode_graph(modified.statements.view_of(),transparent.evidence.view_of())) is .Err(_)
+    g[1] = g[0].clone()
+    assert (try encode_graph(g)) is .Err(oath.core.BadFrame { why: "duplicate module identity" })
+}
+
+test "graph resource limits are applied before reading local tables" {
+    graph_bytes(0,4194304)?
+    graph_bytes(4194304,0)?
+    graph_bytes(3000000,1194304)?
+    assert (try graph_bytes(3000000,1194305)) is .Err(_)
+    assert (try graph_bytes(4194305,0)) is .Err(_)
+    assert (try graph_bytes(std.u64.MAX,std.u64.MAX)) is .Err(_)
+    let m = nat_segment("n")
+    let s = m.spec.encode()?
+    let p = m.spec.certificate(m.proofs)?
+    let _ = oath.core.decode_module(s.view_of(),1,1)?
+    let _ = oath.core.decode_proofs(m.spec,p.view_of(),1)?
+    assert (try oath.core.decode_module(s.view_of(),0,1)) is .Err(_)
+    assert (try oath.core.decode_module(s.view_of(),1,0)) is .Err(_)
+    assert (try oath.core.decode_proofs(m.spec,p.view_of(),0)) is .Err(_)
+}
