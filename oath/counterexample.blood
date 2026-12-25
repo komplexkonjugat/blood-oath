@@ -94,7 +94,7 @@ fn confirm_counter(p: Program, t: Trace, x: Point, claim: str, impl: str) -> (Co
     }
     let result = Word { width: t.result_width, signed: t.result_signed }
     let (observation,v) = if x.expected is .Some(expected) {
-        let observed = normal_value(p,t,x.input,"counterexample")?
+        let observed = normal_value(p,t,x.input,"counterexample",true)?
         if !result.contains(observed) { fail Problem { why: "result outside the represented range" } }
         if expected == observed { fail Problem { why: "the checked value agrees with the implementation" } }
         let at = locate(p,Site { function: 0, origin: .None })

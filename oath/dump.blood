@@ -6,6 +6,7 @@ priv struct Display {
     remaining: u64 = 32768
     names: Vec<str> = []
     linked_graph: bool = false
+    result_name: str = "r"
 }
 
 priv fn Display.name(out: Display, level: u64) -> str {
@@ -74,6 +75,18 @@ priv fn Display.show(mut out: Display, m: oath.core.Module, g: oath.core.Terms, 
                 let n = prev.parse_u64() ?? return "Succ($prev)"
                 return "${n+1}"
             }
+            // The product type and projection families are inferable at
+            // each generated use. The template is elaborated back to the
+            // full primitive applications and compared with the raw tables.
+            if g.nodes[head.to_u64()] is .Const(.Pair) && args.len() == 4 {
+                let a = out.show(m,g,args[1],depth,pad)?
+                let b = out.show(m,g,args[0],depth,pad)?
+                return "pair($a,$b)"
+            }
+            if g.nodes[head.to_u64()] is .Const(.First | .Second) && args.len() == 3 {
+                let arg = out.show(m,g,args[0],depth,pad)?
+                return if g.nodes[head.to_u64()] is .Const(.First) { "fst($arg)" } else { "snd($arg)" }
+            }
             let name = out.show(m,g,head,depth,pad)?
             let parts: Vec<str> = []
             args.reverse()
@@ -82,8 +95,15 @@ priv fn Display.show(mut out: Display, m: oath.core.Module, g: oath.core.Terms, 
                 let split = ((name == "branch" || name == "machine.branch") && i > 0) ||
                     ((name == "guard" || name == "machine.guard") && i == 1) ||
                     ((name == "Correct" || name == "Admitted" || name == "machine.Admitted" ||
-                      name == "machine.OnDomain") && i+1 == args.len())
+                      name == "machine.OnDomain" || name == "Exact" || name == "Live" ||
+                      name == "loops.Live" || name == "loops.Terminates") && i+1 == args.len())
+                // The result predicate and the fuel family have sibling
+                // binders at the same depth. Name them independently.
+                let post = (name == "Exact" || name == "loops.Terminates") && i == 1 && depth < out.names.len()
+                let fuel = if post { out.names[depth].clone() } else { "" }
+                if post { out.names[depth] = out.result_name.clone() }
                 let text = out.show(m,g,args[i],depth,if split { inner } else { pad })?
+                if post { out.names[depth] = move fuel }
                 parts.push(if split { "\n$inner$text" } else { text })
             }
             let values = std.text.join(parts,",")
@@ -100,8 +120,9 @@ fn dump(spec: [u8]) -> str fails { Problem } {
     // future scalar program has a long generated suffix.
     let scan = m.entries.len() > SCAN_SIZE && m.entries[SCAN_SIZE].name == "visit"
     let machine = m.entries.len() > MACHINE_SIZE && m.entries[BASE_SIZE].name == "bit0"
-    let digest = if scan { SCAN_SHA256 } else if machine { MACHINE_SHA256 } else { BASE_SHA256 }
-    let start = if scan { SCAN_SIZE } else if machine { MACHINE_SIZE } else { BASE_SIZE }
+    let loops = machine && m.entries.len() > LOOPS_SIZE && m.entries[MACHINE_SIZE].name == "Step"
+    let digest = if loops { LOOPS_SHA256 } else if scan { SCAN_SHA256 } else if machine { MACHINE_SHA256 } else { BASE_SHA256 }
+    let start = if loops { LOOPS_SIZE } else if scan { SCAN_SIZE } else if machine { MACHINE_SIZE } else { BASE_SIZE }
     if m.entries.len() <= start { fail Problem { why: "missing linked goal" } }
     let base = oath.core.Module { entries: [m.entries[i].clone() for i in 0..start] }
     require_pin(base,start,digest)?
@@ -132,7 +153,10 @@ priv fn Display.bind(mut out: Display, g: Tree, hint: str) {
 priv fn Display.parameters(mut out: Display, p: Program, t: Trace, g: Tree, label: str) {
     out.names.truncate(0)
     if label == "progress" { out.bind(g,"xs"); return }
-    if label.starts_with("live_") { return }
+    if label.starts_with("live_") {
+        if t.cycle is .Some { out.loop_names(g) }
+        return
+    }
     if label == "all_widths" { out.bind(g,"w"); out.bind(g,"wide") }
     for i in 0..t.inputs {
         if t.values[i].width != 0 { out.bind(g,p.sources[0].params[i]) }
@@ -140,7 +164,15 @@ priv fn Display.parameters(mut out: Display, p: Program, t: Trace, g: Tree, labe
     for i in 0..t.inputs {
         if t.values[i].width >= 8 { out.bind(g,"fits_${p.sources[0].params[i]}") }
     }
+    if t.cycle is .Some { out.loop_names(g) } else { out.bind(g,"r") }
+}
+
+priv fn Display.loop_names(mut out: Display, g: Tree) {
     out.bind(g,"r")
+    out.result_name = out.names.pop() ?? "r"
+    out.bind(g,"k")
+    out.bind(g,"s")
+    out.bind(g,"more")
 }
 
 /// Render the exact signature before proof search. Parse it back against
@@ -155,6 +187,7 @@ fn template(p: Program) -> str needs { std.sys.Fs } fails { Problem } {
     let witness = std.text.join(inputs,", ")
     let out = Display {}
     let text = "// base OCS SHA-256 $digest\n// subject ${p.key.hex()}\n// witness ($witness)\n"
+    if t.cycle is .Some(plan) { text = "$text${plan.comments()}" }
     for i in t.base_size()..m.entries.len() {
         let d = m.entries[i]
         let ty = d.statement
@@ -188,15 +221,25 @@ fn template(p: Program) -> str needs { std.sys.Fs } fails { Problem } {
 fn frozen_template(p: Program, a: Approved, roots: Roots) -> str fails { Problem } {
     let g = a.tree()
     let m = oath.core.Module {}
-    for name in g.names {
-        m.entries.push(oath.core.Declaration { name: name.clone(), statement: oath.core.Terms {} })
+    let ext = if a.loops is .Some(part) { part.spec.entries.len() } else { 0u64 }
+    for i in 0..g.names.len() {
+        let name = g.names[i]
+        let label = if i >= g.names.len()-ext { "loops.$name" } else { name.clone() }
+        m.entries.push(oath.core.Declaration { name: label, statement: oath.core.Terms {} })
     }
     let out = Display { linked_graph: true }
-    for param in p.sources[0].params { out.bind(g,param) }
-    out.bind(g,"r")
     let header = "import spec\n"
+    let deps: Vec<u64> = [a.prefix.len()-1]
+    if a.loops is .Some {
+        let loop_info = trace(p)?.cycle ?? fail Problem { why: "missing loop in linked template" }
+        header = "${header}import loops\n${loop_info.comments()}"
+        deps.push(a.prefix.len())
+    }
     let text = ""
     for i in 0..roots.roles.len() {
+        out.names.truncate(0)
+        if roots.roles[i] == "entry" { for param in p.sources[0].params { out.bind(g,param) } }
+        if a.loops is .Some { out.loop_names(g) } else { out.bind(g,"r") }
         let ty = roots.spec.entries[i].statement
         let root = (ty.nodes.len()-1).to_u32()
         let args: Vec<str> = []
@@ -211,10 +254,10 @@ fn frozen_template(p: Program, a: Approved, roots: Roots) -> str fails { Problem
         text = "$text\ntheorem ${roots.roles[i]}$params ->\n  $claim {\n    ?\n}\n"
     }
     let sources = a.sources.clone()
-    if header.len+text.len > sources.remaining || sources.edges == 0 { fail Problem { why: "proof template exceeds import budget" } }
-    sources.imports.push(oath.proof.Imports { name: "goal", deps: [a.prefix.len()-1] })
+    if header.len+text.len > sources.remaining || sources.edges < deps.len() { fail Problem { why: "proof template exceeds import budget" } }
+    sources.imports.push(oath.proof.Imports { name: "goal", deps })
     sources.texts.push(text.clone())
-    let graph = compile_graph(sources,a.prefix[0],true)?
+    let graph = compile_graph(sources,a.prefix[0],true,a.loops)?
     let last = graph.len()-1
     seal_roles(roots,mut graph[last])?
     require_roots(a,roots,graph)?

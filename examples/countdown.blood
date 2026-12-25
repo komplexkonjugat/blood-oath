@@ -1,0 +1,10 @@
+namespace demo
+
+pub fn countdown(x: u8) -> u8
+    requires x > 0
+    ensures { r => r == 0 }
+{
+    let y = x
+    while y > 0 { y -= 1 }
+    y
+}

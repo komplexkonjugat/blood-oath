@@ -130,7 +130,7 @@ private def forgeries : List (String × List String) := [
 private def corpus (r : Runner) (dir : System.FilePath) : IO Unit := do
   for name in ["paths","foundations","sorting","search","index","access","ties","probes",
       "examples","counter_sorts","counter_search","counter_index","flags","halves",
-      "unsigned","execution","bridge","midpoint","midpoint_u32","remaining","iteration","first"] do
+      "unsigned","execution","bridge","midpoint","midpoint_u32","remaining","iteration","first","countdown"] do
     let s ← Frame.readFile (dir / s!"{name}.ocs")
     let p ← Frame.readFile (dir / s!"{name}.ocp")
     r.check name true (s,p)
@@ -170,6 +170,12 @@ private def corpus (r : Runner) (dir : System.FilePath) : IO Unit := do
         r.raw s!"scan: invalid proof {i}" false m (ps.set i [.con .zero]) false
           "term does not inhabit the declared type"
       r.raw "scan: missing witness" false m ps.dropLast
+    if name == "countdown" then
+      require name (m.length == 221 && ps.length == 158 && cost == 318988)
+      for i in [153,156,157] do
+        r.raw s!"loop: invalid proof {i}" false m (ps.set i [.con .zero]) false
+          "term does not inhabit the declared type"
+      r.raw "loop: missing witness" false m ps.dropLast
     for (root,claims) in forgeries do
       if root != name then continue
       for claim in claims do

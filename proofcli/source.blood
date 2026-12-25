@@ -16,8 +16,8 @@ pub struct Sources {
     parts: Vec<Part> = []
     texts: Vec<str> = []
     imports: Vec<oath.proof.Imports> = []
-    // Linked mode reserves two imports. Sibling files with these names
-    // never replace the consumer's choice of machine or specification.
+    // The consumer reserves machine, spec and (for loop goals) loops.
+    // Sibling files can never replace an installed import.
     fixed: Map<str,u64> = Map.new()
     edges: u64 = oath.core.GRAPH_EDGES
     remaining: u64 = oath.proof.MAX_BYTES

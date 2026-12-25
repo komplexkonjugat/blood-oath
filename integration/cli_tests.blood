@@ -49,10 +49,11 @@ test "prove and replay the example in independent processes" provide { std.sys.S
     let mid = batch.at(0)?
     assert mid.get("oath_version")?.as_str() == .Some(release)
     for field in ["blood_version", "blood_revision", "compiler_image", "model", "checker", "evidence_format",
-                   "bir_version", "arithmetic_base", "iteration_base", "machine_base"] {
+                   "bir_version", "arithmetic_base", "iteration_base", "machine_base", "loops_base"] {
         assert mid.get(field)? == info.get(field)?
     }
-    for (field,stem) in [("arithmetic_base","bridge"),("iteration_base","bridge-scan"),("machine_base","bridge-machine")] {
+    for (field,stem) in [("arithmetic_base","bridge"),("iteration_base","bridge-scan"),("machine_base","bridge-machine"),
+                         ("loops_base","bridge-loops")] {
         let bytes = std.sys.Fs.read("build/bin/$stem.ocs")?
         let digest = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
         assert info.get(field)?.as_str() == .Some(digest)

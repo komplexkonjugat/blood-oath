@@ -7,6 +7,8 @@ const SCAN_SHA256: str = "613e28947be352f768c29c728a5c022299f3f38fb87a6fe18a2875
 const SCAN_SIZE: u64 = 146
 const MACHINE_SHA256: str = "b4aae79a14126aacb79384417efaf79e2f90089a75e91ce09fb76200903c1c13"
 const MACHINE_SIZE: u64 = 202
+const LOOPS_SHA256: str = "2ff93deb03e9477514379a3786d21b27491ca851f0f997ad2173a9d9b8367649"
+const LOOPS_SIZE: u64 = 219
 const MAX_SEARCH: u64 = 200000
 const VIOLATION: str = "OCV1"
 
@@ -32,6 +34,7 @@ fn proof_tables(m: oath.core.Module, bytes: [u8]) -> Vec<oath.core.Terms> fails 
 }
 
 fn Trace.compact(t: Trace) -> bool {
+    if t.cycle is .Some { return true }
     // Admission also probes the successor of a literal. At the boundary
     // `x > 64` the literal stays unary but the first witness needs bit1.
     let neighbor = t.scan is .None && t.values[0..t.inputs].any(|v| v.width >= 8)
@@ -49,10 +52,12 @@ fn Trace.contract_mode(t: Trace) fails { Problem } {
 }
 
 fn Trace.base_size(t: Trace) -> u64 {
+    if t.cycle is .Some { return LOOPS_SIZE }
     if t.scan is .Some { SCAN_SIZE } else if t.compact() { MACHINE_SIZE } else { BASE_SIZE }
 }
 
 fn Trace.pin(t: Trace) -> str {
+    if t.cycle is .Some { return LOOPS_SHA256 }
     if t.scan is .Some { SCAN_SHA256 } else if t.compact() { MACHINE_SHA256 } else { BASE_SHA256 }
 }
 
@@ -108,6 +113,7 @@ fn decode(subject: blood.Hash, bytes: [u8]) -> Claim fails { Problem } {
 }
 
 fn Trace.library(t: Trace, p: Program) -> str {
+    if t.cycle is .Some { return "${p.base}-loops" }
     if t.scan is .Some { "${p.base}-scan" } else if t.compact() { "${p.base}-machine" } else { p.base.clone() }
 }
 
@@ -138,6 +144,7 @@ fn generate(p: Program, limit: u64, attachment: Option<str> = .None) -> Evidence
         if examples(t,limit)? is .Some(input) {
             return Evidence { body: encode(p.key,move Claim.Violation(move input)) }
         }
+        if t.cycle is .Some { fail Problem { why: "scalar loops require an attached proof; use --dump-obligations" } }
     }
     let goal = obligations(p,t)?
     let spec = statements(goal.spec)?

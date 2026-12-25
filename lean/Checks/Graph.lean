@@ -230,7 +230,8 @@ def graphTests (r : Runner) : IO Unit := do
 
 def graphCorpus (r : Runner) (dir : System.FilePath) : IO Unit := do
   for (name,count,cost) in [("unsigned",6,118376),("mergesort",8,219544),("index",22,895940),
-      ("examples",23,905541),("combined",27,1003600),("compute",14,1079494),("double",4,333995)] do
+      ("examples",23,905541),("combined",27,1003600),("compute",14,1079494),
+      ("transfer",16,320650),("double",4,333995),("repeated",6,402754)] do
     let s := dir / s!"{name}.ogs"
     let p := dir / s!"{name}.ogp"
     let bytes ← Frame.graphFiles s p
@@ -243,12 +244,24 @@ def graphCorpus (r : Runner) (dir : System.FilePath) : IO Unit := do
       require name (ns == 18574 && (g.map (·.spec.length)).sum == 169)
       let bad := g.set 13 {g[13]! with proofs := g[13]!.proofs.set 1 [Node.con .zero]}
       pair r "wrong million witness" (encodeGraph bad) false false "13.squares_million"
+    if name == "transfer" then
+      require name (ns == 15524 && (g.map (·.spec.length)).sum == 230)
+      for (part,idx,role) in [(14,4,"14.loop_total"),(14,6,"14.substitute"),(15,0,"15.moving"),
+          (15,2,"15.admitted_transfer"),(15,3,"15.transfer_identity"),(15,4,"15.exhausted")] do
+        let bad := g.set part {g[part]! with proofs := g[part]!.proofs.set idx [Node.con .zero]}
+        pair r s!"damaged loop lemma {role}" (encodeGraph bad) false false role
     if name == "double" then
       require name (ns == 14785 && g.map (·.spec.length) == [202,2,4,2] &&
         g.map Segment.deps == [[],[0],[1],[1,2]])
       for (part,idx,role) in [(2,2,"2.sum_ok"),(3,0,"3.entry_"),(3,1,"3.live_")] do
         let bad := g.set part {g[part]! with proofs := g[part]!.proofs.set idx [Node.con .zero]}
         pair r s!"damaged frozen {role}" (encodeGraph bad) false false role
+    if name == "repeated" then
+      require name (ns == 16867 && g.map (·.spec.length) == [202,2,17,4,9,2] &&
+        g.map Segment.deps == [[],[0],[0],[1],[1,2,3],[1,2,4]])
+      for (part,idx,role) in [(2,4,"2.loop_total"),(4,2,"4.progress"),(5,0,"5.entry_"),(5,1,"5.live_")] do
+        let bad := g.set part {g[part]! with proofs := g[part]!.proofs.set idx [Node.con .zero]}
+        pair r s!"damaged linked loop {role}" (encodeGraph bad) false false role
     let remaining := Segments.remainingGraph .start (Graph.layout g) Graph.maxFuel
     require s!"{name}: fuel" (remaining == some (Graph.maxFuel-cost) &&
       checkGraph cost g && !checkGraph (cost-1) g)

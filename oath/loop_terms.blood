@@ -1,0 +1,67 @@
+/// At depth d the run binds fuel, then a state and a continuation inside
+/// the step. The state is a right-nested product in increasing slot order.
+/// A loop carrying no values uses a constant zero in place of a product.
+namespace oath
+
+struct LoopTerms {
+    fuel: u32
+    state: u32
+    more: u32
+    fields: Vec<u32> = []
+    // Arguments of each Sigma constructor, from the innermost out.
+    pairs: Vec<(u32,u32)> = []
+}
+
+priv fn loop_terms(mut g: Tree, t: Trace, depth: u64) -> LoopTerms {
+    let s = t.cycle ?? return LoopTerms { fuel: 0, state: 0, more: 0 }
+    let nat = g.prim(.Nat)
+    let out = LoopTerms { fuel: g.var(depth), state: nat, more: g.var(depth+2) }
+    for j in 0..s.cells.len() {
+        let v = s.cells[s.cells.len()-1-j]
+        let ty = if v.width == 1 { g.prim(.Bool) } else { nat }
+        if j == 0 { out.state = ty; continue }
+        let family = g.bind_all([ty],out.state,false)
+        out.pairs.push((ty,family))
+        out.state = g.call("And",[ty,out.state])
+    }
+    let rest = g.var(depth+1)
+    for i in 0..out.pairs.len() {
+        let (ty,family) = out.pairs[out.pairs.len()-1-i]
+        out.fields.push(g.builtin(.First,[ty,family,rest]))
+        rest = g.builtin(.Second,[ty,family,rest])
+    }
+    if s.cells.len() != 0 { out.fields.push(rest) }
+    out
+}
+
+fn LoopTerms.tuple(v: LoopTerms, mut g: Tree, ids: Vec<u32>, transfer: Vec<u64>) -> u32 fails { Problem } {
+    if transfer.len() != v.fields.len() { fail Problem { why: "incomplete loop transfer" } }
+    if transfer.len() == 0 { return g.num(0) }
+    let n = transfer.len()-1
+    let rest = ids[transfer[n]]
+    for i in 0..n {
+        let (ty,family) = v.pairs[i]
+        rest = g.builtin(.Pair,[ty,family,ids[transfer[n-1-i]],rest])
+    }
+    rest
+}
+
+fn LoopTerms.enter(v: LoopTerms, mut g: Tree, body: u32, initial: u32) -> u32 {
+    let run = g.call("Run",[])
+    let cont = g.bind_all([v.state],run,true)
+    let step = g.bind_all([v.state,cont],body,false)
+    g.call("visits",[v.state,step,v.fuel,initial])
+}
+
+fn Loop.comments(s: Loop) -> str {
+    let text = "// loop header ${s.header}, preheader ${s.preheader}, latch ${s.latch}\n"
+    for (id,input) in s.captures { text = "${text}// slot $id captures input $input\n" }
+    for i in 0..s.slots.len() {
+        let v = s.cells[i]
+        let ty = if v.signed { "i64" } else if v.width == 1 { "bool" }
+            else if v.width == 0 { "()" } else { "u${v.width}" }
+        text = "${text}// state[$i] = slot ${s.slots[i]} ($ty)\n"
+    }
+    if s.slots.len() == 0 { text = "${text}// no live mutable slots; state is zero\n" }
+    text
+}
