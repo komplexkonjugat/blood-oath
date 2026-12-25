@@ -53,7 +53,7 @@ private def check (modules names : Array String) : IO Unit := IO.FS.withTempDir 
 
 def main (args : List String) : IO Unit := do
   let names ← roots "Audit.lean"
-  unless names.size >= 87 &&
+  unless names.size >= 120 &&
       ["Oath.action_replace","Oath.action_up","Oath.Red.betaMany","Oath.Ty.appMany",
        "Oath.checkModule_sound","Oath.consistency","Oath.module_consistency",
        "Oath.extension_consistency","Oath.checkModule_prefixes","Oath.Red.opaqueSlot",
@@ -64,17 +64,32 @@ def main (args : List String) : IO Unit := do
        "Oath.Segments.chainGraph","Oath.Segments.afterBlock","Oath.checkGraph_sound",
        "Oath.checkGraph_zero","Oath.checkGraph_prefixes","Oath.checkGraph_binding","Oath.checkGraph_opaque",
        "Oath.Examples.diamond_derivable","Oath.Examples.diamond_sibling",
-       "Oath.Examples.diamond_dependency","Oath.Examples.diamond_reordered"].all names.contains do
+       "Oath.Examples.diamond_dependency","Oath.Examples.diamond_reordered",
+       "Oath.Segments.theoremStep","Oath.Model.sound","Oath.BIR.denied_iff",
+       "Oath.BIR.Finishes.progress","Oath.BIR.Finishes.deterministic","Oath.BIR.Finishes.terminates",
+       "Oath.BIR.runSteps_sound","Oath.BIR.Contract.refuse_denied",
+       "Oath.BIR.trace_sound","Oath.BIR.reconstruct_sound","Oath.BIR.checked_root",
+       "Oath.BIR.checked_def","Oath.BIR.canonical_number","Oath.BIR.canonical_bit",
+       "Oath.BIR.canonical_pair","Oath.BIR.path_number","Oath.BIR.path_bit",
+       "Oath.BIR.Library.tree","Oath.BIR.Library.correct","Oath.BIR.Library.onDomain",
+       "Oath.BIR.Contract.checkModule_adequate","Oath.BIR.Frozen.checkGraph_adequate"].all names.contains do
     throw (IO.userError "incomplete formal theorem selection")
   match args with
   | [] => check #["Oath","Oath.Examples"] names
   | ["--artifacts"] =>
     let pairs ← roots "KernelReplay.lean"
-    unless pairs.size >= 30 && ["paths_derivable","flags_derivable","halves_derivable","unsigned_derivable",
-            "execution_derivable","bridge_derivable","midpoint_derivable",
-            "midpoint_u32_derivable","iteration_derivable","scan_derivable","unsigned_graph_run",
+    unless pairs.size >= 32 && ["paths_derivable","flags_derivable","halves_derivable","unsigned_derivable",
+             "execution_derivable","bridge_derivable","midpoint_derivable",
+             "midpoint_u32_derivable","remaining_checked","remaining_derivable",
+             "iteration_derivable","scan_derivable","unsigned_graph_run",
             "unsigned_graph_derivable","unsigned_graph_refused","double_graph_run",
             "double_graph_checked","double_graph_derivable"].all pairs.contains do
       throw (IO.userError "incomplete artifact theorem selection")
-    check #["Oath","Oath.Examples","KernelReplay"] (names ++ pairs)
+    let scalar ← roots "ScalarReplay.lean"
+    unless ["remaining_validated","midpoint_validated","double_validated",
+            "remaining_adequate","midpoint_adequate","double_adequate",
+            "remaining_semantics","midpoint_semantics","double_semantics",
+            "guard_fault_checked","guard_fault_refused","branch_fault_refused"].all scalar.contains do
+      throw (IO.userError "incomplete scalar theorem selection")
+    check #["Oath","Oath.Examples","KernelReplay","ScalarReplay"] (names ++ pairs ++ scalar)
   | _ => throw (IO.userError "usage: lean --run External.lean [--artifacts]")
