@@ -1,0 +1,33 @@
+namespace example
+
+test "all subranges of a sorted array agree with linear insertion positions" {
+    let xs = [0u32,1u32,1u32,1u32,2u32,4u32,2147483648u32,4294967295u32]
+    for i in 0..9 {
+        for j in i..9 {
+            let part = xs[i..j]
+            for key in [0u32,1u32,2u32,3u32,4u32,2147483648u32,4294967295u32] {
+                let below = 0u32
+                let through = 0u32
+                for x in part {
+                    if x < key { below += 1 }
+                    if x <= key { through += 1 }
+                }
+                assert binary_search(part,key) == below
+                assert binary_search_alt(part,key) == below
+                assert upper_bound(part,key) == through
+                assert upper_bound_alt(part,key) == through
+            }
+        }
+    }
+}
+
+test "substitution also preserves results on unsorted input" {
+    let xs = [4294967295u32,0u32,1u32]
+    assert binary_search(xs,1) == 2 && upper_bound(xs,1) == 3
+    for key in [0u32,1u32,4294967295u32] {
+        let a = binary_search(xs,key)
+        let b = upper_bound(xs,key)
+        assert a <= 3 && a == binary_search_alt(xs,key)
+        assert b <= 3 && b == upper_bound_alt(xs,key)
+    }
+}

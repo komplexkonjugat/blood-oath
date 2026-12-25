@@ -1,0 +1,69 @@
+import spec
+import interval
+
+// Equal keys advance the lower endpoint. This is the only change to
+// the loop step; the reference now counts the prefix through the key.
+theorem entry(f: Nat -> Nat -> machine.Run, hf: Midpoint(f), xs: List<Nat>, key: Nat) ->
+    let n = length(Nat,xs);
+    let I = And(Nat,Nat);
+    Terminates(both(both(both(words32(xs),le(n,capacity(64))),both(le(key,capacity(32)),True)),Domain(xs,key)),
+        fn(r) => And(Le(r,Limit(xs,key)),Holds(spec.Sorted(xs,key)) -> r == Upper(xs,key)),
+        fn(k) => visits(I,fn(s: I, more: I -> machine.Run) =>
+            let a = fst(s);
+            let b = snd(s);
+            let m = value(f(a,b));
+            branch(lt(a,b),
+                guard(both(both(le(a,capacity(32)),le(b,capacity(32))),both(lt(a,b),normal(f(a,b)))),
+                guard(lt(m,n),branch(le(read32(xs,m),key),
+                    guard(le(m+1,capacity(32)),more(pair(m+1,b))),more(pair(a,m))))),
+                returned(a)),k,pair(0,narrow32(n)))) {
+    interval.finish(f,hf,xs,key,through(Nat,identity_key,key),through_down(Nat,identity_key,key))
+}
+
+theorem live(f: Nat -> Nat -> machine.Run, hf: Midpoint(f)) ->
+    let xs = Link(Nat,1,Link(Nat,1,Empty(Nat)));
+    let n = length(Nat,xs);
+    let I = And(Nat,Nat);
+    Live(both(both(both(both(words32(xs),le(n,capacity(64))),both(le(1,capacity(32)),True)),Domain(xs,1)),
+              spec.Sorted(xs,1)),
+        fn(k) => visits(I,fn(s: I, more: I -> machine.Run) =>
+            let a = fst(s);
+            let b = snd(s);
+            let m = value(f(a,b));
+            branch(lt(a,b),
+                guard(both(both(le(a,capacity(32)),le(b,capacity(32))),both(lt(a,b),normal(f(a,b)))),
+                guard(lt(m,n),branch(le(read32(xs,m),1),
+                    guard(le(m+1,capacity(32)),more(pair(m+1,b))),more(pair(a,m))))),
+                returned(a)),k,pair(0,narrow32(n)))) {
+    let xs = Link(Nat,1,Link(Nat,1,Empty(Nat)));
+    let ok = goal.entry(f,hf,xs,1,refl);
+    pair(fst(ok),pair(refl,fst(snd(ok))))
+}
+
+theorem swap(f: Nat -> Nat -> machine.Run, hf: Midpoint(f), g: Nat -> Nat -> machine.Run,
+             hg: Midpoint(g), xs: List<Nat>, key: Nat) ->
+    let n = length(Nat,xs);
+    let I = And(Nat,Nat);
+    let P = fn(r: Nat) => And(Le(r,Limit(xs,key)),Holds(spec.Sorted(xs,key)) -> r == Upper(xs,key));
+    let left = fn(k: Nat) => visits(I,fn(s: I, more: I -> machine.Run) =>
+        let a = fst(s);
+        let b = snd(s);
+        let m = value(f(a,b));
+        branch(lt(a,b),
+            guard(both(both(le(a,capacity(32)),le(b,capacity(32))),both(lt(a,b),normal(f(a,b)))),
+            guard(lt(m,n),branch(le(read32(xs,m),key),
+                guard(le(m+1,capacity(32)),more(pair(m+1,b))),more(pair(a,m))))),
+            returned(a)),k,pair(0,narrow32(n)));
+    let right = fn(k: Nat) => visits(I,fn(s: I, more: I -> machine.Run) =>
+        let a = fst(s);
+        let b = snd(s);
+        let m = value(g(a,b));
+        branch(lt(a,b),
+            guard(both(both(le(a,capacity(32)),le(b,capacity(32))),both(lt(a,b),normal(g(a,b)))),
+            guard(lt(m,n),branch(le(read32(xs,m),key),
+                guard(le(m+1,capacity(32)),more(pair(m+1,b))),more(pair(a,m))))),
+            returned(a)),k,pair(0,narrow32(n)));
+    Holds(both(both(both(words32(xs),le(n,capacity(64))),both(le(key,capacity(32)),True)),Domain(xs,key))) ->
+        Finite(P,left) -> Finite(P,right) -> EqualRuns(left,right) {
+    fn(_,ok,_) => exchange(f,hf,g,hg,xs,through(Nat,identity_key,key),ok)
+}

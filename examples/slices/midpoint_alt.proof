@@ -1,0 +1,39 @@
+// The independent scalar obligation is Mean, including the widened sum.
+// Commutativity puts the last addition in the order used by translate_half.
+theorem all_widths(w: Nat, wide: Le(2,w), lo: Nat, hi: Nat, hl: Fits(w,lo), hh: Fits(w,hi)) ->
+    Correct(lt(lo,hi),Mean(lo,hi),
+        branch(lt(lo,hi),guard(le(lo,hi),guard(lt(0,2),
+            guard(le(add(right_size(sub(hi,lo)),lo),capacity(w)),
+                returned(add(right_size(sub(hi,lo)),lo))))),denied)) {
+    let half = right_size(sub(hi,lo));
+    let m = add(lo,half);
+    let P = Mean(lo,hi);
+    let pass = guard(le(m,capacity(w)),returned(m));
+    let divide = guard(lt(0,2),pass);
+    rw(add_comm(half,lo),
+        decide_path(lt(lo,hi),P,lt(lo,hi),guard(le(lo,hi),divide),denied,
+            fn(h) =>
+                let order = weaken(lo,hi,h);
+                let bound = half_difference(lo,hi,h);
+                safe_guard(lt(lo,hi),P,le(lo,hi),divide,order,
+                safe_guard(lt(lo,hi),P,lt(0,2),pass,refl,
+                safe_guard(lt(lo,hi),P,le(m,capacity(w)),returned(m),below_fits(w,m,hi,bound,hh),
+                    done(lt(lo,hi),P,m,h,
+                        mean_intro(lo,hi,m,le_add(lo,half),bound,translate_half(lo,hi,order)))))),
+            fn(h) => rejected(lt(lo,hi),P,h)))
+}
+
+theorem entry(lo: Nat, hi: Nat, hl: Fits(32,lo), hh: Fits(32,hi)) ->
+    Correct(lt(lo,hi),Mean(lo,hi),
+        branch(lt(lo,hi),guard(le(lo,hi),guard(lt(0,2),
+            guard(le(add(right_size(sub(hi,lo)),lo),capacity(32)),
+                returned(add(right_size(sub(hi,lo)),lo))))),denied)) {
+    all_widths(32,refl,lo,hi,hl,hh)
+}
+
+theorem live ->
+    Admitted(lt(0,1),branch(lt(0,1),guard(le(0,1),guard(lt(0,2),
+        guard(le(add(right_size(sub(1,0)),0),capacity(32)),
+            returned(add(right_size(sub(1,0)),0))))),denied)) {
+    pair(refl,refl)
+}

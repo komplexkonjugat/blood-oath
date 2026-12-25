@@ -73,13 +73,21 @@ def decode (b : ByteArray) (claim : String) (result : Ty) (xs : Inputs) (observe
   return g
 
 def check (r : Runner) (dir : System.FilePath) (name claim : String) (spec : Spec)
-    (point : Request) (observed : Failure) (clause : Option (Nat × Origin) := none) :
+    (point : Request) (observed : Failure) (clause : Option (Nat × Origin) := none)
+    (fuel : Option Nat := none) :
     IO (List Nat × Graph) := do
   let record ← Frame.readFile (dir / s!"{name}.ocv") Frame.maxGraphBytes
   let bytes := (← Frame.readFile (dir / s!"{name}.bir") 65536).data.toList.map UInt8.toNat
   let some g := decode record claim spec.result point.witness observed clause
     | throw (IO.userError s!"{name}: invalid OCV3 envelope")
   raw r s!"{name}: pointwise proof" g true
+  if let some cost := fuel then
+    let s := r.dir / "point.ogs"
+    let p := r.dir / "point.ogp"
+    let frames := encodeGraph g
+    IO.FS.writeBinFile s frames.1
+    IO.FS.writeBinFile p frames.2
+    graphFuel r name g cost s p
   let other := match observed with
     | .mismatch want got => Failure.mismatch (want+1) got
     | .trap k i => .trap k (some (i.getD 0 + 1))
