@@ -124,12 +124,16 @@ def binary : Read (Bin × Bool) := do
   match ← byte with
   | 0 => return (.add,false)
   | 1 => return (.sub,false)
+  | 2 => return (.mul,false)
   | 3 => return (.div,false)
   | 21 => return (.eq,false)
   | 23 => return (.lt,false)
   | 24 => return (.le,false)
+  | 25 => return (.gt,false)
+  | 26 => return (.ge,false)
   | 27 => return (.add,true)
   | 28 => return (.sub,true)
+  | 29 => return (.mul,true)
   | 30 => return (.div,true)
   | _ => failure
 
@@ -184,8 +188,10 @@ def operation (l : Layout) : Read Instr := do
     let (op,inf) ← binary
     let x ← uint
     let y ← uint
-    guard (t.width ≥ 8 ∧ (t ≠ .i64 ∨ op = .add))
-    let dest := match op with | .eq | .lt | .le => Ty.bool | _ => t
+    -- Signed subtraction could leave the nonnegative profile without
+    -- trapping. All the other accepted operations preserve it on success.
+    guard (t.width ≥ 8 ∧ (t ≠ .i64 ∨ op ≠ .sub))
+    let dest := match op with | .eq | .lt | .le | .gt | .ge => Ty.bool | _ => t
     guard (l.regs[d]? = some dest ∧ l.regs[x]? = some t ∧ l.regs[y]? = some t)
     return .binary d t op inf x y site
   | 6 =>
@@ -299,7 +305,7 @@ def walk (blocks : List (List Instr)) (os : List Ownership) :
     let todo := pending.map fun j => Visit.mk j (i::path) next
     return walk blocks os fuel (todo ++ rest) (seen.insert i)
 
-def functionBody (types : List Ty) : Read Program := do
+def functionBody (types : List Ty) (strings : List (List Nat)) (target : List Nat) : Read Program := do
   expect 178
   expect 1
   let nr ← uint 256
@@ -338,7 +344,9 @@ def functionBody (types : List Ty) : Read Program := do
   let layout : Layout := ⟨types,regs,slots,result,os.length⟩
   guard ((← uint) = os.length)
   let blocks ← os.zipIdx.mapM fun (o,i) => block layout i o
-  zeros 7 -- arena, fails, wired, needs, caps, muts, export
+  zeros 6 -- arena, fails, wired, needs, caps, muts
+  let exported ← opt text
+  guard (strings = (exported.toList ++ [target]).eraseDups)
   expect 255
   zeros 2
   expect 1 -- BirFrames
@@ -358,8 +366,7 @@ def envelope : Read Program := do
   let target ← text
   expect 1 -- Report
   zeros 5 -- capacity, bounds, entry, arena, process
-  expect 1
-  guard ((← text) = target)
+  let strings ← vec 2 text -- optional export name, then the platform
   expect 1
   expect 0 -- sole Callee symbol
   let _ ← many 4 (uint 0xffffffffffffffff)
@@ -371,7 +378,7 @@ def envelope : Read Program := do
   expect 1
   let len ← uint 65536
   let bytes ← get
-  let some (p,[]) := (functionBody types).run (bytes.take len) | failure
+  let some (p,[]) := (functionBody types strings target).run (bytes.take len) | failure
   set (bytes.drop len)
   expect 0 -- services
   expect 1

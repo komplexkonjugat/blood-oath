@@ -10,6 +10,8 @@ inductive Expr where
   | lit (n : Nat)
   | add (x y : Expr)
   | sub (x y : Expr)
+  | mul (x y : Expr)
+  | div (x : Expr) (pred : Nat) -- the constant divisor is pred+1
   | half (x : Expr)
   deriving Repr, DecidableEq
 
@@ -53,6 +55,8 @@ def Expr.eval (x : Nat → Nat) : Expr → Nat
   | .lit n => n
   | .add a b => a.eval x + b.eval x
   | .sub a b => a.eval x - b.eval x
+  | .mul a b => a.eval x * b.eval x
+  | .div a d => a.eval x / (d+1)
   | .half a => a.eval x / 2
 
 def Test.eval (x : Nat → Nat) : Test → Bool
@@ -90,18 +94,25 @@ def Tree.stop (o : Outcome) :=
 def calculate (t : Ty) (a b : Expr) : Bin → Option (Cell × Option Test)
   | .add => some (.num (.add a b),some (.fits t (.add a b)))
   | .sub => some (.num (.sub a b),some (.le b a))
+  | .mul => some (.num (.mul a b),some (.fits t (.mul a b)))
   | .div =>
-    if b = .lit 2 then some (.num (.half a),some (.lt (.lit 0) b)) else none
+    match b with
+    | .lit (d+1) =>
+      let q := if t ≠ .i64 ∧ d = 1 then Expr.half a else .div a d
+      some (.num q,some (.lt (.lit 0) b))
+    | _ => none
   | .eq => some (.bit (.eq a b),none)
   | .lt => some (.bit (.lt a b),none)
   | .le => some (.bit (.le a b),none)
+  | .gt => some (.bit (.lt b a),none)
+  | .ge => some (.bit (.le b a),none)
 
 -- Keep sharing in an untrusted register graph from producing an
 -- exponentially large expression on export. Check before every extension.
 def Expr.depth : Expr → Nat
   | .input _ | .lit _ => 0
-  | .half a => a.depth+1
-  | .add a b | .sub a b => max a.depth b.depth+1
+  | .half a | .div a _ => a.depth+1
+  | .add a b | .sub a b | .mul a b => max a.depth b.depth+1
 
 def constant (t : Ty) (v : Nat) : Option Cell :=
   if t = .bool then

@@ -13,11 +13,11 @@ def remainingContract : Contract :=
   ⟨"oath_input:demo.remaining".toList.map Char.toNat, .u8,
    .le sum (.lit 60), some (.fits .u16 sum),
    .predicate (.both (.both (.fits .u16 part) (.fits .u16 total)) (.eq total (.lit 60))),
-   (0,0)⟩
+    (0,0),false⟩
 
 def midpointContract : Contract :=
   ⟨"example:example.midpoint_u32".toList.map Char.toNat, .u32,
-    .lt (.input 0) (.input 1), none, .mean, (0,1)⟩
+    .lt (.input 0) (.input 1), none, .mean, (0,1),false⟩
 
 def million := [false,false,false,false,false,false,true,false,false,true,
                 false,false,false,false,true,false,true,true,true,true]

@@ -15,7 +15,8 @@ inductive Post where
 def Expr.inScope (arity : Nat) : Expr → Bool
   | .input i => i < arity
   | .lit n => n ≤ 64
-  | .add a b | .sub a b => a.inScope arity && b.inScope arity
+  | .add a b | .sub a b | .mul a b => a.inScope arity && b.inScope arity
+  | .div a d => a.inScope arity && d < 64
   | .half a => a.inScope arity
 
 def Test.inScope (arity : Nat) : Test → Bool
@@ -76,11 +77,12 @@ structure Contract where
   defined : Option Test
   post : Post
   witness : Nat × Nat
+  compact : Bool := false
 
 namespace Contract
 variable (c : Contract)
 
-def enc := Encoding.unsigned c.word.width
+def enc := if c.compact then Encoding.compact c.word.width else Encoding.unsigned c.word.width
 def validInput (a b : Nat) := a < 2^c.word.width ∧ b < 2^c.word.width
 def domainAt (a b : Nat) := c.domain.eval (inputs a b)
 def postAt (a b n : Nat) := c.post.satisfied (inputs a b) n
@@ -111,7 +113,8 @@ def live (t : Tree) :=
 
 def validate (bytes : List Nat) (m : Module) :=
   (link .contract bytes).any fun l =>
-    c.inScope && decide (c.shape l.program ∧ c.validInput c.witness.1 c.witness.2) &&
+    c.inScope && decide (c.shape l.program ∧ c.validInput c.witness.1 c.witness.2 ∧
+      (c.compact = true → definitionAt m 127 = some productBody)) &&
       matchesRoots m (c.entry l.tree) (c.live l.tree)
 
 def Returns (p : Program) (a b : Nat) :=
@@ -126,8 +129,6 @@ structure Adequate (c : Contract) (p : Program) : Prop where
   point : ∀ a b, c.validInput a b → c.Point p a b
   admitted : c.validInput c.witness.1 c.witness.2 ∧
     c.domainAt c.witness.1 c.witness.2 = true ∧ c.Returns p c.witness.1 c.witness.2
-
-private theorem supported : c.enc.supported D := by intro h; contradiction
 
 private theorem instance_goal (L : Library D) (h : Has D f (c.entry t))
     (bounds : c.validInput a b) :
@@ -146,17 +147,18 @@ private theorem instance_goal (L : Library D) (h : Has D f (c.entry t))
   simp only [goal,sub,Test.sub_code,Post.sub_code,Tree.sub_code,arguments_sub,push] at root
   exact ⟨_,root⟩
 
-theorem sound (L : Library D) (shape : c.shape p) (bounds : c.validInput c.witness.1 c.witness.2)
+theorem sound (L : Library D) (support : c.enc.supported D)
+    (shape : c.shape p) (bounds : c.validInput c.witness.1 c.witness.2)
     (recovers : reconstruct p .contract = some t)
     (general : Has D f (c.entry t)) (witness : Has D g (c.live t)) : c.Adequate p := by
   have point (a b : Nat) (valid : c.validInput a b) : c.Point p a b := by
     obtain ⟨_,goalProof⟩ := c.instance_goal L general valid
     have args := arguments_denote D a b
-    obtain ⟨normal,denied,post⟩ := L.correct goalProof (L.test c.supported args c.domain)
-      (L.tree c.supported args (Tree.check c.defined t))
+    obtain ⟨normal,denied,post⟩ := L.correct goalProof (L.test support args c.domain)
+      (L.tree support args (Tree.check c.defined t))
     have ret (d : c.domainAt a b = true) : c.Returns p a b := by
       obtain ⟨_,result⟩ := post d
-      exact ⟨_,normal_execution recovers (normal.trans d),c.post.sound L c.supported args result⟩
+      exact ⟨_,normal_execution recovers (normal.trans d),c.post.sound L support args result⟩
     refine ⟨ret,fun d => denied_execution recovers (denied.trans ?_),fun bad => ?_⟩
     · change (!c.domainAt a b) = true
       rw [d]; rfl
@@ -167,8 +169,8 @@ theorem sound (L : Library D) (shape : c.shape p) (bounds : c.validInput c.witne
         have eq := fin.2.2 _ bad.1
         contradiction
   have args := arguments_denote D c.witness.1 c.witness.2
-  have liveProof := L.admitted witness (L.test c.supported args c.domain)
-    (L.tree c.supported args (Tree.check c.defined t))
+  have liveProof := L.admitted witness (L.test support args c.domain)
+    (L.tree support args (Tree.check c.defined t))
   exact ⟨shape,point,bounds,liveProof.1,(point _ _ bounds).1 liveProof.1⟩
 
 /-- From literal BIR bytes, the checked OCS/OCP tables, and an independent
@@ -179,9 +181,14 @@ theorem checkModule_adequate (ok : checkModule fuel m ps = true)
   obtain ⟨_,E,h⟩ := checkModule_sound _ _ _ ok
   obtain ⟨p,t,a,r,good⟩ := linked accept
   obtain ⟨head,roots⟩ := Bool.and_eq_true_iff.mp good
-  obtain ⟨shape,valid⟩ := of_decide_eq_true (Bool.and_eq_true_iff.mp head).2
+  obtain ⟨shape,valid,mul⟩ := of_decide_eq_true (Bool.and_eq_true_iff.mp head).2
   obtain ⟨l,entryProof,liveProof⟩ := checked_roots h roots
-  exact ⟨p,a,c.sound l shape valid r entryProof liveProof⟩
+  have support : c.enc.supported (interpretation E) := by
+    unfold enc
+    split
+    · exact ⟨by nofun,checked_def h (mul ‹_›)⟩
+    · exact ⟨by nofun,.refl⟩
+  exact ⟨p,a,c.sound l support shape valid r entryProof liveProof⟩
 
 /-- If the machine denies the selected admission witness, even a freshly
     checked module with new subject labels cannot validate this envelope. -/

@@ -15,6 +15,9 @@ theorem numeral_closed (n : Nat) : Closed (numeral n) := by
   | zero => rfl
   | succ n ih => simp only [numeral,sub,ih]
 
+theorem sub_numeral (n : Nat) (σ : Nat → Term) : sub σ (numeral n) = numeral n :=
+  numeral_closed n σ
+
 theorem numeral_has (D : Defs) (n : Nat) : Has D (numeral n) N := by
   induction n with
   | zero => exact .ofNat (.zero (.refl _))

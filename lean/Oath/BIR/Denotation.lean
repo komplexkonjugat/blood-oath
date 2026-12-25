@@ -9,56 +9,64 @@ open Term
 
 inductive Encoding where
   | unsigned (narrow : Nat)
+  | compact (narrow : Nat)
   | signed
   deriving DecidableEq
 
 def signedBound := lam N (lessEq ♯0 (glob 45 ⋆ numeral 63))
 
-def Encoding.supported (enc : Encoding) (D : Defs) :=
-  enc = .signed → Red D (glob 194) signedBound
+-- The original unsigned library predates the product slot. Never
+-- interpret an unpinned global as multiplication in that environment.
+def Encoding.product : Encoding → Term
+  | .unsigned _ => productBody
+  | _ => glob 127
+
+structure Encoding.supported (enc : Encoding) (D : Defs) : Prop where
+  bound : enc = .signed → Red D (glob 194) signedBound
+  mul : Red D enc.product productBody
 
 def Encoding.width (enc : Encoding) (n : Nat) : Term :=
   match enc with
-  | .unsigned w => if n = w+w then plus (numeral w) (numeral w) else numeral n
+  | .unsigned w | .compact w => if n = w+w then plus (numeral w) (numeral w) else numeral n
   | .signed => numeral n
 
 def Encoding.bound (enc : Encoding) (ty : Ty) (a : Term) :=
   if enc = .signed ∧ ty = .i64 then glob 194 ⋆ a
   else lessEq a (glob 45 ⋆ enc.width ty.bits)
 
-def Expr.code (ρ : Nat → Term) : Expr → Term
+def Expr.code (enc : Encoding) (ρ : Nat → Term) : Expr → Term
   | .input i => ρ i
   | .lit n => numeral n
-  | .add a b => plus (a.code ρ) (b.code ρ)
-  | .sub a b => glob 62 ⋆ a.code ρ ⋆ b.code ρ
-  | .half a => glob 52 ⋆ a.code ρ
+  | .add a b => plus (a.code enc ρ) (b.code enc ρ)
+  | .sub a b => glob 62 ⋆ a.code enc ρ ⋆ b.code enc ρ
+  | .mul a b => enc.product ⋆ a.code enc ρ ⋆ b.code enc ρ
+  | .half a => glob 52 ⋆ a.code enc ρ
+  | .div a d => glob 78 ⋆ a.code enc ρ ⋆ numeral (d+1)
 
 def Test.code (enc : Encoding) (ρ : Nat → Term) : Test → Term
   | .lit b => boolean b
-  | .eq a b => glob 37 ⋆ a.code ρ ⋆ b.code ρ
-  | .le a b => lessEq (a.code ρ) (b.code ρ)
-  | .lt a b => below (a.code ρ) (b.code ρ)
-  | .fits t a => enc.bound t (a.code ρ)
+  | .eq a b => glob 37 ⋆ a.code enc ρ ⋆ b.code enc ρ
+  | .le a b => lessEq (a.code enc ρ) (b.code enc ρ)
+  | .lt a b => below (a.code enc ρ) (b.code enc ρ)
+  | .fits t a => enc.bound t (a.code enc ρ)
   | .both a b => glob 16 ⋆ a.code enc ρ ⋆ b.code enc ρ
 
 def Tree.code (enc : Encoding) (ρ : Nat → Term) : Tree → Term
-  | .returned a => glob 95 ⋆ a.code ρ
+  | .returned a => glob 95 ⋆ a.code enc ρ
   | .denied => glob 96
   | .fault => glob 97
   | .guard c t => glob 99 ⋆ c.code enc ρ ⋆ t.code enc ρ
   | .branch c t f => glob 98 ⋆ c.code enc ρ ⋆ t.code enc ρ ⋆ f.code enc ρ
 
-theorem sub_numeral (n : Nat) (σ : Nat → Term) : sub σ (numeral n) = numeral n :=
-  numeral_closed n σ
-
 theorem Expr.sub_code (e : Expr) :
-    Term.sub σ (e.code ρ) = e.code (fun i => Term.sub σ (ρ i)) := by
+    Term.sub σ (e.code enc ρ) = e.code enc (fun i => Term.sub σ (ρ i)) := by
+  have cl : Term.sub σ enc.product = enc.product := by cases enc <;> rfl
   induction e <;> simp only [code,plus,Term.sub,sub_numeral, *]
 
 theorem Encoding.sub_width (enc : Encoding) (n : Nat) : sub σ (enc.width n) = enc.width n := by
   cases enc with
   | signed => exact numeral_closed n σ
-  | unsigned w =>
+  | unsigned w | compact w =>
     simp only [width]
     split
     · simp only [plus,sub,sub_numeral]
@@ -99,7 +107,7 @@ include L
 theorem width (enc : Encoding) (n : Nat) : Denotes D (enc.width n) n := by
   cases enc with
   | signed => exact .refl _
-  | unsigned w =>
+  | unsigned w | compact w =>
     simp only [Encoding.width]
     split
     · subst n; exact L.add (.refl _) (.refl _)
@@ -111,27 +119,29 @@ theorem bound (e : enc.supported D) (a : Denotes D v n) (ty : Ty) :
   split
   · rename_i h
     obtain ⟨eq,rfl⟩ := h
-    refine (one (e eq) v).conv.trans ?_
+    refine (one (e.bound eq) v).conv.trans ?_
     exact L.fits a (bits := 63) (.refl _)
   · exact L.fits a (L.width enc ty.bits)
 
-theorem expr (h : ∀ i, Denotes D (ρ i) (x i)) (a : Expr) :
-    Denotes D (a.code ρ) (a.eval x) := by
+theorem expr (e : enc.supported D) (h : ∀ i, Denotes D (ρ i) (x i)) (a : Expr) :
+    Denotes D (a.code enc ρ) (a.eval x) := by
   induction a with
   | input i => exact h i
   | lit => exact .refl _
   | add _ _ p q => exact L.add p q
   | sub _ _ p q => exact L.sub p q
+  | mul _ _ p q => exact L.product e.mul p q
   | half _ p => exact L.half p
+  | div _ d p => exact L.quotient p (.refl _) (Nat.succ_pos d)
 
 theorem test (e : enc.supported D) (h : ∀ i, Denotes D (ρ i) (x i)) (c : Test) :
     Truth D (c.code enc ρ) (c.eval x) := by
   induction c with
   | lit => exact .refl _
-  | eq a b => exact L.same (L.expr h a) (L.expr h b)
-  | lt a b => exact L.lt (L.expr h a) (L.expr h b)
-  | le a b => exact L.le (L.expr h a) (L.expr h b)
-  | fits t a => exact L.bound e (L.expr h a) t
+  | eq a b => exact L.same (L.expr e h a) (L.expr e h b)
+  | lt a b => exact L.lt (L.expr e h a) (L.expr e h b)
+  | le a b => exact L.le (L.expr e h a) (L.expr e h b)
+  | fits t a => exact L.bound e (L.expr e h a) t
   | both _ _ p q => exact L.both p q
 
 theorem branch (h : Truth D c b) (t f : Term) :
@@ -141,7 +151,7 @@ theorem branch (h : Truth D c b) (t f : Term) :
 theorem tree (e : enc.supported D) (h : ∀ i, Denotes D (ρ i) (x i)) (t : Tree) :
     Conv D (t.code enc ρ) (t.eval x).pack := by
   induction t with
-  | returned a => exact (Conv.arg _ (L.expr h a)).trans (one (L .returned) _).conv
+  | returned a => exact (Conv.arg _ (L.expr e h a)).trans (one (L .returned) _).conv
   | denied => exact (L .denied).conv
   | fault => exact (L .fault).conv
   | guard c t ih =>

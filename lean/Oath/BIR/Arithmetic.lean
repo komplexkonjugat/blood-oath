@@ -148,6 +148,65 @@ theorem half (a : Denotes D x n) : Denotes D (glob 52 ⋆ x) (n/2) := by
   have pair := (Conv.arg (glob 50) a).trans ((one (L .halves) _).conv.trans (halves n))
   exact (one (L .half) x).conv.trans ((Conv.arg _ pair).trans (.root .snd))
 
+theorem product (pin : Red D op productBody) (a : Denotes D x m) (b : Denotes D y n) :
+    Denotes D (op ⋆ x ⋆ y) (m*n) := by
+  refine ((Conv.arg _ a).app b).trans ((two pin (numeral m) (numeral n)).conv.trans ?_)
+  let step := lam N (lam N (plus (shift 1 (shift 1 (numeral n))) ♯0))
+  change Denotes D (inductionN N Z step (numeral m)) (m*n)
+  have cl : shift 1 (shift 1 (numeral n)) = numeral n := by
+    unfold shift
+    rw [(numeral_closed n).rename,(numeral_closed n).rename]
+  clear a
+  induction m with
+  | zero => rw [Nat.zero_mul]; exact .root .nz
+  | succ m ih =>
+    rw [Nat.succ_mul,Nat.add_comm (m*n) n]
+    let tail := inductionN N Z step (numeral m)
+    have e : Conv D (step ⋆ numeral m ⋆ tail) (plus (numeral n) tail) := by
+      refine (two (Red.refl (a := step)) _ _).conv.trans ?_
+      simp only [plus,cl,Term.sub,sub_numeral]
+      exact .refl _
+    exact (Conv.root .ns).trans (e.trans (L.add (.refl _) ih))
+
+-- Interpret the transparent pair recursion, including its reset on the
+-- last digit. No concrete dividend needs to be expanded by a validator.
+private theorem division (d : Nat) (nz : 0 < d) (n : Nat) :
+    Conv D (foldN (andT N N) (mkPair N N Z Z) (divideStep (numeral d)) n)
+      (mkPair N N (numeral (n/d)) (numeral (n%d))) := by
+  induction n with
+  | zero => rw [Nat.zero_div,Nat.zero_mod]; exact .root .nz
+  | succ n ih =>
+    let step := divideStep (numeral d)
+    let prev := foldN (andT N N) (mkPair N N Z Z) step n
+    have q : Denotes D (proj .first N N prev) (n/d) :=
+      (Conv.arg _ ih).trans (.root .fst)
+    have r : Denotes D (proj .second N N prev) (n%d) :=
+      (Conv.arg _ ih).trans (.root .snd)
+    have e : Conv D (step ⋆ numeral n ⋆ prev) (glob 76 ⋆ numeral d ⋆ prev) := by
+      refine (two (Red.refl (a := step)) _ _).conv.trans ?_
+      simp only [Term.sub,shift,(numeral_closed d).rename,sub_numeral]
+      exact .refl _
+    refine (unfold_succ _ _ step n).conv.trans (e.trans ((two (L .advance) _ _).conv.trans ?_))
+    have c := L.lt (m := n%d+1) (.arg S r) (y := numeral d) (n := d) (.refl _)
+    refine (L.choose (andT N N) c _ _).trans ?_
+    have dec := Nat.mod_add_div n d
+    by_cases small : n%d+1 < d
+    · have h : (n+1)/d = n/d ∧ (n+1)%d = n%d+1 :=
+        (Nat.div_mod_unique nz).mpr ⟨by omega,small⟩
+      rw [ite_eq_left (decide_eq_true small),h.1,h.2]
+      exact (Conv.arg _ q).app (.arg S r)
+    · have bound := Nat.mod_lt n nz
+      have h : (n+1)/d = n/d+1 ∧ (n+1)%d = 0 :=
+        (Nat.div_mod_unique nz).mpr ⟨by rw [Nat.mul_succ]; omega,nz⟩
+      rw [ite_eq_right (mt of_decide_eq_true small),h.1,h.2]
+      exact (Conv.arg _ (.arg S q)).fn _
+
+theorem quotient (a : Denotes D x n) (b : Denotes D y d) (nz : 0 < d) :
+    Denotes D (glob 78 ⋆ x ⋆ y) (n/d) := by
+  have pair := ((Conv.arg (glob 77) a).app b).trans
+    ((two (L .divmod) (numeral n) (numeral d)).conv.trans (L.division d nz n))
+  exact (two (L .quotient) x y).conv.trans ((Conv.arg _ pair).trans (.root .fst))
+
 theorem fits (a : Denotes D x n) (w : Denotes D width bits) :
     Truth D (lessEq x (glob 45 ⋆ width)) (decide (n < 2 ^ bits)) := by
   have e : (n ≤ 2 ^ bits - 1) = (n < 2 ^ bits) := by

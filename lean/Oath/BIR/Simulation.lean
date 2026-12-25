@@ -44,8 +44,8 @@ theorem calculate_sound (h : calculate t a b op = some (v,c))
     if (c.map (Test.eval x)).getD true then m = k (v.eval x)
     else ∃ o, m = .stop o ∧ o ≠ .stuck ∧ o.observe = .fault := by
   cases op with
-  | eq | lt | le => cases h; rfl
-  | add | sub =>
+  | eq | lt | le | gt | ge => cases h; rfl
+  | add | sub | mul =>
     cases h
     simp only [Option.map_some,Option.getD_some,Test.eval,
       arithmetic,Cell.eval,Expr.eval]
@@ -57,10 +57,15 @@ theorem calculate_sound (h : calculate t a b op = some (v,c))
       · exact ⟨.trap .overflow site,rfl,by nofun,rfl⟩
       · exact ⟨.proofGap site,rfl,by nofun,rfl⟩
   | div =>
-    rw [calculate] at h
-    split at h
-    · subst b; cases h; rfl
-    · contradiction
+    cases b <;> try contradiction
+    rename_i d
+    cases d with
+    | zero => contradiction
+    | succ d =>
+      simp only [calculate] at h
+      split at h
+      · rename_i e; cases h; rw [e.2]; rfl
+      · cases h; rfl
 
 def Simulates (δ : Frame Nat → Move) (s : Frame Nat) (r : Result) :=
   ∃ o, Finishes δ s o ∧ o ≠ .stuck ∧ o.observe = r
