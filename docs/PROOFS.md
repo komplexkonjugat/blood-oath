@@ -13,7 +13,8 @@ Each command checks a complete ordered collection of definitions and theorems.
 Proofs concern the pure functions defined in these files. The mathematical
 checker makes no claim about a similarly named Blood function or its compiled
 code. The [linked verifier](BRIDGE.md) derives statements from Blood code
-and uses the same calculus and OCS/OCP evidence format.
+and uses the same calculus and OCS/OCP evidence format. You can also
+[attach derivations](#attaching-a-proof-to-a-blood-function) to those statements.
 
 ## A first theorem
 
@@ -128,6 +129,102 @@ Each import closure has limits of 32 files, 256 KiB of UTF-8 input and
 Line and column numbers start at one; columns and zero-based offsets count
 bytes. The [module limits](../kernel/RULES.md#ordered-modules) apply to
 all imported declarations together.
+
+## Attaching a proof to a Blood function
+
+For a named function, `--dump-obligations` prints the statements before
+proof search. The output is a `.proof` template with a `?` for each body.
+Exit 0 here means the complete template was printed. To see the goals
+after a successful check, use `--dump` on `prove` or `replay`.
+
+For example, save this as `build/id.blood`:
+
+```rust
+fn id(x: u8) -> u8 ensures { r => r == x } { x }
+```
+
+Run `blood-oath prove build/id.blood id --dump-obligations > build/id.proof`.
+In the `entry_` body, replace `?` with:
+
+```text
+let P = fn(v: Nat) => Holds(same(v,x));
+let eq = same_refl(x);
+take_yes(True,P,same(x,x),returned(x),fault,eq,done(True,P,x,refl,eq))
+```
+
+`eq` establishes both the BIR branch condition and the written promise at
+the returned `x`. In the `live_` body, use `pair(refl,refl)`: at zero the
+domain and the normal-return test both reduce to `True`. Check the result
+with `blood-oath prove build/id.blood id --proof build/id.proof --budget 0`.
+
+### A compound precondition
+
+```sh
+blood-oath prove examples/remaining.blood demo.remaining --dump-obligations
+```
+
+The [Blood source](../examples/remaining.blood) subtracts two bytes from
+60. The `entry_` theorem covers all pairs satisfying their width bounds.
+On the `x + y ≤ 60` branch, show `x ≤ 60` and `y ≤ 60 - x`, then restore
+both subtractions to prove `(result + x) + y = 60`. The other branch must
+exclude the pair safely. The `live_` theorem uses the entry proof at
+`(0,0)`. The [restricted version](../examples/restricted.blood) requires
+`x ≥ 5` first; its witness is `(5,0)`.
+
+For a new function, save the template, replace each `?` with a derivation
+and pass the file to `--proof`. The two worked derivations
+([original](../examples/remaining.proof), [restricted](../examples/restricted.proof))
+already contain the bodies. Their `entry_KEY` and `live_KEY` placeholders
+stand for the two subject-specific names. Run this from the repository
+root to copy the names from your build and check both proofs:
+
+```sh
+(
+  set -eu
+  for stem in remaining restricted; do
+    target=demo.remaining
+    if [ "$stem" = restricted ]; then target=restricted.remaining; fi
+    src=examples/$stem.blood
+    out=build/$stem
+    blood-oath prove "$src" "$target" --dump-obligations > "$out.goals"
+    entry=$(sed -n 's/^theorem \(entry_[0-9a-f]*\).*/\1/p' "$out.goals")
+    live=$(sed -n 's/^theorem \(live_[0-9a-f]*\).*/\1/p' "$out.goals")
+    sed "s/entry_KEY/$entry/g; s/live_KEY/$live/g" "examples/$stem.proof" > "$out.proof"
+    blood-oath prove "$src" "$target" --proof "$out.proof" --budget 0 \
+      --out "$out.ocp" --cache build/cache
+    blood-oath replay "$src" "$target" "$out.ocp"
+    blood-oath prove "$src" "$target" --cache build/cache --budget 0
+  done
+)
+```
+
+`--proof` takes one UTF-8 `.proof` file for one named `prove` target. It
+bypasses cache reads and automatic proof and counterexample search. A missing,
+unfinished or mismatched proof gives `UNKNOWN`. Only successful replay
+can populate the cache. `--proof` with `replay`, a marked batch or
+`--dump-obligations` is a usage error (exit 2).
+
+The [attachment elaborator](../proof/module.blood) starts with the
+[pinned library](BRIDGE.md#what-replay-establishes) and any generated
+definitions. Standalone `proof check` lacks this environment. A scan
+template shows `visit` in a comment and asks for `progress`. A published
+midpoint template asks for `all_widths`.
+
+Keep every theorem in order with the exact name and statement. Binder
+names can change. Matching compares de Bruijn syntax after sharing identical
+subterms, without unfolding definitions. Use local `let` bindings for helper
+proofs and explicit calls such as `add(x,y)`. Imports, infix declarations,
+extra globals and holes are refused. The usual [source limits](#files-and-names)
+apply. The printer checks that the template signatures round-trip and
+refuses goals that cannot be printed in full.
+
+Only the proof tables are taken from the attachment. The consumer builds
+the entire `.ocs` and checks every proof in the `.ocp` from scratch, then
+confirms the witness in Blood's evaluator. Keep the two files together for
+source replay. The `entry_` and `live_` labels each bind half the subject
+digest, which covers the compiler image. Regenerate the template after
+rebuilding or changing the program and review any statement changes before
+reusing a derivation.
 
 ## Checking separate evidence
 

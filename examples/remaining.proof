@@ -1,0 +1,87 @@
+// Replace entry_KEY and live_KEY with the two labels from
+// `prove examples/remaining.blood demo.remaining --dump-obligations`.
+theorem entry_KEY(x: Nat, y: Nat, fits_x: Fits(8,x), fits_y: Fits(8,y)) ->
+  Correct(le(add(x,y),60),fn (r: Nat) =>
+    Holds(both(both(le(add(r,x),capacity(add(8,8))),le(add(add(r,x),y),capacity(add(8,8)))),
+               same(add(add(r,x),y),60))),
+    guard(le(add(x,y),capacity(add(8,8))),
+      guard(le(add(x,y),capacity(add(8,8))),
+        branch(le(add(x,y),60),
+          guard(le(x,60),
+            guard(le(y,sub(60,x)),
+              guard(le(add(sub(sub(60,x),y),x),capacity(add(8,8))),
+                guard(le(add(add(sub(sub(60,x),y),x),y),capacity(add(8,8))),
+                  branch(same(add(add(sub(sub(60,x),y),x),y),60),
+                    returned(sub(sub(60,x),y)),
+                    fault))))),
+          denied)))) {
+    // Work symbolically in the limit; the last application supplies 60.
+    (fn(k: Nat, fits_k: Fits(add(8,8),k)) =>
+        let cap = capacity(add(8,8));
+        let d = le(add(x,y),k);
+        let P = fn(v: Nat) => Holds(both(
+            both(le(add(v,x),cap),le(add(add(v,x),y),cap)),
+            same(add(add(v,x),y),k)));
+        let wide = le(add(x,y),cap);
+        let hw = double_sum(8,x,y,refl,fits_x,fits_y);
+        let rest = sub(k,x);
+        let r = sub(rest,y);
+        let part = add(r,x);
+        let total = add(part,y);
+        let exact = same(total,k);
+        let check = branch(exact,returned(r),fault);
+        let last = guard(le(total,cap),check);
+        let sums = guard(le(part,cap),last);
+        let second = guard(le(y,rest),sums);
+        let body = guard(le(x,k),second);
+        let run = branch(d,body,denied);
+        // The source precondition and the linked addition both need hw.
+        safe_guard(d,P,wide,guard(wide,run),hw,
+        safe_guard(d,P,wide,run,hw,
+        decide_path(d,P,d,body,denied,
+            fn(h) =>
+                // x+y <= k gives x <= k and y <= k-x by cancellation.
+                let hx = le_trans(x,add(x,y),k,le_add(x,y),h);
+                let back = restore(x,k,hx);
+                let hy = add_cancel(x,y,rest,rw(back,h));
+                // Rearrange (r+x)+y into x+(y+r) and undo both subtractions.
+                let eq = trans(add_assoc(r,x,y),add_comm(r,add(x,y)),
+                    add_assoc(x,y,r),cong(add(x),restore(y,rest,hy)),back);
+                let success = eq_same(total,k,eq);
+                let ht: Le(total,cap) = rw(eq,fits_k);
+                let hp = le_trans(part,total,cap,le_add(part,y),ht);
+                let bounds = both_intro(le(part,cap),le(total,cap),hp,ht);
+                safe_guard(d,P,le(x,k),second,hx,
+                safe_guard(d,P,le(y,rest),sums,hy,
+                safe_guard(d,P,le(part,cap),last,hp,
+                safe_guard(d,P,le(total,cap),check,ht,
+                take_yes(d,P,exact,returned(r),fault,success,
+                done(d,P,r,h,both_intro(both(le(part,cap),le(total,cap)),exact,bounds,success))))))),
+            fn(h) => rejected(d,P,h)))))
+    (60,wider(6,add(8,8),60,refl,refl))
+}
+
+theorem live_KEY ->
+  Admitted(le(add(0,0),60),
+    guard(le(add(0,0),capacity(add(8,8))),
+      guard(le(add(0,0),capacity(add(8,8))),
+        branch(le(add(0,0),60),
+          guard(le(0,60),
+            guard(le(0,sub(60,0)),
+              guard(le(add(sub(sub(60,0),0),0),capacity(add(8,8))),
+                guard(le(add(add(sub(sub(60,0),0),0),0),capacity(add(8,8))),
+                  branch(same(add(add(sub(sub(60,0),0),0),0),60),
+                    returned(sub(sub(60,0),0)),
+                    fault))))),
+          denied)))) {
+    let d = le(add(0,0),60);
+    let cap = capacity(add(8,8));
+    let r = sub(sub(60,0),0);
+    let total = add(add(r,0),0);
+    let wide = le(add(0,0),cap);
+    let run = guard(wide,guard(wide,branch(d,
+        guard(le(0,60),guard(le(0,sub(60,0)),
+        guard(le(add(r,0),cap),guard(le(total,cap),
+        branch(same(total,60),returned(r),fault))))),denied)));
+    live(d,run,fst(entry_KEY(0,0,zero_fits(8),zero_fits(8))),refl)
+}

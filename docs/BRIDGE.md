@@ -2,7 +2,7 @@
 
 What would go wrong if `example.midpoint_u32` returned `lo` instead of
 the average? It would still return an index inside every nonempty range.
-Checking only that weaker promise would miss the bug. Blood Oath 0.2.3
+Checking only that weaker promise would miss the bug. Blood Oath
 checks the actual contract branches **and** an independent specification
 of the returned value and input domain for each published midpoint.
 
@@ -40,10 +40,11 @@ with the published dumps for the three archived pairs. The
    and recover the source item and ordered contract sites of every linked
    function.
 2. **Rebuild the question.** Symbolically [execute](../oath/trace.blood) the
-   decoded program, choose the [consumer policy](../oath/policy.blood) and
+   decoded program, select the [consumer policy](../oath/policy.blood),
+   [translate ordinary entry clauses](../oath/contract.blood) and
    [construct the statements](../oath/bridge.blood). The `oath.subject.v2`
    binding covers the Oath and Blood versions, Blood revision, compiler
-   image, model `oath-bir-v2`, checker, both library pins, standard store,
+   image, model `oath-bir-v3`, checker, both library pins, standard store,
    empty axiom list, selected target, linked definition identities and text,
    and digest of the linked envelope. The goal includes the instructions'
    actual operands, branch conditions, failure edges and returned value.
@@ -56,11 +57,13 @@ with the published dumps for the three archived pairs. The
    in order. Even a further *true* declaration changes the expected OCS.
 4. **Check a concrete return.** Replay the exact admission witness in
    the symbolic model and Blood's evaluator. Check the returned type and
-   value. Only then report `PROVED` and the domain counts.
+   value. Only then report `PROVED` and any available domain counts.
 
-Fresh proofs, named and marked cache hits and explicit source replay all
-use these steps. `--budget 0` can disable new search while retaining the
-entire replay check. The installed library proofs are candidates used
+Automatic proofs, [attached derivations](PROOFS.md#attaching-a-proof-to-a-blood-function),
+named and marked cache hits and explicit source replay all use these steps.
+`--budget 0` disables new proof search while retaining the entire replay
+check. Changes to the model or compiler image require fresh linked evidence.
+The installed library proofs are candidates used
 during generation; the verifier can replay without them. The 32-bit
 [decision diagram library](../prover/README.md) is outside the verifier's
 dependency graph. Neither a diagram verdict nor a legacy `OATH1` file
@@ -97,7 +100,7 @@ reads fail. Positive translation limits unsigned literals to 64; diagnostic
 evaluation can still find traps involving larger literals.
 
 Blood 0.0.22 permits [integer truncation in runtime contracts](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/check/contracts/requires.blood#L125-L135).
-The [translator](../oath/trace.blood#L216-L225) accepts only casts that
+The [translator](../oath/trace.blood#L214-L223) accepts only casts that
 extend an unsigned integer to a strictly wider unsigned type. A
 [regression test](../oath/bridge_tests.blood) links `u16` to `u8`
 conversions in both `requires` and `ensures` and checks that generation
@@ -117,8 +120,11 @@ branch the failure block must be empty before its trap, the kind and span
 must match the next source clause, and the condition's last definition in
 the branching block must carry the same origin. On a success edge the
 clause count advances. A return must have passed every clause. This handles
-split promises and short-circuit conditions. These checks still rely on
-Blood to lower the source expressions faithfully.
+split promises and short-circuit conditions. The verifier also reconstructs
+ordinary entry predicates from the source. [Mutation tests](../oath/contract_tests.blood)
+change a comparison, the returned register or an overflow check without
+moving the contract traps. The execution changes while the written
+predicate stays fixed.
 
 The [arithmetic library](../math/unsigned.proof) represents a word by
 `n : Nat` with `Fits(w,n)`, meaning `n ≤ capacity(w)`. The
@@ -149,7 +155,7 @@ The [execution library](../math/run.proof) distinguishes `returned(n)`,
 `denied` and `fault`. Only a failed **entry** precondition can produce
 `denied`. A trap evaluating that precondition, a failed callee requirement,
 a failed promise or a false arithmetic guard produces `fault`. In the
-following equations, `d` is the proposed domain predicate, `P` the result
+following equations, `d` is the required domain predicate, `P` the result
 specification and `t` the run derived from the program:
 
 ```text
@@ -160,11 +166,62 @@ Admitted(d,t)  = (d = True) ∧ (normal(t) = True)
 
 `fault` satisfies neither possible classification in `Total`. An
 `Admitted` theorem on a specific assignment prevents an empty domain.
-Ordinary functions use `AnyValue` in addition to the promises checked
-by their execution. Candidate domains include all inputs, a Boolean
-flag, a positive or bounded word, and ordered or adjacent pairs. Only
-conditions seen during entry preconditions guide this inference.
-The candidate must be proved equivalent to the whole execution.
+
+### Written clauses
+
+For an ordinary entry the consumer parses the linked source item and
+checks the ordered clause spans again. Its [translator](../oath/contract.blood)
+builds two terms for each expression: a value and a Boolean saying that
+evaluation is defined. The linked signature supplies the parameter and
+result widths. The execution term comes separately from the BIR operands,
+checks and control flow.
+
+- Use scalar parameters, an unshadowed result binder, `()`, `true`, `false`
+  and unsigned decimal literals up to 64. A bare decimal needs an operand
+  that determines its width. Suffixes `u8`, `u16`, `u32` and `u64` are
+  supported.
+- Use `!`, `&&`, `||`, equality, inequality, unsigned order, `+`, `-`,
+  `/`, `%` and strictly widening `.to_u16()`, `.to_u32()` or `.to_u64()`.
+  Arithmetic inside a contract stays checked under `@overflow(wrap)`.
+  Calls to other functions, conditionals, statements, narrowing and
+  ambiguous widths cannot supply a positive entry specification.
+- Clauses of each kind are joined in source order like `&&`. For `a && b`
+  the value is `both(a,b)` and the right guard is required only when `a`
+  holds. For `a || b` the value is `Choose(Bool,a,True,b)` and the right
+  guard is required only when `a` fails. Both require the left guard.
+  For instance `x == 0 || 1 / x <= 1` is defined at zero. Reversing the
+  operands reaches division by zero.
+- `d` is the value of all `requires` clauses (default `True`). Their
+  definedness guards the **whole** execution: undefined arithmetic cannot
+  justify an exclusion. For `ensures`, `P` requires both definedness and
+  truth at a fresh `r : Nat`. A Boolean is decoded as `0 < r`; unit is
+  represented by zero. Only an entry without promises can use `AnyValue`.
+
+The [two `remaining` examples](PROOFS.md#attaching-a-proof-to-a-blood-function)
+illustrate why guards can appear twice. The sum `x + y` must fit in `u16`
+in the written domain and again in the BIR evaluation of the precondition.
+One derivation can discharge both occurrences.
+
+### Admission and counts
+
+The [count recognizer](../oath/policy.blood) compares the **entire**
+translated domain with a few forms: all inputs, a flag or its negation,
+a positive word, a word below a literal, or an ordered or adjacent pair
+of equal-width words. These retain exact counts and fixed witnesses.
+`x > 0 && x < 10` does not match the positive-word form. For a general
+predicate the report still gives the total input count, and JSON uses
+`"unavailable"` for both `proof.admitted` and `proof.excluded`.
+`Correct` still partitions every input and `Admitted` still requires a
+specific normal return.
+
+For general domains the consumer [probes](../oath/observe.blood) zero,
+unit vectors, small values, literal neighbors, representable corners and
+a bounded product of coordinates, in a fixed order. The first normal
+return determines the `live_` statement. This happens even with proof
+search disabled. A missing witness gives `UNKNOWN`: for example, `x > 64`
+admits some bytes, but every witness exceeds the current numeral limit.
+
+### Published policies
 
 The two published midpoint targets require their declared widths, the
 ordered domain **and** `Mean`. These names set a minimum claim in the
@@ -268,7 +325,9 @@ and having strictly smaller measure. Each exit must establish `FirstHit`.
 `n + 1` visits suffice starting at zero, including the final exit. Running
 out of visits faults. `scan_total` instantiates this proof for the actual
 array. The all-false assignment witnesses a return of 8. This induction
-uses the existing core and its ordinary limits.
+uses the existing core and its ordinary limits. For other recognized scans
+the entry goal conjoins `FirstHit` with any written promises. The
+`progress` theorem remains mandatory.
 
 ## Failure and trust
 
@@ -281,7 +340,7 @@ clause separately. A gap, budget refusal, unsupported input or rejected
 proof alone gives `UNKNOWN`.
 
 The formal judgment concerns the reconstructed terms. Source lowering,
-identity and contract matching, BIR path coverage, the unsigned representation
+identity, contract parsing and translation, BIR path coverage, the unsigned representation
 and arithmetic rules, and the scan's preheader, immutable frame and index
 guards are trusted translation steps. See [validation and remaining
 assumptions](PROGRESS.md) and [measured costs](BENCHMARKS.md).

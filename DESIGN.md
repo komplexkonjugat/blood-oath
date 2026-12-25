@@ -1,11 +1,11 @@
 # Blood Oath design
 
-[Blood Oath](README.md) 0.2.3 checks both mathematical `.proof` specifications and contracts derived from linked Blood programs with `oath.core`. This document distinguishes the [current implementation](docs/PROGRESS.md) from the long-term design for dependent types in Blood programs and verified compilation.
+[Blood Oath](README.md) checks both mathematical `.proof` specifications and contracts derived from linked Blood programs with `oath.core`. This document distinguishes the [current implementation](docs/BRIDGE.md) from the long-term design for dependent types in Blood programs and verified compilation.
 
 | Commands | Consumer supplies | Current guarantee |
 |---|---|---|
 | `proof check`, `proof certify`, `proof replay` | Mathematical definitions and statements, from source or an exported specification on replay | `oath.core` checks every declaration of a pure dependent module. Universally quantified inputs have no machine-size bound. |
-| `prove`, `replay` | A Blood package, selected function and ordinary contracts | The consumer reconstructs an ordered module from linked BIR. `oath.core` checks every declaration. Blood's evaluator must also agree on a concrete normal return. |
+| `prove`, `replay` | A Blood package, selected function and ordinary contracts | The consumer reconstructs an ordered module from source clauses and linked BIR. `oath.core` checks every declaration. Blood's evaluator must also agree on a concrete normal return. |
 
 The [Lean project](lean/README.md) certifies the calculus and a separate checking algorithm. The source-to-BIR translation and compiled native code remain outside that proof.
 
@@ -46,6 +46,8 @@ Users should be able to rely on a proved contract even if the proof author made 
 - Each package must explicitly allow any axioms its dependencies require. The build must report the name, statement, and source of every allowed axiom. A single false axiom can invalidate every guarantee, including memory safety.
 
 The checker establishes the claim the program states. Whether that claim captures the intended behavior is a question for whoever relies on it.
+
+For a named function, `--dump-obligations` prints the complete theorem signatures. [Attached `.proof` files](docs/PROOFS.md#attaching-a-proof-to-a-blood-function) and automatic tactics can supply derivations for those slots. The consumer owns the definitions, domain, result predicate and concrete witness. [Exact counts](docs/BRIDGE.md#admission-and-counts) are optional.
 
 When an agent revises a function, the verification report should separate changes to the contract and its dependencies from edits to the implementation and proof. Where possible, show which previously permitted inputs the new contract excludes. For example, [narrowing the midpoint precondition](README.md#which-inputs-does-the-proof-cover) excludes 32,385 pairs, including `(200, 250)`. A valid proof now covers only the remaining 255 pairs.
 
@@ -268,7 +270,7 @@ Returning `lo` gives the exact midpoint only for the 255 intervals containing a 
 - [x] Reject a certificate for a different function body or a weaker contract, such as a range-only proof when the exact midpoint is required.
 - [x] Reject corrupted certificates and certificates missing a required proof.
 - [x] Reject proofs with holes and all attempts to introduce user axioms.
-- [x] Require a normal-return witness. For `lo < hi && hi <= lo` report [possible vacuity](oath/model_tests.blood#L80-L88) and return `Unknown`. Failure to find a witness alone cannot establish that the domain is empty.
+- [x] Require a normal-return witness. For `lo < hi && hi <= lo` report [possible vacuity](oath/model_tests.blood#L85-L88) and return `Unknown`. Failure to find a witness alone cannot establish that the domain is empty.
 - [x] Return `Unknown` for unsupported operations and exhausted proof budgets. Keep all required targets in the report.
 
 If future releases allow external axioms, a dependency using one must require

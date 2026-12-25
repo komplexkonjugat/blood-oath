@@ -1,0 +1,102 @@
+// Use the two labels from
+// `prove examples/restricted.blood restricted.remaining --dump-obligations`.
+theorem entry_KEY(x: Nat, y: Nat, fits_x: Fits(8,x), fits_y: Fits(8,y)) ->
+  Correct(both(le(5,x),le(add(x,y),60)),fn (r: Nat) =>
+    Holds(both(both(le(add(r,x),capacity(add(8,8))),le(add(add(r,x),y),capacity(add(8,8)))),
+               same(add(add(r,x),y),60))),
+    guard(Choose(Bool,le(5,x),le(add(x,y),capacity(add(8,8))),True),
+      branch(le(5,x),
+        guard(le(add(x,y),capacity(add(8,8))),
+          branch(le(add(x,y),60),
+            guard(le(x,60),
+              guard(le(y,sub(60,x)),
+                guard(le(add(sub(sub(60,x),y),x),capacity(add(8,8))),
+                  guard(le(add(add(sub(sub(60,x),y),x),y),capacity(add(8,8))),
+                    branch(same(add(add(sub(sub(60,x),y),x),y),60),
+                      returned(sub(sub(60,x),y)),
+                      fault))))),
+            denied)),
+        denied))) {
+    (fn(k: Nat, fits_k: Fits(add(8,8),k)) =>
+        let cap = capacity(add(8,8));
+        let low = le(5,x);
+        let upper = le(add(x,y),k);
+        let d = both(low,upper);
+        let P = fn(v: Nat) => Holds(both(
+            both(le(add(v,x),cap),le(add(add(v,x),y),cap)),
+            same(add(add(v,x),y),k)));
+        let wide = le(add(x,y),cap);
+        let hw = double_sum(8,x,y,refl,fits_x,fits_y);
+        // The source only evaluates the sum when x >= 5.
+        let defined = Choose(Bool,low,wide,True);
+        let safe: Holds(defined) = cases low {
+            True(t) => rw(t,hw)
+            False(f) => rw(f,refl)
+        };
+        let rest = sub(k,x);
+        let r = sub(rest,y);
+        let part = add(r,x);
+        let total = add(part,y);
+        let exact = same(total,k);
+        let check = branch(exact,returned(r),fault);
+        let last = guard(le(total,cap),check);
+        let sums = guard(le(part,cap),last);
+        let second = guard(le(y,rest),sums);
+        let body = guard(le(x,k),second);
+        let run = branch(upper,body,denied);
+        let right = guard(wide,run);
+        safe_guard(d,P,defined,branch(low,right,denied),safe,
+        decide_path(d,P,low,right,denied,
+            fn(lo) =>
+                safe_guard(d,P,wide,run,hw,
+                decide_path(d,P,upper,body,denied,
+                    fn(h) =>
+                        let hx = le_trans(x,add(x,y),k,le_add(x,y),h);
+                        let back = restore(x,k,hx);
+                        let hy = add_cancel(x,y,rest,rw(back,h));
+                        let eq = trans(add_assoc(r,x,y),add_comm(r,add(x,y)),
+                            add_assoc(x,y,r),cong(add(x),restore(y,rest,hy)),back);
+                        let success = eq_same(total,k,eq);
+                        let ht: Le(total,cap) = rw(eq,fits_k);
+                        let hp = le_trans(part,total,cap,le_add(part,y),ht);
+                        let bounds = both_intro(le(part,cap),le(total,cap),hp,ht);
+                        let admitted = both_intro(low,upper,lo,h);
+                        safe_guard(d,P,le(x,k),second,hx,
+                        safe_guard(d,P,le(y,rest),sums,hy,
+                        safe_guard(d,P,le(part,cap),last,hp,
+                        safe_guard(d,P,le(total,cap),check,ht,
+                        take_yes(d,P,exact,returned(r),fault,success,
+                        done(d,P,r,admitted,both_intro(both(le(part,cap),le(total,cap)),exact,bounds,success))))))),
+                    fn(no) => rejected(d,P,both_false_right(low,upper,no)))),
+            fn(no) => rejected(d,P,both_false_left(low,upper,no)))))
+    (60,wider(6,add(8,8),60,refl,refl))
+}
+
+theorem live_KEY ->
+  Admitted(both(le(5,5),le(add(5,0),60)),
+    guard(Choose(Bool,le(5,5),le(add(5,0),capacity(add(8,8))),True),
+      branch(le(5,5),
+        guard(le(add(5,0),capacity(add(8,8))),
+          branch(le(add(5,0),60),
+            guard(le(5,60),
+              guard(le(0,sub(60,5)),
+                guard(le(add(sub(sub(60,5),0),5),capacity(add(8,8))),
+                  guard(le(add(add(sub(sub(60,5),0),5),0),capacity(add(8,8))),
+                    branch(same(add(add(sub(sub(60,5),0),5),0),60),
+                      returned(sub(sub(60,5),0)),
+                      fault))))),
+            denied)),
+        denied))) {
+    let low = le(5,5);
+    let upper = le(add(5,0),60);
+    let cap = capacity(add(8,8));
+    let r = sub(sub(60,5),0);
+    let total = add(add(r,5),0);
+    let wide = le(add(5,0),cap);
+    let right = guard(wide,branch(upper,
+        guard(le(5,60),guard(le(0,sub(60,5)),
+        guard(le(add(r,5),cap),guard(le(total,cap),
+        branch(same(total,60),returned(r),fault))))),denied));
+    let run = guard(Choose(Bool,low,wide,True),branch(low,right,denied));
+    live(both(low,upper),run,fst(entry_KEY(5,0,wider(3,8,5,refl,refl),zero_fits(8))),refl)
+}

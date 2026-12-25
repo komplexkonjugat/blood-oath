@@ -62,8 +62,8 @@ are unchanged.
 | Route | Consumer check |
 |---|---|
 | Named or marked `prove` | [Link the selected closure](../oath/link.blood), generate candidate evidence, then call [replay](../oath/replay.blood#L107-L132). |
-| `replay` or a cache hit, even at `--budget 0` | [Read the evidence](../oath/main.blood#L97-L144) and use that same replay function with the newly linked program. |
-| `proof check`, `goals`, `certify`, `export` | [Elaborate the source](../proofcli/main.blood#L94-L146), encode the proposed proof stream and [replay those bytes](../proof/module.blood#L96-L118) before reporting success. |
+| `replay` or a cache hit, even at `--budget 0` | [Read the evidence](../oath/main.blood#L106-L153) and use that same replay function with the newly linked program. |
+| `proof check`, `goals`, `certify`, `export` | [Elaborate the source](../proofcli/main.blood#L94-L146), encode the proposed proof stream and [replay those bytes](../proof/module.blood#L146-L168) before reporting success. |
 | `proof replay` | Reconstruct the consumer's `.proof` declarations without the theorem bodies, or decode the supplied `.ocs`. [Decode the OCP and check the module](../kernel/core/certificate.blood#L89-L118). |
 | `proof bench` | Check the elaborated module, then encode and replay it in a fresh kernel. |
 
@@ -155,7 +155,7 @@ from local runs of the [Blood](../.github/workflows/verify.yml) and
   explicit pin to match exactly. We populated a cache, then tested package
   and workspace pins of 0.0.19, 0.0.20, 0.0.21 and 0.0.23. Both explicit
   replay and `--budget 0` cache lookup returned `UNKNOWN` in every case.
-  [Restoring 0.0.22](../oath/compiler_tests.blood#L203-L234) restored a hit
+  [Restoring 0.0.22](../oath/compiler_tests.blood#L212-L243) restored a hit
   for the original subject. A version query alone cannot test the pin:
   Blood can [report its own version](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/drive_core/toolchain/dispatch.blood#L249-L274)
   when the requested installation is unavailable.
