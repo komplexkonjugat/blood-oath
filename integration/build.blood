@@ -22,6 +22,7 @@ const LIBRARY: [str; 18] = [
     "mergesort", "midpoint", "order", "permutation", "run", "sequences", "slice", "unique"
 ]
 const LINKED: [str; 3] = ["midpoint", "midpoint_u32", "first"]
+const GRAPHS: [str; 5] = ["unsigned", "mergesort", "index", "examples", "combined"]
 
 struct Error { message: str }
 
@@ -127,12 +128,13 @@ fn bundled_command(root: str, move args: Vec<str>) -> std.sys.Command
     cmd
 }
 
-priv fn proof_sums(root: str, names: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn proof_sums(root: str, names: [str], dag: bool = false) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let sums = ""
+    let suffixes = if dag { ["ogs","ogp"] } else { ["ocs","ocp"] }
     for name in names {
-        for suffix in ["ocs", "ocp"] {
+        for suffix in suffixes {
             let path = "proofs/$name.$suffix"
-            let bytes = std.sys.Fs.read_regular_bounded("$root/$path", 524288)?
+            let bytes = std.sys.Fs.read_regular_bounded("$root/$path", if dag { 4194304 } else { 524288 })?
             let hash = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
             sums = "$sums$hash  $path\n"
         }
@@ -145,6 +147,7 @@ priv fn package_math(root: str) needs { std.sys.Fs, std.sys.Process } fails { Er
     std.sys.Fs.make_dir_all("$root/proofs")?
     let files: Vec<str> = [name.clone() for name in LIBRARY]
     for name in ROOTS { files.push(name.clone()) }
+    files.push("combined")
     files.push("rejected/append_length")
     for name in files {
         let path = "math/$name.proof"
@@ -158,6 +161,12 @@ priv fn package_math(root: str) needs { std.sys.Fs, std.sys.Process } fails { Er
         let _ = checked(bundled_command(root, ["proof", "certify", source.clone(), "--out", "proofs/$name.ocp"])?)?
     }
     std.sys.Fs.write_atomic("$root/proofs/SHA256SUMS", proof_sums(root,ROOTS)?)?
+    for name in GRAPHS {
+        let source = "math/$name.proof"
+        let _ = checked(bundled_command(root, ["proof","export",source.clone(),"--out","proofs/$name.ogs","--dag"])?)?
+        let _ = checked(bundled_command(root, ["proof","certify",source.clone(),"--out","proofs/$name.ogp","--dag"])?)?
+    }
+    std.sys.Fs.write_atomic("$root/proofs/GRAPHS.sha256", proof_sums(root,GRAPHS,true)?)?
 }
 
 priv fn replay_math(root: str, expected: str) needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
@@ -170,6 +179,19 @@ priv fn replay_math(root: str, expected: str) needs { std.sys.Fs, std.sys.Proces
             let replay = bundled_command(root, ["proof", "replay", spec.clone(), "proofs/$name.ocp"])?
             if !checked(replay)?.starts_with("REPLAYED  ") {
                 fail Error { message: "unexpected result replaying $name against $spec" }
+            }
+        }
+    }
+    let graphs = std.sys.Fs.read_regular_bounded("$root/proofs/GRAPHS.sha256",4096)?
+    let pins = std.sys.Fs.read_regular_bounded("integration/graphs.sha256",4096)?
+    if !std.bytes.eq(graphs.view_of(),pins.view_of()) || !std.bytes.eq(graphs.view_of(),proof_sums(root,GRAPHS,true)?) {
+        fail Error { message: "unpacked graph pairs differ from integration/graphs.sha256" }
+    }
+    for name in GRAPHS {
+        for spec in ["math/$name.proof","proofs/$name.ogs"] {
+            let replay = bundled_command(root,["proof","replay",spec.clone(),"proofs/$name.ogp","--dag"])?
+            if !checked(replay)?.starts_with("REPLAYED  ") {
+                fail Error { message: "unexpected result replaying graph $name against $spec" }
             }
         }
     }

@@ -72,7 +72,7 @@ fn starts_name(c: u8) -> bool { c == '_' || std.text.is_ascii_alpha(c) }
 
 /// Every loop iteration consumes input. All token boundaries are ASCII;
 /// UTF-8 is permitted inside line comments. Offsets and columns count bytes.
-fn lex(source: str, origin: Position, limit: u64) -> Vec<Token> fails { Diagnostic } {
+fn lex(source: str, origin: Position, limit: u64, qualified: bool = false) -> Vec<Token> fails { Diagnostic } {
     let tokens: Vec<Token> = []
     let bytes: [u8] = source
     let i = 0u64
@@ -101,7 +101,8 @@ fn lex(source: str, origin: Position, limit: u64) -> Vec<Token> fails { Diagnost
             (c == '-' && bytes[i] == '>')) {
             i += 1
         } else if c != '(' && c != ')' && c != '{' && c != '}' && c != '<' && c != '>' &&
-            c != ':' && c != ',' && c != ';' && c != '?' && c != '+' && c != '-' && c != '*' && c != '=' {
+            c != ':' && c != ',' && c != ';' && c != '?' && c != '+' && c != '-' && c != '*' && c != '=' &&
+            !(qualified && c == '.') {
             fail problem(at, "syntax", "unexpected character")
         }
         if i - token_start > 64 { fail problem(at, "limit", "token exceeds 64 bytes") }

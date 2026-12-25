@@ -1,0 +1,23 @@
+import examples
+import bridge
+
+// Modular replay: relate a sorted run to the value returned by a
+// computation. The search library and the word library share arithmetic.
+def count_rows(r: mergesort.Run(Record,field)) -> run.Run {
+    returned(length(Record,fst(r)))
+}
+theorem count_fits(w: Nat, r: mergesort.Run(Record,field), fit: unsigned.Fits(w,length(Record,fst(r))))
+    -> Correct(True,unsigned.Fits(w),count_rows(r)) {
+    bridge.done(True,unsigned.Fits(w),length(Record,fst(r)),refl,fit)
+}
+
+// An empty search has rank zero. Splitting a nonempty interval whose
+// length fits in w+1 bits leaves two intervals that each fit in w bits.
+theorem empty_rank(w: Nat) -> unsigned.Fits(w,rank(Record,binary.done(Record))) {
+    zero_fits(w)
+}
+theorem split_width(x: Record, xs: List<Record>, w: Nat,
+                    fit: unsigned.Fits(Succ(w),length(Record,Link(Record,x,xs))))
+    -> midpoint.Fits(Record,middle(Record,x,xs),capacity(w)) {
+    middle_fits(Record,x,xs,w,fit)
+}

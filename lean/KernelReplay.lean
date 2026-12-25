@@ -1,5 +1,5 @@
 import Oath
-import Oath.Frame
+import Oath.GraphFrame
 import Lean
 
 /- Reify the decoded tables as Lean data. Reading the bytes and
@@ -9,6 +9,7 @@ open Oath
 deriving instance Lean.ToExpr for Oath.Prim
 deriving instance Lean.ToExpr for Oath.Node
 deriving instance Lean.ToExpr for Oath.Declaration
+deriving instance Lean.ToExpr for Oath.Segment
 
 elab "oathTables% " file:str : term => do
   let some root ← IO.getEnv "OATH_PROOFS" | throwError "set OATH_PROOFS to the release proofs directory"
@@ -17,6 +18,14 @@ elab "oathTables% " file:str : term => do
   let p ← Frame.readFile (System.FilePath.mk root / s!"{name}.ocp")
   let .ok data := Frame.decode s p | throwError "invalid {name} frames"
   return Lean.toExpr data
+
+elab "oathGraph% " file:str : term => do
+  let some root ← IO.getEnv "OATH_PROOFS" | throwError "set OATH_PROOFS to the release proofs directory"
+  let name := file.getString
+  let (s,p) ← Frame.graphFiles (System.FilePath.mk root / s!"{name}.ogs")
+    (System.FilePath.mk root / s!"{name}.ogp")
+  let .ok g := Frame.decodeGraph s p | throwError "invalid {name} graph"
+  return Lean.toExpr g
 
 def paths : Oath.Module × List Terms := oathTables% "paths"
 def flags : Oath.Module × List Terms := oathTables% "flags"
@@ -80,12 +89,15 @@ theorem nextStep {d : Tables} {i j gas left : Nat}
 local macro "afterSlot " h:ident : term =>
   `(nextStep $h (by decide) (by decide) (by decide +kernel))
 
-theorem slot13 : Through midpoint 13 1993150 := by decide +kernel
-theorem slot27 : Through midpoint 27 1985704 := afterSlot slot13
+theorem slot6 : Through midpoint 6 1994183 := by decide +kernel
+theorem slot13 : Through midpoint 13 1993150 := afterSlot slot6
+theorem slot21 : Through midpoint 21 1987693 := afterSlot slot13
+theorem slot27 : Through midpoint 27 1985704 := afterSlot slot21
 theorem slot31 : Through midpoint 31 1976055 := afterSlot slot27
 theorem slot45 : Through midpoint 45 1965110 := afterSlot slot31
 theorem slot49 : Through midpoint 49 1960529 := afterSlot slot45
-theorem slot55 : Through midpoint 55 1949355 := afterSlot slot49
+theorem slot50 : Through midpoint 50 1957144 := afterSlot slot49
+theorem slot55 : Through midpoint 55 1949355 := afterSlot slot50
 theorem slot65 : Through midpoint 65 1941546 := afterSlot slot55
 theorem slot69 : Through midpoint 69 1934281 := afterSlot slot65
 theorem slot72 : Through midpoint 72 1924907 := afterSlot slot69
@@ -151,6 +163,48 @@ theorem iteration_derivable : ModuleDerivable iteration.1 iteration.2 :=
 theorem scan_derivable : ModuleDerivable scan.1 scan.2 :=
   checkModule_sound _ _ _ scan_checked
 
+-- Reify the six actual modules, including independently numbered
+-- capacity and halves. Every relocated prefix has to coincide with the
+-- previously checked literals and evidence at that exact fuel boundary.
+def unsignedGraph : Graph := oathGraph% "unsigned"
+def blocks := Graph.layout unsignedGraph
+theorem unsigned_edges : unsignedGraph.map Segment.deps = [[],[],[0,1],[2],[2],[3,4]] :=
+  by decide +kernel
+
+theorem block0 : ThroughBlocks blocks 0 2000000 := rfl
+theorem block1 : ThroughBlocks blocks 1 1994183 := slot6
+theorem block2 : ThroughBlocks blocks 2 1987693 := slot21
+theorem block3 : ThroughBlocks blocks 3 1965110 := slot45
+theorem block4 : ThroughBlocks blocks 4 1957144 := slot50
+theorem block5 : ThroughBlocks blocks 5 1949355 := slot55
+theorem block6 : ThroughBlocks blocks 6 1881624 := slot82
+
+local macro "advance " h:ident " to " g:ident : term =>
+  `(afterBlock $h $g (by decide +kernel) (by decide +kernel) (by decide) (by decide))
+
+theorem unsigned_graph_run : remainingGraph .start blocks 2000000 = some 1881624 :=
+  (advance block0 to block1) <| (advance block1 to block2) <| (advance block2 to block3) <|
+    (advance block3 to block4) <| (advance block4 to block5) <| (advance block5 to block6) rfl
+
+theorem unsigned_graph_checked : checkGraph 2000000 unsignedGraph = true := by
+  have ok : Graph.admissible unsignedGraph = true := by decide +kernel
+  have run := unsigned_graph_run
+  unfold blocks at run
+  rw [checkGraph,ok,run]
+  rfl
+
+theorem unsigned_graph_derivable : GraphDerivable unsignedGraph :=
+  checkGraph_sound _ _ unsigned_graph_checked
+
+-- The first imported addition proof is replaced by a bare numeral.
+-- Verification of this changed syntax must fail after framing succeeds.
+def unsignedForged := unsignedGraph.set 0
+  {unsignedGraph[0]! with proofs := [Node.con .zero] :: unsignedGraph[0]!.proofs.tail}
+
+theorem unsigned_graph_refused :
+    Graph.admissible unsignedForged = true ∧ checkGraph 2000000 unsignedForged = false :=
+  by decide +kernel
+
 #print axioms paths_checked
 #print axioms paths_derivable
 #print axioms flags_checked
@@ -173,6 +227,11 @@ theorem scan_derivable : ModuleDerivable scan.1 scan.2 :=
 #print axioms iteration_derivable
 #print axioms scan_checked
 #print axioms scan_derivable
+#print axioms unsigned_edges
+#print axioms unsigned_graph_run
+#print axioms unsigned_graph_checked
+#print axioms unsigned_graph_derivable
+#print axioms unsigned_graph_refused
 
 open Lean in
 run_cmd
@@ -181,7 +240,9 @@ run_cmd
               ``unsigned_checked, ``unsigned_derivable, ``execution_checked, ``execution_derivable,
               ``bridge_checked, ``bridge_derivable, ``midpoint_checked, ``midpoint_derivable,
               ``midpoint_u32_checked, ``midpoint_u32_derivable,
-              ``iteration_checked, ``iteration_derivable, ``scan_checked, ``scan_derivable] do
+              ``iteration_checked, ``iteration_derivable, ``scan_checked, ``scan_derivable,
+              ``unsigned_edges, ``unsigned_graph_run, ``unsigned_graph_checked,
+              ``unsigned_graph_derivable, ``unsigned_graph_refused] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
         throwError "{thm} depends on forbidden axiom {ax}"

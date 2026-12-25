@@ -53,19 +53,27 @@ private def check (modules names : Array String) : IO Unit := IO.FS.withTempDir 
 
 def main (args : List String) : IO Unit := do
   let names ← roots "Audit.lean"
-  unless names.size >= 43 &&
+  unless names.size >= 87 &&
       ["Oath.action_replace","Oath.action_up","Oath.Red.betaMany","Oath.Ty.appMany",
        "Oath.checkModule_sound","Oath.consistency","Oath.module_consistency",
        "Oath.extension_consistency","Oath.checkModule_prefixes","Oath.Red.opaqueSlot",
-       "Oath.Segments.chain"].all names.contains do
+       "Oath.Segments.chain","Oath.Term.reloc_sub","Oath.Embedding.opaque","Oath.table_reloc",
+       "Oath.table_bound","Oath.Ty.relocate","Oath.Derives.relocate","Oath.Graph.imported_iff",
+       "Oath.Graph.imported_at","Oath.Graph.statement_at","Oath.Graph.root_reaches",
+       "Oath.Graph.slot_injective","Oath.LocalTables.counts","Oath.Segments.chainRelocated",
+       "Oath.Segments.chainGraph","Oath.Segments.afterBlock","Oath.checkGraph_sound",
+       "Oath.checkGraph_zero","Oath.checkGraph_prefixes","Oath.checkGraph_binding","Oath.checkGraph_opaque",
+       "Oath.Examples.diamond_derivable","Oath.Examples.diamond_sibling",
+       "Oath.Examples.diamond_dependency","Oath.Examples.diamond_reordered"].all names.contains do
     throw (IO.userError "incomplete formal theorem selection")
   match args with
   | [] => check #["Oath","Oath.Examples"] names
   | ["--artifacts"] =>
     let pairs ← roots "KernelReplay.lean"
-    unless pairs.size >= 22 && ["paths_derivable","flags_derivable","halves_derivable","unsigned_derivable",
+    unless pairs.size >= 27 && ["paths_derivable","flags_derivable","halves_derivable","unsigned_derivable",
             "execution_derivable","bridge_derivable","midpoint_derivable",
-            "midpoint_u32_derivable","iteration_derivable","scan_derivable"].all pairs.contains do
+            "midpoint_u32_derivable","iteration_derivable","scan_derivable","unsigned_graph_run",
+            "unsigned_graph_derivable","unsigned_graph_refused"].all pairs.contains do
       throw (IO.userError "incomplete artifact theorem selection")
     check #["Oath","Oath.Examples","KernelReplay"] (names ++ pairs)
   | _ => throw (IO.userError "usage: lean --run External.lean [--artifacts]")

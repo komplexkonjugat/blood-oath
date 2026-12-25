@@ -14,6 +14,9 @@ test "syntax compaction shares reachable nodes and bounds invalid graphs" {
     let g = oath.core.Terms { nodes: [.Const(.True),.Const(.Succ),.Const(.Succ),.App { callee: 1, argument: 2 }] }
     let table = compact(g,3)?
     assert table.nodes == [oath.core.Node.Const(.Succ),.App { callee: 0, argument: 0 }]
+    assert compact(g,3,2)? == table
+    assert (try compact(g,3,1)) is .Err(.Limit)
+    assert (try compact(g,0,0)) is .Err(.Limit)
     assert (try compact(g,4)) is .Err(.Malformed)
     g.nodes[3] = .Lam { domain: 0, body: 3 }
     assert (try compact(g,3)) is .Err(.Limit)

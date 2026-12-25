@@ -3,17 +3,17 @@ namespace verify
 test "verification requires clean lint and actual uncached tests" {
     assert summary("lint","{\"count\":0}") is .Some
     assert summary("lint","{\"count\":1}") is .None
-    let row = "{\"requested_engine\":\"vm\",\"picked\":91,\"executed\":91,\"passed\":91,\"failed\":0,\"cached\":0,\"skipped\":0,\"refused\":0,\"omitted\":0}"
+    let row = "{\"requested_engine\":\"vm\",\"picked\":104,\"executed\":104,\"passed\":104,\"failed\":0,\"cached\":0,\"skipped\":0,\"refused\":0,\"omitted\":0}"
     assert summary("vm",row) is .Some
-    assert summary("vm",row.replace("91","90")) is .None
+    assert summary("vm",row.replace("104","103")) is .None
     assert summary("native",row) is .None
     assert summary("native",row.replace("vm","native")) is .None
-    assert summary("native",row.replace("vm","native").replace("91","198")) is .None
-    assert summary("native",row.replace("vm","native").replace("91","199")) is .Some
+    assert summary("native",row.replace("vm","native").replace("104","218")) is .None
+    assert summary("native",row.replace("vm","native").replace("104","219")) is .Some
     for key in ["failed","cached","skipped","refused","omitted"] {
         assert summary("vm",row.replace("\"$key\":0","\"$key\":1")) is .None
     }
-    assert summary("vm",row.replace("91","0")) is .None
-    assert summary("vm",row.replace("\"passed\":91","\"passed\":90")) is .None
+    assert summary("vm",row.replace("104","0")) is .None
+    assert summary("vm",row.replace("\"passed\":104","\"passed\":103")) is .None
     assert summary("vm","{}") is .None
 }

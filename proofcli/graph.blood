@@ -1,0 +1,107 @@
+namespace oath.math
+
+@derive(std.Json)
+struct GraphReport {
+    root: str
+    modules: u64
+    edges: u64 = 0
+    depth: u64 = 0
+    nodes: u64
+    largest_table: u64 = 0
+    fuel: u64
+    conversion_fuel: u64
+    peak_nodes: u64
+}
+
+priv fn check(graph: Vec<oath.core.Segment>, locations: Vec<oath.proof.Position>) -> oath.core.GraphUsage
+    fails { oath.proof.Diagnostic }
+{
+    try { oath.core.check_graph(graph)? } catch {
+        oath.core.Rejection { slot, reason } => {
+            let at = locations.get_cloned(slot) ?? oath.proof.Position {}
+            let d = oath.proof.Diagnostic { at, code: "kernel", message: oath.proof.refusal(reason) }
+            let offset = 0u64
+            for i in 0..graph.len() {
+                let part = graph[i]
+                if slot-offset < part.spec.entries.len() {
+                    d.declaration = "$i.${part.spec.entries[slot-offset].name}"
+                    break
+                }
+                offset += part.spec.entries.len()
+            }
+            fail move d
+        }
+    }
+}
+
+priv fn describe(graph: Vec<oath.core.Segment>, ogs: [u8], cost: oath.core.GraphUsage, mut result: Summary) {
+    let g = GraphReport {
+        root: std.enc.hex_str(ogs[ogs.len-32..ogs.len]), modules: graph.len(), nodes: cost.nodes
+        fuel: cost.fuel, conversion_fuel: cost.conversion_fuel, peak_nodes: cost.peak_nodes
+    }
+    let depths: Vec<u64> = []
+    for i in 0..graph.len() {
+        let part = graph[i]
+        g.edges += part.deps.len()
+        g.depth = 1
+        for d in part.deps { g.depth = std.num.max(g.depth,1+depths[d]) }
+        depths.push(g.depth)
+        // The postorder index is reproducible even without source paths.
+        for d in part.spec.entries {
+            g.largest_table = std.num.max(g.largest_table,d.statement.nodes.len())
+            if d.definition is .Some(body) { g.largest_table = std.num.max(g.largest_table,body.nodes.len()) }
+            else { result.theorems.push("$i.${d.name}") }
+        }
+        for proof in part.proofs { g.largest_table = std.num.max(g.largest_table,proof.nodes.len()) }
+    }
+    result.graph = .Some(move g)
+    result.subject = std.enc.hex_str(std.crypto.sha256(ogs))
+    result.declarations = cost.declarations
+    result.statements_bytes = ogs.len
+}
+
+fn execute_graph(r: Request, mut sources: Sources, mut result: Summary) needs { std.sys.Fs }
+    fails { oath.proof.Diagnostic, oath.core.BadFrame }
+{
+    let replay = r.action == "replay"
+    let raw = replay && r.file.ends_with(".ogs")
+    if !raw { sources.load(r.file,true)? }
+    let heap = std.perf.heap_bytes()
+    let start = std.perf.now_ns()
+    let c = if raw { oath.proof.GraphCandidate {} }
+        else { oath.proof.elaborate_graph(sources.imports,sources.texts,replay)? }
+    let elaborated = std.perf.now_ns()
+    let direct: Option<oath.core.GraphUsage> =
+        if r.action == "bench" { .Some(check(c.graph,c.locations)?) } else { .None }
+    let checked = std.perf.now_ns()
+    let frames = if raw {
+        let file = read(r.file,oath.proof.GRAPH_BYTES)?
+        oath.proof.GraphFrames { statements: std.slice.to_vec(file.view_of()) }
+    } else { oath.proof.encode_graph(c.graph,!replay)? }
+    if replay {
+        let file = read(r.path,oath.proof.GRAPH_BYTES-frames.statements.len())?
+        frames.evidence = std.slice.to_vec(file.view_of())
+    }
+    let encoded = std.perf.now_ns()
+    let graph = try { oath.proof.decode_graph(frames.statements.view_of(),frames.evidence.view_of())? }
+        catch { oath.core.BadFrame { why } => fail oath.proof.Diagnostic {
+            at: oath.proof.Position {}, code: "evidence", message: why
+        } }
+    let cost = check(graph,c.locations)?
+    let replayed = std.perf.now_ns()
+    if direct is .Some(d) {
+        if d != cost { fail oath.core.BadFrame { why: "graph replay differs from direct checking" } }
+        result.benchmark = .Some(Measurement {
+            elaborate_ns: elaborated-start, check_ns: checked-elaborated
+            encode_ns: encoded-checked, replay_ns: replayed-encoded, module_nodes: cost.nodes
+            elaborate_fuel: c.elaboration.fuel, check_fuel: d.fuel, replay_fuel: cost.fuel
+            elaborate_peak_nodes: c.elaboration.peak_nodes, check_peak_nodes: d.peak_nodes, replay_peak_nodes: cost.peak_nodes
+            heap_bytes: std.perf.heap_bytes()-heap, peak_rss_bytes: std.perf.peak_rss_bytes()
+        })
+    }
+    describe(graph,frames.statements.view_of(),cost,mut result)
+    if r.action == "certify" { sources.write(r.path,".ogp",frames.evidence.view_of())? }
+    if r.action == "export" { sources.write(r.path,".ogs",frames.statements.view_of())? }
+    result.certificate_bytes = frames.evidence.len()
+    result.verdict = verdict(r.action)
+}

@@ -1,0 +1,37 @@
+namespace oath.math
+
+@timeout(secs: 120)
+test "each module in the combined graph exports the same local tables in isolation" provide { std.sys.SystemFs } {
+    let s = Sources {}
+    s.load("math/combined.proof",true)?
+    let c = oath.proof.elaborate_graph(s.imports,s.texts)?
+    assert c.graph.len() == 27
+    let usage = oath.core.check_graph(c.graph)?
+    assert usage.declarations == 365 && usage.nodes == 33502
+    assert usage.fuel == 961066 && usage.conversion_fuel == 867436 && usage.peak_nodes == 11615
+    for i in 0..c.graph.len()-1 {
+        let branch = Sources {}
+        branch.load(s.parts[i].path,true)?
+        let one = oath.proof.elaborate_graph(branch.imports,branch.texts)?
+        let last = one.graph[one.graph.len()-1]
+        assert last.spec == c.graph[i].spec && last.proofs == c.graph[i].proofs
+        let _ = oath.core.check_graph(one.graph)?
+    }
+}
+
+@timeout(secs: 120)
+test "real graph collisions require explicit Run, Fits and done qualification" provide { std.sys.SystemFs } {
+    let s = Sources {}
+    s.load("math/combined.proof",true)?
+    let last = s.texts.len()-1
+    for (owner,name) in [("run","Run"),("mergesort","Run"),("unsigned","Fits"),
+                         ("midpoint","Fits"),("bridge","done"),("binary","done")] {
+        let source = s.texts.clone()
+        source[last] = s.texts[last].replace("$owner.$name",name)
+        assert source[last] != s.texts[last]
+        let .Err(d) = try oath.proof.elaborate_graph(s.imports,source) else { assert false; return }
+        assert d.code == "name" && d.message.contains("ambiguous `$name`")
+        s.locate(mut d)
+        assert d.file == "math/combined.proof"
+    }
+}

@@ -1,0 +1,196 @@
+/// OGS1 is the consumer's complete graph. OGP1 may supply only local
+/// proof streams in that same order. No file names enter either identity.
+/// The OGS digest identifies this entire graph, including auxiliary modules.
+/// It does not identify or authorize a frozen program claim across graphs.
+namespace oath.proof
+
+pub const GRAPH_BYTES: u64 = 4194304
+
+pub struct GraphFrames {
+    statements: Vec<u8> = [79,71,83,1]
+    evidence: Vec<u8> = []
+}
+
+fn graph_bytes(spec: u64, proof: u64) fails { oath.core.BadFrame } {
+    if spec > GRAPH_BYTES || proof > GRAPH_BYTES-spec {
+        fail oath.core.BadFrame { why: "combined graph byte limit exceeded" }
+    }
+}
+
+/// H(tag, context, frame) = SHA256(L(tag) || L(context) || L(frame)).
+/// The module context concatenates fixed-width dependency IDs in order.
+fn identity(tag: str, context: [u8], frame: [u8]) -> [u8; 32] {
+    let h = std.crypto.Sha256.new()
+    let header: Vec<u8> = []
+    bind.Pack.pack(tag,mut header.items)
+    bind.Pack.pack(context.len,mut header.items)
+    h.update(header.view_of())
+    h.update(context)
+    header.truncate(0)
+    bind.Pack.pack(frame.len,mut header.items)
+    h.update(header.view_of())
+    h.update(frame)
+    h.finish()
+}
+
+priv fn topology(mut scopes: Vec<oath.core.Scope>, deps: Vec<u64>, count: u64) fails { oath.core.BadFrame } {
+    let s = oath.core.import_scope(scopes,deps) ?? fail oath.core.BadFrame { why: "invalid graph dependencies or depth" }
+    if scopes.len()+1 == count {
+        if s.order.len() != count { fail oath.core.BadFrame { why: "unreachable module" } }
+        for i in 0..count {
+            if s.order[i] != i { fail oath.core.BadFrame { why: "expected root DFS postorder" } }
+        }
+    }
+    scopes.push(move s)
+}
+
+priv fn charge(mut nodes: u64, part: oath.core.Segment, evidence: bool) fails { oath.core.BadFrame } {
+    let size = part.spec.size() ?? fail oath.core.BadFrame { why: "invalid local module" }
+    if size > nodes { fail oath.core.BadFrame { why: "graph node limit exceeded" } }
+    nodes -= size
+    if evidence {
+        if part.proofs.len() > part.spec.entries.len() { fail oath.core.BadFrame { why: "too many proofs" } }
+        for t in part.proofs {
+            if t.nodes.len() > nodes { fail oath.core.BadFrame { why: "graph node limit exceeded" } }
+            nodes -= t.nodes.len()
+        }
+    }
+}
+
+/// Source replay calls this with evidence=false and reconstructs just OGS.
+/// Encoding alone establishes no checking judgment.
+pub fn encode_graph(graph: Vec<oath.core.Segment>, evidence: bool = true) -> GraphFrames fails { oath.core.BadFrame } {
+    let count = graph.len()
+    if count == 0 || count > oath.core.GRAPH_MODULES { fail oath.core.BadFrame { why: "invalid graph size" } }
+    let out = GraphFrames {}
+    let ids: Vec<[u8; 32]> = []
+    let scopes: Vec<oath.core.Scope> = []
+    let edges = oath.core.GRAPH_EDGES
+    let decls = oath.core.GRAPH_DECLARATIONS
+    let nodes = oath.core.GRAPH_NODES
+    bind.Pack.pack(count,mut out.statements.items)
+    for part in graph {
+        if part.deps.len() > edges || part.spec.entries.len() > decls {
+            fail oath.core.BadFrame { why: "graph edge or declaration limit exceeded" }
+        }
+        edges -= part.deps.len()
+        decls -= part.spec.entries.len()
+        topology(mut scopes,part.deps,count)?
+        charge(mut nodes,part,evidence)?
+        let context: Vec<u8> = []
+        for d in part.deps { context.push_bytes(ids[d]) }
+        let local = part.spec.encode()?
+        let id = identity("oath.module.v1",context.view_of(),local.view_of())
+        if ids.contains(id) { fail oath.core.BadFrame { why: "duplicate module identity" } }
+        ids.push(id)
+        let extra = 32 + bind.varint_len(part.deps.len()) + context.len() + bind.varint_len(local.len()) + local.len()
+        graph_bytes(out.statements.len()+extra,32)?
+        out.statements.push_bytes(id)
+        bind.Pack.pack(part.deps.len(),mut out.statements.items)
+        out.statements.append_copy(context)
+        bind.Pack.pack(local.len(),mut out.statements.items)
+        out.statements.append_copy(local)
+    }
+    out.statements.push_bytes(ids[count-1])
+    if evidence {
+        graph_bytes(out.statements.len(),36+bind.varint_len(count))?
+        out.evidence = [79,71,80,1]
+        out.evidence.push_bytes(std.crypto.sha256(out.statements.view_of()))
+        bind.Pack.pack(count,mut out.evidence.items)
+        for i in 0..count {
+            let local = graph[i].spec.certificate(graph[i].proofs)?
+            let size = 64 + bind.varint_len(local.len()) + local.len()
+            graph_bytes(out.statements.len(),out.evidence.len()+size)?
+            out.evidence.push_bytes(ids[i])
+            bind.Pack.pack(local.len(),mut out.evidence.items)
+            out.evidence.append_copy(local)
+            out.evidence.push_bytes(identity("oath.proof.v1",ids[i],local.view_of()))
+        }
+    }
+    out
+}
+
+priv fn digest(bytes: [u8], mut r: bind.Reader) -> [u8; 32] fails { std.Malformed } {
+    if bytes.len-r.at < 32 { fail std.Malformed { at: r.at } }
+    let id = [0u8; 32]
+    for i in 0..32 { id[i] = bytes[r.at+i] }
+    r.at += 32
+    id
+}
+
+priv fn frame_start(bytes: [u8], mut r: bind.Reader) -> u64 fails { std.Malformed } {
+    let n = bind.unsigned(bytes,mut r,oath.core.MAX_FRAME)?
+    if n > bytes.len-r.at { fail std.Malformed { at: r.at } }
+    let start = r.at
+    r.at += n
+    start
+}
+
+/// Read the two streams in lockstep. Each local decoder receives the
+/// remaining aggregate allocation budget before reading any node count.
+pub fn decode_graph(ogs: [u8], ogp: [u8]) -> Vec<oath.core.Segment> fails { oath.core.BadFrame } {
+    graph_bytes(ogs.len,ogp.len)?
+    let s = bind.reader_with_budget(0,GRAPH_BYTES,0)
+    let p = bind.reader_with_budget(0,GRAPH_BYTES,0)
+    let ids: Vec<[u8; 32]> = []
+    let graph: Vec<oath.core.Segment> = []
+    let scopes: Vec<oath.core.Scope> = []
+    let edges = oath.core.GRAPH_EDGES
+    let decls = oath.core.GRAPH_DECLARATIONS
+    let nodes = oath.core.GRAPH_NODES
+    try {
+        bind.expect_header(ogs,mut s,"OGS",1)?
+        bind.expect_header(ogp,mut p,"OGP",1)?
+        if digest(ogp,mut p)? != std.crypto.sha256(ogs) { fail oath.core.BadFrame { why: "graph digest mismatch" } }
+        let count = bind.unsigned(ogs,mut s,oath.core.GRAPH_MODULES)?
+        if count == 0 || bind.unsigned(ogp,mut p,count)? != count {
+            fail oath.core.BadFrame { why: "invalid graph record count" }
+        }
+        for i in 0..count {
+            let id = digest(ogs,mut s)?
+            if ids.contains(id) || digest(ogp,mut p)? != id {
+                fail oath.core.BadFrame { why: "duplicate or mismatched module identity" }
+            }
+            let n = bind.unsigned(ogs,mut s,std.num.min(i,edges))?
+            edges -= n
+            let base = s.at
+            let deps: Vec<u64> = []
+            for _j in 0..n {
+                let dep = digest(ogs,mut s)?
+                let index = 0u64
+                while index < i && ids[index] != dep { index += 1 }
+                if index == i { fail oath.core.BadFrame { why: "expected earlier dependency" } }
+                deps.push(index)
+            }
+            topology(mut scopes,deps,count)?
+            let context = ogs[base..s.at]
+            let a = frame_start(ogs,mut s)?
+            let ocs = ogs[a..s.at]
+            if identity("oath.module.v1",context,ocs) != id { fail oath.core.BadFrame { why: "module identity mismatch" } }
+            ids.push(id)
+            let b = frame_start(ogp,mut p)?
+            let ocp = ogp[b..p.at]
+            if identity("oath.proof.v1",id,ocp) != digest(ogp,mut p)? {
+                fail oath.core.BadFrame { why: "proof identity mismatch" }
+            }
+            let spec = oath.core.decode_module(ocs,decls,nodes)?
+            let used = spec.size() ?? fail oath.core.BadFrame { why: "invalid local module" }
+            let proofs = oath.core.decode_proofs(spec,ocp,nodes-used)?
+            decls -= spec.entries.len()
+            nodes -= used
+            for t in proofs { nodes -= t.nodes.len() }
+            graph.push(oath.core.Segment { deps, spec, proofs })
+        }
+        if digest(ogs,mut s)? != ids[count-1] { fail oath.core.BadFrame { why: "graph root mismatch" } }
+        bind.finished(ogs,s)?
+        bind.finished(ogp,p)?
+    } catch {
+        std.Malformed { .. } => fail oath.core.BadFrame { why: "malformed graph (expected OGS1/OGP1)" }
+        _ => ?
+    }
+    graph
+}
+
+pub fn replay_graph(ogs: [u8], ogp: [u8]) -> oath.core.GraphUsage fails { oath.core.BadFrame, oath.core.Rejection } {
+    oath.core.check_graph(decode_graph(ogs,ogp)?)?
+}

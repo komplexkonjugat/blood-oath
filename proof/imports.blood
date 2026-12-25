@@ -1,0 +1,106 @@
+/// Untrusted, per-file elaboration. Each file sees the postorder of its
+/// own dependency closure. Keep every exported table in that local view.
+namespace oath.proof
+
+pub struct Imports { name: str, deps: Vec<u64> = [] }
+pub struct GraphCandidate {
+    graph: Vec<oath.core.Segment> = []
+    locations: Vec<Position> = []
+    elaboration: oath.core.Usage = oath.core.Usage {}
+}
+
+priv struct Library {
+    scopes: Vec<oath.core.Scope> = []
+    operators: Vec<Map<str,u32>> = []
+    out: GraphCandidate = GraphCandidate {}
+}
+
+/// Rebase prior types and transparent values in an elaborator's scratch
+/// arena. Opaque proofs are never installed. Checking independently derives
+/// its own map from syntax, starting again with the fixed signature.
+priv fn Library.open_imports(lib: Library, imports: Vec<Imports>, order: Vec<u64>,
+                            mut e: Elab, mut syntax: Syntax, at: Position) fails { Diagnostic } {
+    let starts = Vec.filled(lib.scopes.len(),0u64)
+    for i in order {
+        if i == lib.scopes.len() { break }
+        starts[i] = e.globals.len()
+        let slots: Vec<u32> = []
+        for d in lib.scopes[i].order {
+            for j in 0..lib.out.graph[d].spec.entries.len() { slots.push((starts[d]+j).to_u32()) }
+        }
+        for op in ["+","-","*"] {
+            if lib.operators[i].get_cloned(op) is .Some(old) {
+                let slot = slots[old.to_u64()]
+                if syntax.operators.get_cloned(op) is .Some(other) && other != slot {
+                    fail problem(at,"name","conflicting imported notation `$op`")
+                }
+                syntax.operators.insert(op.clone(),slot)
+            }
+        }
+        e.k.relocation = .Some(move slots)
+        e.owner = imports[i].name.clone()
+        for d in lib.out.graph[i].spec.entries {
+            e.install(d) ?? fail problem(at,"limit","cannot load imported declarations")
+        }
+    }
+    e.k.relocation = .None
+}
+
+pub fn elaborate_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: bool = false)
+    -> GraphCandidate fails { Diagnostic }
+{
+    let origin = Position {}
+    if imports.len() == 0 || imports.len() > MAX_FILES || imports.len() != texts.len() {
+        fail problem(origin,"limit","invalid number of graph sources")
+    }
+    let bytes = MAX_BYTES
+    let tokens = MAX_TOKENS
+    let edges = oath.core.GRAPH_EDGES
+    let declarations = oath.core.GRAPH_DECLARATIONS
+    let nodes = oath.core.GRAPH_NODES
+    let lib = Library {}
+    for i in 0..imports.len() {
+        let entry = imports[i]
+        if entry.name.len == 0 || entry.name.len > 64 || texts[i].len > bytes || entry.deps.len() > edges {
+            fail problem(origin,"limit","graph source limit exceeded")
+        }
+        for j in 0..i {
+            if imports[j].name == entry.name { fail problem(origin,"name","duplicate module name `${entry.name}`") }
+        }
+        bytes -= texts[i].len
+        edges -= entry.deps.len()
+        let s = oath.core.import_scope(lib.scopes,entry.deps) ?? fail problem(origin,"import","invalid dependencies or depth")
+        if i+1 == imports.len() {
+            if s.order.len() != imports.len() { fail problem(origin,"import","unreachable module") }
+            for j in 0..imports.len() {
+                if s.order[j] != j { fail problem(origin,"import","expected root DFS postorder") }
+            }
+        }
+        let fuel = std.num.min(oath.core.MODULE_FUEL,oath.core.GRAPH_FUEL-lib.out.elaboration.fuel)
+        let e = Elab { k: oath.core.Kernel { sig: oath.core.signature(), fuel } }
+        let syntax = Syntax {}
+        lib.open_imports(imports,s.order,mut e,mut syntax,origin)?
+        e.owner = entry.name.clone()
+        let p = Parser {
+            tokens: lex(texts[i],origin,tokens,true)?, tree: syntax, owner: entry.name.clone()
+            slots: e.slots.clone(), base: e.globals.len(), declarations: std.num.min(declarations,oath.core.MAX_DECLARATIONS)
+        }
+        p.file(statements_only)?
+        if p.tree.items.len() == 0 { fail problem(origin,"syntax","expected a nonempty module") }
+        tokens -= p.i
+        origin = p.tokens[p.i].at
+        origin.offset += 1
+        origin.line += 1
+        origin.column = 1
+        let c = e.compile_items(p.tree,std.num.min(nodes,oath.core.MAX_MODULE_NODES))?
+        nodes -= c.nodes
+        declarations -= c.statements.entries.len()
+        lib.out.elaboration.fuel += c.elaboration.fuel
+        lib.out.elaboration.peak_nodes = std.num.max(lib.out.elaboration.peak_nodes,c.elaboration.peak_nodes)
+        lib.out.locations.append_move(move c.locations)
+        lib.out.graph.push(oath.core.Segment { deps: entry.deps.clone(), spec: move c.statements, proofs: move c.proofs })
+        lib.operators.push(move p.tree.operators)
+        lib.scopes.push(move s)
+    }
+    move lib.out
+}

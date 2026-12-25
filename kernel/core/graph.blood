@@ -1,0 +1,78 @@
+/// Each segment supplies local syntax and ordered edges to earlier segments.
+/// No addresses, conversion cache or checked environment cross this boundary.
+namespace oath.core
+
+pub const GRAPH_MODULES: u64 = 32
+pub const GRAPH_EDGES: u64 = 128
+pub const GRAPH_DEPTH: u64 = 16
+pub const GRAPH_DECLARATIONS: u64 = 4096
+pub const GRAPH_NODES: u64 = 262144
+pub const GRAPH_FUEL: u64 = 16000000
+
+pub struct Segment { deps: Vec<u64> = [], spec: Module, proofs: Vec<Terms> = [] }
+@derive(Copy, Eq)
+pub struct GraphUsage { declarations: u64, nodes: u64, fuel: u64, conversion_fuel: u64, peak_nodes: u64 }
+
+struct Scope { order: Vec<u64> = [], depth: u64 = 1 }
+
+/// DFS postorder with sharing: merge each dependency's own postorder
+/// on first occurrence. Filtering the root order would lose permutations.
+fn import_scope(prior: Vec<Scope>, deps: Vec<u64>) -> Scope fails { Refusal } {
+    let s = Scope {}
+    if prior.len() >= GRAPH_MODULES || deps.len() >= GRAPH_MODULES { fail Refusal.Limit }
+    for i in 0..deps.len() {
+        let d = deps[i]
+        if d >= prior.len() { fail Refusal.Malformed }
+        for j in 0..i { if deps[j] == d { fail Refusal.Malformed } }
+        if prior[d].depth >= GRAPH_DEPTH { fail Refusal.Limit }
+        s.depth = std.num.max(s.depth,prior[d].depth+1)
+        for v in prior[d].order { if !s.order.contains(v) { s.order.push(v) } }
+    }
+    s.order.push(prior.len())
+    s
+}
+
+pub fn check_graph(graph: Vec<Segment>, fuel: u64 = GRAPH_FUEL) -> GraphUsage fails { Rejection } {
+    let slot = 0u64
+    try {
+        if graph.len() == 0 { fail Refusal.Malformed }
+        if graph.len() > GRAPH_MODULES || fuel > GRAPH_FUEL { fail Refusal.Limit }
+        let edges = GRAPH_EDGES
+        let nodes = GRAPH_NODES
+        let left = fuel
+        let scopes: Vec<Scope> = []
+        let starts: Vec<u64> = [0]
+        let k = Kernel { sig: signature() }
+        for part in graph {
+            if part.deps.len() > edges || part.spec.entries.len() > MAX_DECLARATIONS ||
+               part.spec.entries.len() > GRAPH_DECLARATIONS-slot { fail Refusal.Limit }
+            edges -= part.deps.len()
+            let s = import_scope(scopes,part.deps)?
+            // Structural identity, independent of evidence. All earlier
+            // modules have bounded syntax and distinct identities already.
+            for i in 0..scopes.len() {
+                if graph[i].deps == part.deps && graph[i].spec == part.spec { fail Refusal.Malformed }
+            }
+            if scopes.len()+1 == graph.len() {
+                if s.order.len() != graph.len() { fail Refusal.Malformed }
+                for i in 0..graph.len() { if s.order[i] != i { fail Refusal.Malformed } }
+            }
+            // Include this segment. Kernel.load also checks each translated
+            // address against the prefix already established by declare.
+            starts.push(slot+part.spec.entries.len())
+            let slots: Vec<u32> = []
+            for v in s.order {
+                for j in starts[v]..starts[v+1] { slots.push(j.to_u32()) }
+            }
+            k.relocation = .Some(move slots)
+            scopes.push(move s)
+            let allowance = std.num.min(left,MODULE_FUEL)
+            k.fuel = allowance
+            k.segment(part.spec,part.proofs,mut slot,mut nodes)?
+            left -= allowance-k.fuel
+        }
+        let spent = fuel-left
+        GraphUsage { declarations: slot, nodes: GRAPH_NODES-nodes, fuel: spent,
+                     conversion_fuel: spent-k.synthesis, peak_nodes: k.peak_nodes }
+    } catch { reason => fail Rejection { slot, reason } }
+}

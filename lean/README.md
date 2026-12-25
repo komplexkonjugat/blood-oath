@@ -1,7 +1,6 @@
 # Independent certification of `oath.core`
 
-Blood Oath 0.2.3 uses Lean 4.37.1 and its standard library in this
-standalone project. The
+This standalone project uses Lean 4.37.1 and its standard library. The
 [toolchain](lean-toolchain) and [CI archive](../.github/workflows/lean.yml)
 are pinned. There are no package dependencies. The ordinary Blood Oath
 build, tests and verifier work without Lean.
@@ -12,17 +11,20 @@ From `lean/`, run the clean build, axiom audit and standalone tests:
 lean --run Verify.lean
 ```
 
-For just the executable and a single replay:
+For just the executable and a standalone or modular replay:
 
 ```sh
 lake build
 .lake/build/bin/oath-replay /path/to/midpoint_u32.ocs /path/to/midpoint_u32.ocp
+.lake/build/bin/oath-replay --dag /path/to/combined.ogs /path/to/combined.ogp
 ```
 
 The verifier takes an independently selected statement file and a proof file.
-Exit 0 means the decoded module passed `checkModule`; 1 means rejection;
-2 means a usage or file error. `--fuel N` after the two paths can lower
-the shared budget of 2,000,000. Zero always refuses. The executable needs
+Exit 0 means the decoded module passed `checkModule` or the decoded graph
+passed `checkGraph`; 1 means rejection; 2 means a usage or file error.
+`--fuel N` after the two paths can lower the budget of 2,000,000 for a
+module or 16,000,000 for a graph. The 2,000,000 limit on each module
+inside a graph still applies. Zero always refuses. The executable needs
 neither Blood nor an external hash program or proof server.
 
 ## Reproduce the full comparison
@@ -43,19 +45,22 @@ lean --run Verify.lean --external /path/to/blood-oath/proofs /path/to/blood-oath
 Omit the executable path to run without Blood. Omit `--external` to skip
 the second Lean kernel. The [driver](Verify.lean)
 starts each standalone replay with an empty inherited environment and an
-unusable program search path. It checks all 21 pairs and repeats them at
-zero fuel. Only the optional last argument starts a separate Blood checker
+unusable program search path. It checks 21 standalone and five graph
+pairs, repeats them at zero fuel and refuses requests over the budget.
+Only the optional last argument starts a separate Blood checker
 for each differential test. The [workflow](../.github/workflows/lean.yml)
 uses Blood 0.0.22 to generate the corpus, verifies the archive, compares
-the mathematical pairs to [pinned hashes](../integration/proofs.sha256)
-and checks the compiler-specific `proofs/LINKED.sha256` manifest.
+the mathematical pairs to the [standalone](../integration/proofs.sha256)
+and [graph](../integration/graphs.sha256) pins and checks the
+compiler-specific `proofs/LINKED.sha256` manifest.
 
-The local 0.2.3 run compared **1,256** pairs, including 13 matching-digest
-forgeries. The audit covered **1,254** declarations in the imported Oath
-modules, with **43** named formal results and **22** additional reports
-for kernel replay. The only dependencies reported as axioms were
-`propext`, `Classical.choice` and `Quot.sound` in Lean. The Oath modules
-themselves contain no axiom declaration.
+The full local run compared **1,618** pairs (1,256 standalone, 362 graph),
+including 13 false mathematical claims with matching digests and repaired
+evidence for damaged imports. The audit covered **1,662** declarations
+in the imported Oath modules, with **87** named formal results and **27**
+additional reports for kernel replay. The only dependencies reported as
+axioms were `propext`, `Classical.choice` and `Quot.sound` in Lean.
+The Oath modules themselves contain no axiom declaration.
 
 ## What is proved
 
@@ -97,6 +102,41 @@ fails on `sorryAx`, `Lean.ofReduceBool`, `Lean.trustCompiler` or any other
 axiom. [Examples](Oath/Examples.lean) include kernel-computed acceptance,
 opaque unfolding refusal, an unused cyclic edge, a wrong vector index and
 an ill-typed unchosen Boolean branch.
+
+### Checked imports and relocation
+
+The [graph checker](Oath/Graph.lean) starts at `Valid.start`. Its input
+consists solely of local tables, witnesses and ordered edges. `history`
+builds the transitive import list of each module in depth-first postorder,
+keeping the first occurrence of shared dependencies. `layout` derives
+an array of imported slots and the base address for new declarations.
+The [graph rules](../kernel/RULES.md#checked-imports) give a worked example.
+
+- [Visibility](Oath/Visibility.lean) proves that the root reaches all
+  other modules and that the imported slots are exactly the declarations
+  of reachable dependencies (`root_reaches`, `imported_iff`). `imported_at`
+  identifies the physical address for a given module and declaration index.
+  `slot_injective` covers both imported slots and the local suffix.
+- [Relocation](Oath/Relocation.lean) commutes with local renaming,
+  substitution and instantiation. An `Embedding` requires each source
+  binding at its translated address, with relocated type and body and
+  the same transparency. The address map need not be monotone. Reduction,
+  conversion, typing and `Derives` transport along such an embedding;
+  for new declarations the map must append the suffix in order.
+  `Segments.chainRelocated` composes that result with a derived prefix.
+- `Block.bounds` and `table_reloc` give an equivalence at each declaration
+  boundary: table expansion succeeds before relocation exactly when it
+  succeeds afterwards, with the translated result. `table_bound` covers
+  globals even in unused nodes. `LocalTables.counts` gives the exact
+  witness count per module.
+- `checkGraph_sound` yields `GraphDerivable`: graph admissibility,
+  successful local tables in each module's original numbering, and
+  ordinary `Derives` from the empty prefix to a valid environment for
+  the relocated statements and proofs. [Corollaries](Oath.lean) identify
+  each checked binding's type, transparency and transparent body, establish
+  consistency of every prefix and keep opaque slots stuck in reduction.
+  This conclusion concerns the decoded syntax. The [graph decoder](Oath/GraphFrame.lean)
+  and the association between module IDs and that syntax are tested separately.
 
 ### Simultaneous substitution
 
@@ -150,13 +190,28 @@ steps uses `native_decide`. The declaration boundaries and fuel values
 are checked claims in the proof
 script. If the corpus changes, examine the change before updating them.
 
+The [small reversed diamond](Oath/Examples.lean) reduces by `decide +kernel`.
+It checks the imported map `[0,2,1]`, a valid derivation, and refusals for
+an unused sibling reference, an invalid dependency proof and an import
+permutation that changes a citation's type.
+
+The real `unsigned` graph has six modules. `capacity` and `halves`
+both import `order`. `unsigned_edges` checks the literal edge lists.
+After relocation, the six prefixes agree by definitional equality with
+the midpoint reduction at declarations 6, 21, 45, 50, 55 and 82, including
+every witness. `Segments.resume` and `Segments.afterBlock` recover
+the individual runs at those exact fuel boundaries. `unsigned_graph_run`
+proves that 1,881,624 of 2,000,000 ticks remain. The full graph also
+passes the admissibility check. Replacing the first shared addition
+proof by `Zero` preserves admissibility and fails `checkGraph`.
+
 ## Independent kernel check
 
 The Linux release of Lean 4.37.1 includes `leanexport` and the Rust
 checker [nanoda](https://github.com/ammkrn/nanoda_lib) 0.4.31. CI pins
 both binaries by SHA-256 inside the pinned toolchain. `--external` runs
-[External.lean](External.lean) after a clean build. It exports the 43
-theorems named in `Audit.lean` and, with a proof directory, the 22 from
+[External.lean](External.lean) after a clean build. It exports the 87
+theorems named in `Audit.lean` and, with a proof directory, the 27 from
 `KernelReplay.lean`. The export includes their types, proof bodies and
 transitive dependencies, including those from Lean's library. The checker
 does not start with the project's imported environment.
@@ -164,7 +219,7 @@ does not start with the project's imported environment.
 The driver requires nanoda to find every named theorem. It first removes
 `Classical.choice` from the allowlist and checks for rejection, then permits
 exactly the three axioms above and requires successful checking. The full
-run checked 3,798 declarations; without the corpus, 3,653. This cross-check
+run checked 4,819 declarations; without the corpus, 4,656. This cross-check
 still depends on the exporter identifying the right terms and on the
 checking binaries. It adds no dependencies to the standalone replayer.
 
@@ -182,6 +237,7 @@ changing a rule.
 | [weak and reduce](../kernel/core/convert.blood) | [Weak](Oath/Weak.lean), [Reduction](Oath/Reduction.lean) | β and transparent δ, then constructor computation at exact arity. Use the `Cons` predecessor and tail, leave the eliminator's parameter intact, preserve the motive level. Constructor parameters ignored in computation are constrained during typing. |
 | [identical and equal](../kernel/core/convert.blood) | [Equal](Oath/Equal.lean) | Compare syntax, try common-callee congruence, fall back on head reduction after a mismatch. Exhaustion aborts even a speculative comparison. Neither function nor pair η is available. |
 | [module](../kernel/core/module.blood), [certificate](../kernel/core/certificate.blood) | [Module](Oath/Module.lean), [Frame](Oath/Frame.lean) | Aggregate budget includes statements, definitions and evidence. The proof stream is ordered. Expose a slot only after checking type formation and inhabitance in the preceding prefix. |
+| [graph](../kernel/core/graph.blood), [graph framing](../proof/graph.blood) | [Graph](Oath/Graph.lean), [GraphFrame](Oath/GraphFrame.lean) | Derive visibility from dependency order. Check every module once, verify nested identities, and return unused module allowance to the graph balance. |
 
 Blood compares some arena indices directly and truncates scratch space.
 Lean represents the same syntax with immutable terms, ticks once per
@@ -212,6 +268,7 @@ conversion mismatch with fuel left, and checks rejection by both CLIs.
 | `framing_tests` | [Framing](Checks/Framing.lean): minimal encodings, overlong fields, truncations, malformed tags, checksums, all 256 byte values in both identifier positions, UTF-8, duplicates, maximum length and full transparent prefix with β/δ. |
 | `module_tests` | Ordered witnesses, transparent and opaque aliases, equivalent but changed goals, proof count, 512 declarations, mixed prefix with exactly 32,762 proof nodes and one more. |
 | `check_tests` | All 25 signatures, universes through explicit `U 31`, scope, self-application, capture, depth, gas and dependent projections. Blood's arena rollback and peak live nodes are specific to its implementation. |
+| `graph_tests`, [graph budget tests](../integration/graph_budget_tests.blood) | [Graph](Checks/Graph.lean): independent writer, repaired nested frames, reversed imports, sibling slots, cross-module witness shifts, indirect opaque `Nat` witnesses `0` and `1`, and graph resource limits. |
 
 The Blood 0.0.22 conversion test and its Lean counterpart agree on all
 1,833 draws. Their byte sequence has SHA-256
@@ -229,6 +286,33 @@ executable and differential tests. Both are outside the ten literal kernel
 reductions. See [measurements](../docs/BENCHMARKS.md) for Blood costs
 and the [optional circuit tests](../prover/README.md#measured-limits)
 for examples where the checkers exhaust fuel at different sizes.
+
+### Graph replay
+
+The five packaged pairs run through both compiled checkers. These are
+deterministic counts from `blood-oath proof bench math/NAME.proof --dag --json`
+and [graphCorpus](Checks/Graph.lean). Conversion is included in Blood fuel.
+
+| Root | Modules | Declarations | Nodes | Blood fuel | Conversion | Peak Blood nodes | Lean fuel |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `unsigned` | 6 | 82 | 4,846 | 109,121 | 97,899 | 2,250 | 118,376 |
+| `mergesort` | 8 | 107 | 9,137 | 214,233 | 190,901 | 4,839 | 219,544 |
+| `index` | 22 | 282 | 28,595 | 861,564 | 778,892 | 11,615 | 895,940 |
+| `examples` | 23 | 291 | 28,959 | 870,736 | 787,198 | 11,615 | 905,541 |
+| `combined` | 27 | 365 | 33,502 | 961,066 | 867,436 | 11,615 | 1,003,600 |
+
+For each pair the tests check exact Lean fuel, fail one tick below it and
+reject an ill-typed imported proof with all integrity fields recomputed.
+Only `unsigned` among these five has a literal graph reduction in
+`KernelReplay.lean`. The separate reversed diamond is a synthetic example.
+
+Lean checks the 65,536-node limit for the serialized terms live at each
+declaration: start with 180 signature nodes, add each statement and body,
+then drop opaque bodies from the count. The formal environment retains
+their witnesses for the consistency proof. Lean uses immutable terms for
+synthesis and conversion; this count excludes their scratch allocations.
+Blood measures and limits its actual term arena, including scratch.
+Neither count bounds the whole process's heap or resident memory.
 
 ## Boundary
 

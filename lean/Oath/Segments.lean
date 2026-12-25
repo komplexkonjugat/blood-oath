@@ -2,8 +2,8 @@ import Oath.Module
 
 /- A large kernel reduction can retain all intermediate terms at once.
    Prove the same check in segments, threading the exact remaining fuel,
-   declarations and witnesses. This file is only for proving results about
-   checkModule. It supplies no additional input to the executable. -/
+   declarations and witnesses. The lemmas also apply inside each relocated
+   graph segment. They supply no additional input to the executable. -/
 namespace Oath.Segments
 
 def remaining {E : Env} (v : Valid E) (m : Module) (ps : List Terms) (gas : Nat) :=
@@ -23,6 +23,13 @@ theorem result (h : Derives E m ps F) : extend E m ps = F := by
   | done => rfl
   | defn k a b _ _ ih | thm k a b _ _ ih => simp [extend,k,a,b,ih]
 
+theorem append (a : Derives E m ps F) (b : Derives F n qs G) :
+    Derives E (m ++ n) (ps ++ qs) G := by
+  induction a with
+  | done => exact b
+  | defn k t p c _ ih => exact .defn k t p c (ih b)
+  | thm k t p c _ ih => exact .thm k t p c (ih b)
+
 theorem validAfter {E : Env} {v : Valid E} (h : remaining v m ps f = some k) :
     Valid (extend E m ps) := by
   obtain ⟨⟨⟨F,d⟩,_⟩,_,_⟩ := Option.map_eq_some_iff.mp h
@@ -33,27 +40,30 @@ private theorem discard (o : Option (α × Nat)) (p : α × Nat → β) :
     (o.bind (fun x => pure (p x,x.2))).map Prod.snd = o.map Prod.snd := by
   cases o <;> rfl
 
-/-- Compose two actual runs of the checker. The second requires validity
-    of the exact output of the first, with no reset of the fuel counter. -/
-theorem chain {E : Env} {v : Valid E} {m n : Module} {ps qs : List Terms} {f k l : Nat}
-    (h : remaining v m ps f = some k) (g : remaining (validAfter h) n qs k = some l) :
-    remaining v (m ++ n) (ps ++ qs) f = some l := by
+/-- Cancel or prepend an actual run of the checker. The continuation
+    uses exactly its output environment and remaining fuel. -/
+theorem resume {E : Env} {v : Valid E} {m n : Module} {ps qs : List Terms} {f k l : Nat}
+    (h : remaining v m ps f = some k) :
+    remaining v (m ++ n) (ps ++ qs) f = some l ↔
+      ∀ w : Valid (extend E m ps), remaining w n qs k = some l := by
   induction m generalizing ps f E with
   | nil =>
     cases ps with
     | nil =>
       have e : f = k := Option.some.inj h
       subst f
-      exact g
+      exact ⟨fun g _ => g,fun g => g v⟩
     | cons => contradiction
   | cons d ds ih =>
     cases f with
     | zero => contradiction
     | succ f =>
       have step : StateT.run tick (f+1) = some ((),f) := rfl
-      simp only [remaining,checkDecls,List.cons_append,StateT.run_bind,
-        step,Option.bind_eq_bind,Option.bind_some] at h ⊢
-      replace g : ∀ w : Valid (extend E (d::ds) ps), remaining w n qs k = some l := fun _ => g
+      simp only [remaining,checkDecls,StateT.run_bind,step,Option.bind_eq_bind,Option.bind_some] at h
+      conv =>
+        lhs
+        simp only [remaining,checkDecls,List.cons_append,StateT.run_bind,
+          step,Option.bind_eq_bind,Option.bind_some]
       split at h
       · contradiction
       split at h
@@ -61,13 +71,15 @@ theorem chain {E : Env} {v : Valid E} {m n : Module} {ps qs : List Terms} {f k l
         split at h
         · contradiction
         rename_i A s body b t p
-        simp only [extend,s,b,p,Option.getD_some,Option.isSome_some,↓reduceIte] at g
+        have ext : extend E (d::ds) ps = extend (E ++ [⟨A,t,true⟩]) ds ps := by
+          simp [extend,s,b,p]
+        rw [ext]
         simp only [StateT.run_bind,StateT.run_pure,Option.bind_eq_bind] at h ⊢
         cases eq : (declare E v A t).run f with
         | none => rw [eq] at h; contradiction
         | some res =>
           simp only [eq,Option.bind_some,discard] at h ⊢
-          exact ih h (g (validAfter h))
+          exact ih h
       · -- A theorem needs the next witness from the first segment.
         cases ps with
         | nil => contradiction
@@ -75,15 +87,26 @@ theorem chain {E : Env} {v : Valid E} {m n : Module} {ps qs : List Terms} {f k l
           simp only [List.cons_append] at h ⊢
           split at h
           · contradiction
-          rename_i A s b _ t p
-          simp only [extend,s,b,p,Option.getD_some,Option.getD_none,List.headD_cons,
-            Option.isSome_none,Bool.false_eq_true,↓reduceIte,List.tail_cons] at g
+          rename_i A s b t p
+          have ext : extend E (d::ds) (proof::rest) = extend (E ++ [⟨A,t,false⟩]) ds rest := by
+            simp [extend,s,b,p]
+          rw [ext]
           simp only [StateT.run_bind,StateT.run_pure,Option.bind_eq_bind] at h ⊢
           cases eq : (declare E v A t).run f with
           | none => rw [eq] at h; contradiction
           | some res =>
             simp only [eq,Option.bind_some,discard] at h ⊢
-            exact ih h (g (validAfter h))
+            exact ih h
+
+theorem chain {E : Env} {v : Valid E} {m n : Module} {ps qs : List Terms} {f k l : Nat}
+    (h : remaining v m ps f = some k) (g : remaining (validAfter h) n qs k = some l) :
+    remaining v (m ++ n) (ps ++ qs) f = some l := (resume h).mpr (fun _ => g)
+
+theorem derivesAfter {E : Env} {v : Valid E} (h : remaining v m ps f = some k) :
+    Derives E m ps (extend E m ps) := by
+  obtain ⟨⟨⟨F,d⟩,_⟩,_,_⟩ := Option.map_eq_some_iff.mp h
+  rw [result d]
+  exact d
 
 /-- Check aggregate bounds on the whole input, including label uniqueness
     across segment boundaries. -/

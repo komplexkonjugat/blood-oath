@@ -1,6 +1,7 @@
 import Checks.Framing
 import Checks.Conversion
 import Checks.Computation
+import Checks.Graph
 import Oath.Examples
 
 /- Run standalone, or give the release proofs directory and optionally
@@ -194,7 +195,10 @@ def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
   computation r
   conversion r
   framing r
-  if let some path := args.head? then corpus r path
+  graphTests r
+  if let some path := args.head? then
+    corpus r path
+    graphCorpus r path
   let count ← r.count.get
   if r.executables.isSome then IO.println s!"Lean and Blood CLI verdicts agree on {count} pairs"
   else IO.println s!"Lean checked {count} pairs"

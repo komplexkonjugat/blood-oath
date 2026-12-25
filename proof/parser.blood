@@ -6,6 +6,9 @@ struct Parser {
     depth: u64 = 0
     tree: Syntax = Syntax {}
     slots: Map<str, u32> = Map.new<str, u32>()
+    owner: str = ""
+    base: u64 = 0
+    declarations: u64 = oath.core.MAX_DECLARATIONS
 }
 
 priv fn Parser.at(p: Parser) -> Position { p.tokens[p.i].at }
@@ -33,6 +36,15 @@ priv fn Parser.name(mut p: Parser, anonymous: bool) -> Token fails { Diagnostic 
     }
     p.i += 1
     token
+}
+
+priv fn Parser.qualified_ref(mut p: Parser) -> Option<Token> fails { Diagnostic } {
+    if p.owner == "" || p.i+1 >= p.tokens.len() || p.tokens[p.i+1].text != "." { return .None }
+    let owner = p.tokens[p.i].clone()
+    if !starts_name(owner.text.byte(0)) { fail problem(owner.at,"syntax","expected module name") }
+    p.i += 2
+    let member = p.name(false)?
+    .Some(Token { text: qualified(owner.text,member.text), at: owner.at })
 }
 
 priv fn Parser.add(mut p: Parser, at: Position, move form: Form) -> u64 {
@@ -94,6 +106,7 @@ priv fn Parser.case_arm(mut p: Parser, tag: str) -> Case fails { Diagnostic } {
 
 priv fn Parser.atom(mut p: Parser) -> u64 fails { Diagnostic } {
     let at = p.at()
+    if p.qualified_ref()? is .Some(ref) { return p.add(at,.Name(ref.text)) }
     if p.eat("(") {
         let id = p.expr(1)?
         p.expect(")")?
@@ -207,8 +220,9 @@ priv fn Parser.infix(mut p: Parser) fails { Diagnostic } {
     if p.tree.operators.contains(op.text) { fail problem(op.at, "name", "operator already declared") }
     p.i += 1
     p.expect("=")?
-    let name = p.name(false)?
+    let name = p.qualified_ref()? ?? p.name(false)?
     let slot = p.slots.get_cloned(name.text) ?? fail problem(name.at, "name", "operator requires an earlier definition")
+    if slot == AMBIGUOUS { fail problem(name.at,"name","ambiguous `${name.text}`; use module.name") }
     p.tree.operators.insert(op.text.clone(), slot)
 }
 
@@ -239,7 +253,7 @@ priv fn Parser.body(mut p: Parser, theorem: bool, statements_only: bool) -> Opti
 
 priv fn Parser.item(mut p: Parser, statements_only: bool) fails { Diagnostic } {
     if p.eat("infix") { p.infix()?; return }
-    if p.tree.items.len() >= oath.core.MAX_DECLARATIONS {
+    if p.tree.items.len() >= p.declarations {
         fail problem(p.at(), "limit", "too many declarations")
     }
     let theorem = p.eat("theorem")
@@ -247,16 +261,16 @@ priv fn Parser.item(mut p: Parser, statements_only: bool) fails { Diagnostic } {
         fail problem(p.at(), "syntax", "expected `def`, `theorem` or `infix`; axioms are unavailable")
     }
     let name = p.name(false)?
-    if p.slots.contains(name.text) { fail problem(name.at, "name", "duplicate declaration `${name.text}`") }
+    if p.slots.contains(qualified(p.owner,name.text)) { fail problem(name.at, "name", "duplicate declaration `${name.text}`") }
     let parameters: Vec<Parameter> = if p.sees("(") { p.parameters(false)? } else { [] }
     p.expect("->")?
     let result = p.expr(1)?
     let body = p.body(theorem, statements_only)?
-    p.slots.insert(name.text.clone(), p.tree.items.len().to_u32())
+    register(mut p.slots,p.owner,name.text,(p.base+p.tree.items.len()).to_u32())
     p.tree.items.push(Item { name, theorem, parameters, result, body })
 }
 
-priv fn Parser.file(mut p: Parser, statements_only: bool) fails { Diagnostic } {
+fn Parser.file(mut p: Parser, statements_only: bool) fails { Diagnostic } {
     p.i = 0
     while !p.sees("") {
         p.item(statements_only)?

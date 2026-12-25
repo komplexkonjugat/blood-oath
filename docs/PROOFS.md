@@ -113,22 +113,84 @@ conversion work.
 ### Files and names
 
 An initial `import name` reads `name.proof` in the same directory. Imports
-are visited depth first, once per resolved path. The scope is a single
-ordered prefix with no forward references, cycles or duplicate global names.
+are visited depth first, once per resolved path. By default the checker
+collects the files into a single ordered module with no forward references,
+cycles or duplicate global names. Use [modular imports](#modular-imports)
+to give each file its own scope.
 Each file must contain complete declarations. `//` starts a line comment.
 Identifiers use ASCII letters, underscores and digits, start with a letter
 or underscore, and occupy at most 64 bytes. Local names can hide globals;
-diagnostics qualify hidden names with `global.`. Reusing an active local
-name is an error. `infix + = add` binds an operator to a previous
-declaration, with precedence `*`, then `+`/`-`, then `==`, then `->`.
+diagnostics in the default mode qualify hidden names with `global.`.
+Reusing an active local name is an error. `infix + = add` binds an
+operator to a previous declaration, with precedence `*`, then `+`/`-`,
+then `==`, then `->`.
 Numbers up to 64 abbreviate iterated `Succ`; the mathematical type has no
 such upper bound.
 
 Each import closure has limits of 32 files, 256 KiB of UTF-8 input and
 32,768 tokens. Expression nesting and local contexts are limited to 48.
 Line and column numbers start at one; columns and zero-based offsets count
-bytes. The [module limits](../kernel/RULES.md#ordered-modules) apply to
-all imported declarations together.
+bytes. In the default mode the [module limits](../kernel/RULES.md#ordered-modules)
+apply to all imported declarations together.
+
+### Modular imports
+
+Add `--dag` to a `proof` command to check each file as a separate module.
+For example, [combined.proof](../math/combined.proof) imports `examples`
+and `bridge`. Both libraries use arithmetic. They also give different
+meanings to `Run`, `Fits` and `done`. This declaration takes a sorted run
+and constructs an execution result containing its length:
+
+```text
+import examples
+import bridge
+
+def count_rows(r: mergesort.Run(Record,field)) -> run.Run {
+    returned(length(Record,fst(r)))
+}
+```
+
+In this scope, bare `Run` is ambiguous. Use the defining file's stem to
+qualify a name, including a transitive import. The rest of the example
+uses `unsigned.Fits` and `midpoint.Fits` for two different bounds, and
+`bridge.done` and `binary.done` for a correctness proof and an empty
+search result. A bare global is available only when exactly one visible
+declaration has that name. A later declaration in the importing file
+cannot break a tie. Local binders still have priority over bare globals.
+
+Every file must be named `name.proof` and contain at least one declaration.
+Its scope consists of its direct and transitive imports and earlier local
+declarations. Importing two siblings in a root gives neither sibling
+access to the other. Put each direct import on its own line, once, in
+the desired order. Shared dependencies are checked once. Conflicting
+imported infix bindings are rejected. The source limits above still
+apply to the whole closure. Each file has its own module limits and
+the closure also has [graph limits](../kernel/RULES.md#graph-limits).
+
+```sh
+blood-oath proof check math/combined.proof --dag
+blood-oath proof export math/combined.proof --dag --out build/combined.ogs
+blood-oath proof certify math/combined.proof --dag --out build/combined.ogp
+blood-oath proof replay math/combined.proof build/combined.ogp --dag
+blood-oath proof replay build/combined.ogs build/combined.ogp --dag --json
+blood-oath proof bench math/combined.proof --dag --json
+```
+
+Source replay reconstructs all dependencies, statements and transparent
+definitions. It skips balanced theorem bodies in **every** file; you can
+also write `;` in their place. Raw replay needs the independently selected
+`.ogs` and the matching `.ogp`. Both routes check the entire graph from
+scratch. The default `.ocs`/`.ocp` mode and `--dag` are explicit choices;
+there is no retry in another mode. Linked `prove --proof` attachments
+still use the exact ordered suffix described below.
+
+In the JSON report, `subject` is the digest of the complete `.ogs`,
+`graph.root` is the root module ID, and theorem names start with the
+zero-based module index in dependency postorder. The graph contains no
+file names. The example checks **365 declarations in 27 modules** with
+33,502 serialized nodes, exceeding the single-module limit of 32,768.
+See the [wire format](../kernel/RULES.md#graph-framing) and
+[independent replay costs](../lean/README.md#graph-replay).
 
 ## Attaching a proof to a Blood function
 

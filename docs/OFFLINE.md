@@ -1,4 +1,4 @@
-# Blood Oath 0.2.3 offline checks
+# Blood Oath offline checks
 
 Run these commands from the extracted `blood-oath/` directory. Keep the
 binary together with its `bin/std-store-oath`. No network access, separate
@@ -7,7 +7,7 @@ report Blood Oath `0.2.3`, Blood `0.0.22` and BIR version `31`. Regenerate
 linked proofs and caches when changing compiler images.
 
 ```sh
-sha256sum -c proofs/SHA256SUMS proofs/LINKED.sha256
+sha256sum -c proofs/SHA256SUMS proofs/LINKED.sha256 proofs/GRAPHS.sha256
 bin/blood-oath --version --json
 bin/blood-oath replay examples example.midpoint proofs/midpoint.ocp --dump
 bin/blood-oath replay examples example.midpoint_u32 proofs/midpoint_u32.ocp --dump
@@ -15,6 +15,8 @@ bin/blood-oath replay examples example.first proofs/first.ocp --dump
 bin/blood-oath proof check math/foundations.proof
 bin/blood-oath proof replay math/index.proof proofs/index.ocp
 bin/blood-oath proof replay proofs/index.ocs proofs/index.ocp --json
+bin/blood-oath proof replay math/combined.proof proofs/combined.ogp --dag
+bin/blood-oath proof replay proofs/combined.ogs proofs/combined.ogp --dag --json
 ```
 
 The first three replays link the functions again and reconstruct their
@@ -49,6 +51,15 @@ The three `counter_*` modules prove that specific defective implementations
 fail their specifications. `math/rejected/append_length.proof` should
 fail checking with exit 1. `proofs/LINKED.sha256` covers the three pairs
 bound to this compiler image, store, sources and linked intermediate code.
+
+`proofs/GRAPHS.sha256` covers five additional modular pairs (`.ogs`, `.ogp`):
+`unsigned`, `mergesort`, `index`, `examples` and `combined`. Use `--dag`
+for these pairs. The combined example imports both the search and execution
+libraries, including two distinct declarations each named `Run`, `Fits`
+and `done`. Check it with `bin/blood-oath proof bench math/combined.proof --dag`.
+Replay from source reconstructs the ordered imports, statements and
+transparent definitions. Raw replay needs an independently selected `.ogs`
+and checks every reachable module once, starting from the fixed signature.
 
 Review the definitions and claims in the source you intend to rely on.
 `proof replay` with source skips theorem bodies. With an independently

@@ -13,21 +13,21 @@
 
 Blood Oath extends [Blood](https://github.com/anomalyco/blood) to prove that functions satisfy their `requires` and `ensures` contracts on **every permitted input**, or return a concrete counterexample and the exact expression that trapped when they don't.
 
-- **Tiny Blood proof kernel:** Every claim is checked by a [761-line (621 code lines) dependent-type kernel](docs/PROGRESS.md#code-to-review) in `kernel/core/` with zero package dependencies, zero capabilities, and no user axioms.
+- **Small Blood proof kernel:** The [dependent-type kernel](kernel/RULES.md) checks ordered modules and graphs of imports in seven production files (862 lines, 704 excluding blanks and comments), with zero package dependencies, zero capabilities, and no user axioms.
 - **Fast, portable proof certificates:** Proof artifacts (`.ocp`) are ~15 KB for linked functions and replay from an empty environment in ~1.5 ms with no external solver and no Lean installation required at runtime.
 - **Exact counterexamples:** When a function or contract is wrong, Blood's evaluator confirms the failing input, trap kind, and source location before reporting `REFUTED`.
-- **Independently verified in Lean 4:** A standalone zero-Mathlib [Lean 4 development](lean/README.md) proves soundness and consistency of the formalized checker, with 65 theorem roots (3,798 declarations) independently rechecked by `nanoda`.
+- **Independent Lean 4 certification:** A standalone [Lean 4 development](lean/README.md) proves consistency and soundness of the formalized module and graph checkers. `nanoda` independently checked 114 theorem roots and their dependencies (4,819 declarations).
 
 We are building Blood Oath so humans and coding agents can write fast systems code in Blood and back it with small, independently checkable proofs rather than trusting the implementation or whoever wrote the proof.
 
 | Directory | Contents |
 |---|---|
-| [`kernel/core/`](kernel/core/) | The 621-line Blood dependent-type proof kernel and certificate checker |
+| [`kernel/core/`](kernel/core/) | The Blood proof kernel, module framing, and checked imports |
 | [`oath/`](oath/) | Linked BIR bridge, contract reconstruction, counterexample confirmation, and `blood-oath` CLI |
-| [`proof/`](proof/) & [`math/`](math/) | Dependent `.proof` language, elaborator, and pure mathematical library |
+| [`proof/`](proof/) & [`math/`](math/) | Dependent `.proof` language, elaborator, graph framing, and pure mathematical library |
 | [`examples/`](examples/) | Linked Blood functions, including two [`remaining` proofs](docs/PROOFS.md#attaching-a-proof-to-a-blood-function) |
 | [`lean/`](lean/README.md) | Independent Lean 4 metatheory, standalone replay executable, and `nanoda` audit |
-| [`docs/`](docs/PROGRESS.md) | Verification report, [benchmarks](docs/BENCHMARKS.md), [BIR bridge](docs/BRIDGE.md), and [proof guide](docs/PROOFS.md) |
+| [`docs/`](docs/PROGRESS.md) | 0.2.3 verification report and [benchmarks](docs/BENCHMARKS.md), [BIR bridge](docs/BRIDGE.md), and [proof guide](docs/PROOFS.md) |
 
 ## Why Blood?
 
@@ -184,21 +184,29 @@ The same `oath.core` kernel checks standalone [dependent `.proof` modules](docs/
 - **Length-indexed vectors ([`foundations.proof`](math/foundations.proof)):** `Vector<T, n>`, `append` returning `Vector<T, n + m>`, rejection of [off-by-one implementations](math/rejected/append_length.proof), and ordered fold laws.
 - **Stable sorting and binary search ([`sorting.proof`](math/sorting.proof), [`search.proof`](math/search.proof)):** Insertion and merge sort over arbitrary finite lists preserving duplicate order, plus lower/upper bounds proved to make at most `ceil(log₂(n + 1))` pivot comparisons.
 - **Exact stable index ([`index.proof`](math/index.proof)):** Combines sort and binary search to prove `lookup(T, build_index(T, records, key), target) == filter(T, fn(x) => same(key(x), target), records)` for arbitrary finite record lists.
+- **[Checked imports](docs/PROOFS.md#modular-imports):** [`combined.proof`](math/combined.proof) imports the index examples and the execution library. Its 27 modules contain 33,502 nodes. Each file keeps the 32,768-node limit and its own names, including `mergesort.Run` and `run.Run`.
 - **Negative controls:** 14 constructive refutations and 13 false-claim checks tested with fresh, matching digests.
 
 ```sh
 blood-oath proof check math/foundations.proof
 blood-oath proof certify math/index.proof --out build/index.ocp
 blood-oath proof replay math/index.proof build/index.ocp
+blood-oath proof bench math/combined.proof --dag
+blood-oath proof certify math/combined.proof --dag --out build/combined.ogp
+blood-oath proof replay math/combined.proof build/combined.ogp --dag
 ```
+
+For offline graph replay, export the specification as `.ogs`. The consumer selects the ordered dependencies, statements, and transparent definitions. The `.ogp` carries the theorem proofs. [Replay](kernel/RULES.md#checked-imports) checks every reachable module once, including shared dependencies.
 
 ### Independent Lean 4 certification (`lean/`)
 
-A standalone [Lean 4.37.1 development](lean/README.md) (zero Mathlib) formalizes the calculus and a separate functional checker, proving confluence, typed preservation, consistency under valid transparent and opaque extensions, and soundness (`checkModule_sound`). It compiles a standalone Lean replay binary, proves acceptance of ten literal modules directly by Lean kernel reduction, and exports 65 theorem roots (3,798 declarations) independently checked by `nanoda` under only `propext`, `Classical.choice`, and `Quot.sound`.
+The [Lean 4.37.1 development](lean/README.md) uses only the standard library. It proves confluence, typed preservation, consistency under valid transparent and opaque extensions, and soundness (`checkModule_sound`, `checkGraph_sound`). The [relocation proofs](lean/README.md#checked-imports-and-relocation) cover dependencies numbered in different orders by different modules.
+
+The compiled Lean checker replays all 21 standalone and [five modular pairs](lean/README.md#graph-replay). Lean's kernel also checks ten literal modules, the six-module `unsigned` graph, and a small reversed diamond. The independent `nanoda` check permits only `propext`, `Classical.choice`, and `Quot.sound`.
 
 ### Measured replay costs
 
-Median whole-process replay times on Linux x86-64 (Ryzen 9 9950X3D, Blood 0.0.22, release build; see [BENCHMARKS.md](docs/BENCHMARKS.md) for all 21 modules, ranges, memory, and methodology):
+Median whole-process replay times for the 0.2.3 release on Linux x86-64 (Ryzen 9 9950X3D, Blood 0.0.22; see [BENCHMARKS.md](docs/BENCHMARKS.md) for all 21 modules, ranges, memory, and methodology):
 
 | Module | Type | Nodes | Proof size (`.ocp`) | Blood replay (`.ocs`) | Blood replay (source) | Standalone Lean |
 |---|---|---:|---:|---:|---:|---:|
@@ -240,13 +248,13 @@ If the trusted base holds, you can rely on a `PROVED` result **without reading t
 **Current scope and what remains trusted:**
 - **Supported linked fragment:** Pure scalar programs over `()`, `bool`, `u8`–`u64` (up to 64 input bits), branches, acyclic direct calls, guarded arithmetic, unsigned widening, explicit unsigned wrapping add/sub, and [one bounded loop](docs/BRIDGE.md#one-bounded-loop) over an immutable local Boolean array. Recursion, multiplication, signed integers, and general loops return `UNKNOWN`.
 - **Entry contracts:** [Supported clauses](docs/BRIDGE.md#written-clauses) include ordered `requires` and `ensures`, comparisons, Boolean short-circuiting and checked arithmetic. Ordinary calls inside clauses are unsupported. Proof search and witness selection are bounded. A proof can establish exact admission and exclusion even when their counts are unavailable.
-- **Proved relative to Lean:** Calculus metatheory, consistency, soundness of the formalized Lean checker, and kernel-reduced acceptance of ten literal modules.
-- **Tested, not proved:** Agreement between the Blood and Lean checkers (1,256 differential cases), forged-certificate and subject-mutation rejection, and native execution vs. evaluator checks (589,824 exhaustive `u8` midpoint executions + native runs).
+- **Proved in Lean:** Calculus metatheory, consistency, soundness of the formalized checkers, scoped relocation, and kernel-reduced acceptance of ten standalone modules and the `unsigned` graph.
+- **Tested:** Agreement between the Blood and Lean checkers (1,618 differential cases), forged-certificate and subject-mutation rejection, and native execution vs. evaluator checks (589,824 exhaustive `u8` midpoint executions + native runs).
 - **Still trusted:** Lean's kernel, the Blood implementation of `oath.core`, certificate decoding, Blood source lowering, contract matching, BIR-to-logic translation, Blood's evaluator/runtime, and LLVM/native codegen. See the complete [trust report](docs/PROGRESS.md#still-trusted).
 
 ## Roadmap and open questions
 
-1. **Modular checked imports:** Split exported modules so larger developments don't hit the 32,768-node aggregate limit by repeating their full import closure ([DESIGN.md](DESIGN.md#scaling-proof-checking)).
+1. **Reusable program specifications:** Identify an approved domain and result independently of a particular implementation and its proof libraries ([graph and Claim identity](DESIGN.md#scaling-proof-checking)).
 2. **Independent BIR semantic validation:** Close the BIR translation trust gap by formally validating that generated proof obligations faithfully match linked BIR operational semantics.
 3. **Proof-directed optimization:** Use checked proofs to justify eliminating redundant runtime bounds and overflow checks in BIR.
 4. **Richer programs, ownership, and effects:** Extend loops to slices and mutable data (targeting Blood's [UTF-8 validator](#why-oath)), and formalize Blood's typed services and linear resources ([DESIGN.md](DESIGN.md#computation-ownership-and-effects)).

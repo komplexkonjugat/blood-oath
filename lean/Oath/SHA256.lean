@@ -1,6 +1,6 @@
 import Std
 
-/- FIPS 180-4, SHA-256 on the bounded OCS/OCP byte strings. This is
+/- FIPS 180-4, SHA-256 on bounded module and graph byte strings. This is
    framing code. The AST checker and its proof do not import it. -/
 namespace Oath
 
