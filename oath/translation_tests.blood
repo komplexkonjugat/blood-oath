@@ -8,12 +8,13 @@ priv fn translator_fault(dir: str, name: str, opt: Options, p: Program, t: Trace
 {
     let manifest = "$dir/test.oath"
     let src = std.sys.Fs.read_text(opt.frozen ?? fail Problem { why: "expected test manifest" })?
-    std.sys.Fs.write_atomic(manifest,src.replace("[3]","[1]"))?
+    std.sys.Fs.write_atomic(manifest,src.replace("[3]","[1]").replace("demo.double",opt.target))?
     std.sys.Fs.write_atomic("$dir/spec.proof","import machine\n$spec\n")?
     let fixture = "lean/Checks/$name-fault"
     std.sys.Fs.write_atomic("$dir/goal.proof",std.sys.Fs.read_text("$fixture.proof")?)?
     let a = specification(manifest,machine_library(p.base)?)?
-    if t.cycle is .Some { a.add_loops(loop_library(p.base)?)? }
+    if t.fueled() { a.add_loops(loop_library(p.base)?)? }
+    if t.recursion is .Some { a.add_recursion(recursion_library(p.base,a.prefix.len())?)? }
     let key = binding(a.claim,implementation(p))
     let good = frozen_roots(a,trace(p)?,key)?
     let bad = frozen_roots(a,t,key)?
@@ -32,7 +33,7 @@ priv fn translator_fault(dir: str, name: str, opt: Options, p: Program, t: Trace
     request.evidence = .Some(path)
     let .Err(error) = try frozen_report(p,request) else { assert false; return }
     assert error.why.contains("reconstructed goals")
-    // Machine and loops are the distributed libraries. Normalize only
+    // Machine, loops and recursion are distributed libraries. Normalize only
     // the two build-dependent subject labels in the other local frames.
     let root = graph.len()-1
     graph[root].spec.entries[0].name = "entry"
@@ -45,6 +46,44 @@ priv fn translator_fault(dir: str, name: str, opt: Options, p: Program, t: Trace
         hex = "$hex$s\n$e\n"
     }
     assert std.sys.Fs.read_text("$fixture.hex")? == hex
+}
+
+test "a translator erasing a recursive addition guard or reversing a returned field proves a false specification" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-recursive-fault")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    for name in ["rise","field"] {
+        let opt = double_options()
+        opt.file = "lean/Checks/$name-fault.blood"
+        opt.target = "demo.$name"
+        let p = compile(std.sys.Fs.read_text(opt.file)?,opt.target)?
+        let t = trace(p)?
+        let bytes = std.enc.hex_str(p.module.bytes.view_of())
+        assert std.sys.Fs.read_text("lean/Checks/$name-bir.hex")? == "$bytes\n"
+        assert t.recursion is .Some(Recursion { function: 1 })
+        let value = "1"
+        if name == "rise" {
+            let high: Vec<u64> = [maximum(63)]
+            assert normal_value(p,t,[5],"recursive addition",true)? == 6
+            let (v,at) = confirm_trap(p,t,high,true)?
+            assert at.function == 1 && v.trap == "integer_overflow"
+            let i = t.events.len()-2
+            let .Guard { result, .. } = t.events[i] else { assert false; return }
+            assert i > t.step_start && t.events[i-1] is .Call && t.events[i+1] is .Return(x) && x == result
+            t.events[i] = .Return(result)
+            let _ = t.events.pop()?
+            assert t.observe(high,true)? is .Normal(0)
+            value = "1+x"
+        } else {
+            assert normal_value(p,t,[5],"returned field",true)? == 2
+            let .Return(x) = t.events[1] else { assert false; return }
+            assert t.step_start == 2 && t.values[x].expr is .Bound(Payload { high: true, level: 0 })
+            assert t.values[x-1].expr is .Bound(Payload { high: false, level: 0 })
+            t.events[1] = .Return(x-1)
+            assert t.observe([5],true)? is .Normal(1)
+        }
+        translator_fault(temp.path(),name,opt,p,t,
+            "def D(x: Nat) -> Bool { I64NatBool(x) }\ndef S(x: Nat) -> Nat { $value }")?
+    }
 }
 
 test "a translator omitting a multiplication guard certifies an overflowing square" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {

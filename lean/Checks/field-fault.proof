@@ -1,0 +1,37 @@
+import spec
+import loops
+import recursion
+
+// The altered projection reads the first component instead of the second.
+theorem entry(n: Nat) ->
+  Terminates(D(n),fn(r: Nat) => r == S(n),fn(k: Nat) =>
+    guard(I64NatBool(n),
+      with_depth(And(Nat,Nat),pair(0,0),fn(s: Nat,more: Nat -> Outcome(And(Nat,Nat))) =>
+        select(And(Nat,Nat),same(s,0),yield_value(And(Nat,Nat),pair(1,2)),
+          bind(And(Nat,Nat),pair(0,0),more(0),fn(v) => yield_value(And(Nat,Nat),pair(fst(v),snd(v))))),
+        k,fn(f) => invoke(And(Nat,Nat),f(n),fn(v) => returned(fst(v)))))) {
+    fn(h) =>
+    let R = And(Nat,Nat);
+    let z: R = pair(0,0);
+    let v: R = pair(1,2);
+    let P = fn(r: Nat) => r == 1;
+    let give = fn(w: R) => yield_value(R,pair(fst(w),snd(w)));
+    let step: Body(R) = fn(s,more) =>
+        select(R,same(s,0),yield_value(R,v),bind(R,z,more(0),give));
+    let t = recur(R,z,step,2,n);
+    let finish = fn(w: R) => returned(fst(w));
+    let ok = select_ok(R,fn(w) => w == v,same(n,0),yield_value(R,v),
+        bind(R,z,recur(R,z,step,1,0),give),fn(_) => pair(refl,refl),fn(_) => pair(refl,refl));
+    pair(2,visit_guard(P,I64NatBool(n),invoke(R,t,finish),h,invoke_value(R,P,t,finish,v,ok,pair(refl,refl))))
+}
+
+theorem live ->
+  Live(D(5),fn(k: Nat) =>
+    guard(I64NatBool(5),
+      with_depth(And(Nat,Nat),pair(0,0),fn(s: Nat,more: Nat -> Outcome(And(Nat,Nat))) =>
+        select(And(Nat,Nat),same(s,0),yield_value(And(Nat,Nat),pair(1,2)),
+          bind(And(Nat,Nat),pair(0,0),more(0),fn(v) => yield_value(And(Nat,Nat),pair(fst(v),snd(v))))),
+        k,fn(f) => invoke(And(Nat,Nat),f(5),fn(v) => returned(fst(v)))))) {
+    let ok = i64_bound(5,num_bound(5,63));
+    pair(2,pair(ok,refl))
+}

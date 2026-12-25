@@ -1,0 +1,12 @@
+namespace demo
+
+// The recursive arm returns the two distinct components to its caller.
+priv fn fields(n: i64) -> (i64, i64) {
+    if n == 0 { return (1, 2) }
+    fields(0)
+}
+
+pub fn field(n: i64) -> i64 {
+    let (_, b) = fields(n)
+    b
+}

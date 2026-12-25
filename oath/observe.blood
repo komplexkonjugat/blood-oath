@@ -9,10 +9,19 @@ priv const OBSERVATION_WORK: u64 = 2000000
 @derive(Copy)
 enum Outcome {
     Normal(u64)
+    Descend { arg: u64, site: Site, resume: u64 }
+    Yield { first: u64, second: u64 }
     Continue(u64)
     Repeat
     Excluded
     Fault { kind: Option<compiler.BirTrapKind>, site: Site, caller: Option<Site> = .None }
+}
+
+priv struct Activation {
+    arg: u64 = 0
+    caller: Option<Site> = .None
+    resume: u64 = 0
+    results: Vec<(u64,u64)> = []
 }
 
 priv fn flag(b: bool) -> u64 { if b { 1 } else { 0 } }
@@ -40,7 +49,8 @@ fn compute(op: compiler.BirBinOp, a: u64, b: u64, w: u64) -> (u64,bool) fails { 
 fn Trace.observe(t: Trace, input: Vec<u64>, frozen: bool = false) -> Outcome fails { Problem } {
     let work = OBSERVATION_WORK
     t.bounded(input,mut work,frozen)? ?? fail Problem {
-        why: if t.cycle is .Some { "loop observation budget exhausted" } else { "scan exceeded its visit bound" }
+        why: if t.recursion is .Some { "recursive observation budget exhausted" }
+            else if t.cycle is .Some { "loop observation budget exhausted" } else { "scan exceeded its visit bound" }
     }
 }
 
@@ -53,31 +63,49 @@ priv fn Trace.bounded(t: Trace, input: Vec<u64>, mut work: u64, frozen: bool = f
     }
     let cursor = 0u64
     let state: Vec<u64> = if t.cycle is .Some(s) { Vec.filled(s.cells.len(),0u64) } else { [] }
-    let visits = if t.cycle is .Some { REPLAY_STEPS } else { t.inputs+1 }
-    let start = 0u64
+    let visits = if t.fueled() { REPLAY_STEPS } else { t.inputs+1 }
+    let current = Activation {}
+    let stack: Vec<Activation> = []
     for _i in 0..visits {
-        if t.cycle is .Some {
+        if t.fueled() {
             let cost = t.values.len()+t.events.len()+1
             if work < cost { return .None }
             work -= cost
         }
-        let outcome = t.visit(input,cursor,frozen,start,mut state)?
+        let outcome = t.visit(input,cursor,frozen,current,mut state)?
         match outcome {
             .Continue(next) => cursor = next
-            .Repeat => start = t.step_start
+            .Repeat => current.resume = t.step_start
+            .Descend { arg, site, resume } => {
+                current.resume = resume
+                stack.push(move current)
+                current = Activation { arg, caller: .Some(site), resume: t.step_start }
+            }
+            .Yield { first, second } => {
+                current = stack.pop() ?? fail Problem { why: "missing recursive continuation" }
+                current.results.push((first,second))
+            }
             _ => return .Some(outcome)
         }
     }
     .None
 }
 
-priv fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64, frozen: bool, start: u64, mut state: Vec<u64>)
+priv fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64, frozen: bool, current: Activation, mut state: Vec<u64>)
     -> Outcome fails { Problem } {
     let vs = input.clone()
     let ok = Vec.filled(t.inputs,true)
     for i in t.inputs..t.values.len() {
         let (v,valid) = match t.values[i].expr {
             .Input => fail Problem { why: "unexpected input" }
+            .Formal => (current.arg,true)
+            // Only executed events consume these values. The continuation
+            // is evaluated afresh each time a callee adds a binding.
+            .Bound(result) => {
+                let (a,b) = current.results.get_cloned(result.level) ?? (0u64,0u64)
+                (if result.high { b } else { a },true)
+            }
+            .Tuple { .. } => (0u64,true) // fields have their own expression IDs
             .Carried(index) => (state[index],true)
             .Cursor => (cursor,true)
             .Read(i) => if vs[i] < input.len() { (input[vs[i]],true) } else { (0u64,false) }
@@ -89,14 +117,24 @@ priv fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64, frozen: bool, start:
         vs.push(v)
         ok.push(valid)
     }
-    let at = start
+    let at = current.resume
     while at < t.events.len() {
         let event = t.events[at]
         at += 1
         match event {
             .Guard { result, site, trap } => if !ok[result] { return .Fault { kind: trap, site } }
             .Branch { condition, other } => if vs[condition] == 0 { at = other }
-            .Return(value) => return .Normal(vs[value])
+            .Call { input: arg, site, level } => {
+                if level != current.results.len() { fail Problem { why: "invalid recursive binding" } }
+                return .Descend { arg: vs[arg], site, resume: at }
+            }
+            .Return(value) => {
+                if current.caller is .None { return .Normal(vs[value]) }
+                if t.values[value].expr is .Tuple { first, second } {
+                    return .Yield { first: vs[first], second: vs[second] }
+                }
+                return .Yield { first: vs[value], second: 0 }
+            }
             .Continue(next) => return .Continue(vs[next])
             .Enter(i) | .Back(i) => {
                 // Every right hand side sees the same old state.
@@ -105,8 +143,10 @@ priv fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64, frozen: bool, start:
             }
             // Only contract mode lets an entry precondition exclude an
             // input. OnDomain requires a normal return everywhere D holds.
-            .Trap { kind: .RequiresViolation, caller: .None, .. } if !frozen => return .Excluded
-            .Trap { kind, site, caller } => return .Fault { kind: .Some(kind), site, caller }
+            .Trap { kind: .RequiresViolation, caller: .None, .. } if !frozen && current.caller is .None => return .Excluded
+            .Trap { kind, site, caller } => return .Fault {
+                kind: .Some(kind), site, caller: if caller is .Some { caller } else { current.caller }
+            }
         }
     }
     fail Problem { why: "execution has no outcome" }
@@ -171,18 +211,18 @@ fn examples(t: Trace, limit: u64) -> Option<Vec<u64>> fails { Problem } {
             if kind is .Some { return .Some(move args) }
             if gap is .None { gap = .Some(site) }
         }
-        if t.cycle is .Some && p.work <= t.values.len()+t.events.len() { break }
+        if t.fueled() && p.work <= t.values.len()+t.events.len() { break }
     }
     if gap is .Some { fail Problem { why: "compiler-inferred guard is false", site: gap } }
     .None
 }
 
 priv fn Probes.returns(mut p: Probes, t: Trace, args: Vec<u64>) -> bool fails { Problem } {
-    if p.remaining == 0 || (t.cycle is .Some && p.work <= t.values.len()+t.events.len()) {
+    if p.remaining == 0 || (t.fueled() && p.work <= t.values.len()+t.events.len()) {
         fail Problem { why: "normal-return witness search exhausted" }
     }
     p.remaining -= 1
-    if t.cycle is .Some { return t.bounded(args,mut p.work)? is .Some(.Normal) }
+    if t.fueled() { return t.bounded(args,mut p.work)? is .Some(.Normal) }
     t.observe(args)? is .Normal
 }
 

@@ -92,7 +92,11 @@ priv fn Display.show(mut out: Display, m: oath.core.Module, g: oath.core.Terms, 
             args.reverse()
             let inner = "$pad  "
             for i in 0..args.len() {
-                let split = name == "loops.EqualRuns" || ((name == "branch" || name == "machine.branch") && i > 0) ||
+                let split = name == "loops.EqualRuns" ||
+                    ((name == "select" || name == "recursion.select" || name == "with_depth" || name == "recursion.with_depth") && i >= 2) ||
+                    ((name == "bind" || name == "recursion.bind" || name == "invoke" || name == "recursion.invoke" ||
+                      name == "require" || name == "recursion.require") && i+1 == args.len()) ||
+                    ((name == "branch" || name == "machine.branch") && i > 0) ||
                     ((name == "guard" || name == "machine.guard") && i == 1) ||
                     ((name == "Correct" || name == "Admitted" || name == "machine.Admitted" ||
                       name == "machine.OnDomain" || name == "Exact" || name == "Live" ||
@@ -121,8 +125,11 @@ fn dump(spec: [u8]) -> str fails { Problem } {
     let scan = m.entries.len() > SCAN_SIZE && m.entries[SCAN_SIZE].name == "visit"
     let machine = m.entries.len() > MACHINE_SIZE && m.entries[BASE_SIZE].name == "bit0"
     let loops = machine && m.entries.len() > LOOPS_SIZE && m.entries[MACHINE_SIZE].name == "Step"
-    let digest = if loops { LOOPS_SHA256 } else if scan { SCAN_SHA256 } else if machine { MACHINE_SHA256 } else { BASE_SHA256 }
-    let start = if loops { LOOPS_SIZE } else if scan { SCAN_SIZE } else if machine { MACHINE_SIZE } else { BASE_SIZE }
+    let rec = loops && m.entries.len() > RECURSION_SIZE && m.entries[LOOPS_SIZE].name == "Outcome"
+    let digest = if rec { RECURSION_SHA256 } else if loops { LOOPS_SHA256 } else if scan { SCAN_SHA256 }
+        else if machine { MACHINE_SHA256 } else { BASE_SHA256 }
+    let start = if rec { RECURSION_SIZE } else if loops { LOOPS_SIZE } else if scan { SCAN_SIZE }
+        else if machine { MACHINE_SIZE } else { BASE_SIZE }
     if m.entries.len() <= start { fail Problem { why: "missing linked goal" } }
     let base = oath.core.Module { entries: [m.entries[i].clone() for i in 0..start] }
     require_pin(base,start,digest)?
@@ -154,7 +161,7 @@ priv fn Display.parameters(mut out: Display, p: Program, t: Trace, g: Tree, labe
     out.names.truncate(0)
     if label == "progress" { out.bind(g,"xs"); return }
     if label.starts_with("live_") {
-        if t.cycle is .Some { out.loop_names(g) }
+        if t.fueled() { out.loop_names(g) }
         return
     }
     if label == "all_widths" { out.bind(g,"w"); out.bind(g,"wide") }
@@ -164,7 +171,7 @@ priv fn Display.parameters(mut out: Display, p: Program, t: Trace, g: Tree, labe
     for i in 0..t.inputs {
         if t.values[i].width >= 8 { out.bind(g,"fits_${p.sources[0].params[i]}") }
     }
-    if t.cycle is .Some { out.loop_names(g) } else { out.bind(g,"r") }
+    if t.fueled() { out.loop_names(g) } else { out.bind(g,"r") }
 }
 
 priv fn Display.loop_names(mut out: Display, g: Tree) {
@@ -173,6 +180,9 @@ priv fn Display.loop_names(mut out: Display, g: Tree) {
     out.bind(g,"k")
     out.bind(g,"s")
     out.bind(g,"more")
+    if g.slots.contains("with_depth") {
+        for i in 0..8 { out.bind(g,"result$i") }
+    }
 }
 
 /// Render the exact signature before proof search. Parse it back against
@@ -215,18 +225,21 @@ fn template(p: Program) -> str needs { std.sys.Fs } fails { Problem } {
     text
 }
 
-priv fn graph_labels(g: Tree, ext: u64) -> oath.core.Module {
+priv fn graph_labels(g: Tree, loops: bool) -> oath.core.Module {
     let m = oath.core.Module {}
+    let rec = if g.slots.contains("with_depth") { RECURSION_SIZE-LOOPS_SIZE } else { 0u64 }
+    let ext = if loops { LOOPS_SIZE-MACHINE_SIZE } else { 0u64 }
     for i in 0..g.names.len() {
         let name = g.names[i]
-        let label = if i >= g.names.len()-ext { "loops.$name" } else { name.clone() }
+        let label = if i >= g.names.len()-rec { "recursion.$name" }
+            else if i >= g.names.len()-rec-ext { "loops.$name" } else { name.clone() }
         m.entries.push(oath.core.Declaration { name: label, statement: oath.core.Terms {} })
     }
     m
 }
 
 fn dump_equation(e: Equation, p: Program) -> str fails { Problem } {
-    let m = graph_labels(e.tree,LOOPS_SIZE-MACHINE_SIZE)
+    let m = graph_labels(e.tree,true)
     let out = Display { linked_graph: true }
     for param in p.sources[0].params { out.bind(e.tree,param) }
     out.bind(e.tree,"h")
@@ -242,15 +255,20 @@ fn dump_equation(e: Equation, p: Program) -> str fails { Problem } {
 /// The holes are skipped here and rejected on an actual proof submission.
 fn frozen_template(p: Program, a: Approved, roots: Roots) -> str fails { Problem } {
     let g = a.tree()
-    let ext = if a.loops is .Some(part) { part.spec.entries.len() } else { 0u64 }
-    let m = graph_labels(g,ext)
+    let m = graph_labels(g,a.loops is .Some)
     let out = Display { linked_graph: true }
     let header = "import spec\n"
     let deps: Vec<u64> = [a.prefix.len()-1]
     if a.loops is .Some {
-        let loop_info = trace(p)?.cycle ?? fail Problem { why: "missing loop in linked template" }
-        header = "${header}import loops\n${loop_info.comments()}"
+        header = "${header}import loops\n"
         deps.push(a.prefix.len())
+        if a.recursion is .Some {
+            header = "${header}import recursion\n"
+            deps.push(a.prefix.len()+1)
+        } else {
+            let loop_info = trace(p)?.cycle ?? fail Problem { why: "missing loop in linked template" }
+            header = "$header${loop_info.comments()}"
+        }
     }
     let text = ""
     for i in 0..roots.roles.len() {
@@ -274,7 +292,7 @@ fn frozen_template(p: Program, a: Approved, roots: Roots) -> str fails { Problem
     if header.len+text.len > sources.remaining || sources.edges < deps.len() { fail Problem { why: "proof template exceeds import budget" } }
     sources.imports.push(oath.proof.Imports { name: "goal", deps })
     sources.texts.push(text.clone())
-    let graph = compile_graph(sources,a.prefix[0],true,a.loops)?
+    let graph = compile_graph(sources,a.prefix[0],true,a.loops,a.recursion)?
     let last = graph.len()-1
     seal_roles(roots,mut graph[last])?
     require_roots(a,roots,graph)?

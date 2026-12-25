@@ -1,0 +1,108 @@
+namespace oath
+
+test "recursive contract checks the entry, every callee, and both roles under the pinned library" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-recede")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let path = "${temp.path()}/attached.proof"
+    let src = std.sys.Fs.read_text("examples/recede.blood")?
+    let p = compile(src,"demo.recede")?
+    let t = trace(p)?
+    assert t.recursion is .Some(Recursion { function: 0, pair: false }) && t.step_start > 0
+    let goals = template(p)?
+    for token in [RECURSION_SHA256,"with_depth(","bind(","invoke(","abort(","denied","Live("] {
+        assert goals.contains(token)
+    }
+    assert !goals.contains("Descends(") && !goals.contains("rec_total(")
+    assert t.observe([0])? is .Excluded && t.observe([0],true)? is .Fault { kind: .Some(.RequiresViolation), .. }
+    let _ = confirm_trap(p,t,[0],true)?
+    for i in 1..256 { assert normal_value(p,t,[i],"recursive byte")? == 1 }
+    let key = p.key.hex()
+    let text = std.sys.Fs.read_text("examples/recede.proof")?
+        .replace("entry_KEY","entry_${key[0..32]}").replace("live_KEY","live_${key[32..64]}")
+    for bad in [goals,text.replace("more(sub(s,1))","more(s)"),text.replace("denied","fault"),
+                text.replace("abort(Nat,0)","yield_value(Nat,0)"),text.replace("fn(n: Nat) => n;","fn(n: Nat) => 0;")] {
+        assert bad != text
+        std.sys.Fs.write_atomic(path,bad)?
+        assert (try generate(p,0,.Some(path.clone()))) is .Err
+    }
+    std.sys.Fs.write_atomic(path,text)?
+    let e = generate(p,0,.Some(path.clone()))?
+    std.sys.Fs.remove(path)?
+    p.base = "absent"
+    assert replay(p,e)? is .Proved { admitted: "255", excluded: "1", nodes: 17541, .. }
+    let m = parse_spec(e.spec.view_of())?
+    let cost = oath.core.replay_module(m,e.body.view_of())?
+    assert (cost.fuel,cost.peak_nodes) == (497258,6979)
+    let q = compile(src.replace("recede(x - 1)","recede(x - 2)"),"demo.recede")?
+    let u = trace(q)?
+    for frozen in [true,false] {
+        let (bad,_) = confirm_trap(q,u,[4],frozen)?
+        assert bad.trap == "requires_violation" && bad.at.expression == "recede(x - 2)"
+        assert bad.requires_at is .Some(loc) && loc.expression == "x > 0"
+    }
+    assert (try replay(q,relabel(q,e)?)) is .Err
+}
+
+test "recursive observation keeps sibling results and stops at the first failing call" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let source = "fn f(n: u8) -> u8 { if n == 0 { return 7 }; if n == 1 { return 2 }; f(n-1) - f(n-2) }"
+    let p = compile(source,"f")?
+    let t = trace(p)?
+    assert normal_value(p,t,[0],"first")? == 7 && normal_value(p,t,[1],"second")? == 2
+    let (bad,_) = confirm_trap(p,t,[3],false)?
+    assert bad.trap == "integer_overflow"
+    let src = "fn f(n: u8) -> u8 requires n > 0 { if n == 1 { return 1 }; f(0) + f(n) }"
+    let q = compile(src,"f")?
+    let u = trace(q)?
+    assert u.observe([0])? is .Excluded
+    let (first,_) = confirm_trap(q,u,[2],false)?
+    assert first.trap == "requires_violation" && first.at.expression == "f(0)"
+    let spin = compile("fn f(n: u8) -> u8 { if n == 0 { return 0 }; f(n) }","f")?
+    let s = trace(spin)?
+    assert normal_value(spin,s,[0],"zero")? == 0
+    assert (try s.observe([1])) is .Err(Problem { why: "recursive observation budget exhausted" })
+    assert (try replay(spin,Evidence { body: encode(spin.key,move Claim.Violation([1])) })) is .Err
+    assert (try verified(spin)) is .Err
+}
+
+test "recursive signed arithmetic distinguishes negative results from genuine overflow" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let src = "fn f(n: i64) -> i64 { if n == 0 { return 1 }; f(0) - n }"
+    let p = compile(src,"f")?
+    let t = trace(p)?
+    assert normal_value(p,t,[1],"zero",true)? == 0
+    assert t.observe([2],true)? is .Fault { kind: .None, .. }
+    let .Err(error) = try confirm_trap(p,t,[2],true) else { assert false; return }
+    assert error.why.contains("outside representation")
+    let actual = execute(p,t,[2])?
+    assert actual is .Bits { bits: std.u64.MAX }
+    let q = compile(src.replace("f(0) - n","f(0) + n"),"f")?
+    let (bad,_) = confirm_trap(q,trace(q)?,[maximum(63)],true)?
+    assert bad.trap == "integer_overflow"
+    let d = manifest(DOUBLE_PATH)?
+    for divisor in ["n","2"] {
+        let source = "namespace demo\nfn double(n: i64) -> i64 { if n == 0 { return 0 }; double(0) % $divisor }"
+        let r = compile(source,"demo.double")?
+        let u = trace(r)?
+        if divisor == "2" {
+            // Stock Blood rejects literal % 0 before lowering. Mutate the
+            // decoded constant to exercise the verifier's own rejection.
+            require_interface(d,r,u)?
+            for v in mut u.values { if v.expr is .Literal(2) { v.expr = .Literal(0) } }
+        }
+        assert (try require_interface(d,r,u)) is .Err(Problem { why: "frozen division and remainder require constant divisors greater than zero" })
+    }
+}
+
+test "recursive cuts refuse mutual recursion, extra measures, loops and non-pair tuples" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    for src in [
+        "fn f(n: u8) -> u8 { g(n) }\nfn g(n: u8) -> u8 { f(n) }",
+        "fn f(n: u8) -> u8 { if n == 1 { return g(n) }; f(n) }\nfn g(n: u8) -> u8 { f(n) }",
+        "fn f(n: u8) -> u8 { if n == 1 { return g(n) }; f(n) }\nfn g(n: u8) -> u8 { g(n) }",
+        "fn f(n: u8, m: u8) -> u8 { f(m,n) }",
+        "fn f(n: u8) -> u8 { let k=n; while k>0 { k-=1 }; f(k) }",
+        "fn f(n: i64) -> i64 { let (a,_,_)=g(n); a }\nfn g(n: i64) -> (i64,i64,i64) { g(n) }",
+        "fn f(n: u8) -> u8 { let (a,_)=g(n); a }\nfn g(n: u8) -> (u8,u8) { g(n) }"
+    ] {
+        let p = compile(src,"f")?
+        assert (try trace(p)) is .Err
+    }
+}

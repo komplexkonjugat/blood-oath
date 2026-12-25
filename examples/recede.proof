@@ -1,0 +1,78 @@
+// Instantiate the labels from --dump-obligations for the current subject.
+theorem entry_KEY(x: Nat, fits_x: Fits(8,x)) ->
+  Exact(lt(0,x),fn(r: Nat) => Holds(same(r,1)),fn(k: Nat) =>
+    with_depth(Nat,0,fn(s: Nat,more: Nat -> Outcome(Nat)) =>
+      select(Nat,lt(0,s),
+        select(Nat,same(s,1),
+          select(Nat,same(1,1),yield_value(Nat,1),abort(Nat,0)),
+          require(Nat,0,le(1,s),bind(Nat,0,more(sub(s,1)),fn(r) =>
+            select(Nat,same(r,1),yield_value(Nat,r),abort(Nat,0))))),
+        abort(Nat,0)),k,fn(f) =>
+      branch(lt(0,x),
+        branch(same(x,1),branch(same(1,1),returned(1),fault),
+          guard(le(1,x),invoke(Nat,f(sub(x,1)),fn(r) => branch(same(r,1),returned(r),fault)))),
+        denied))) {
+    let output = fn(r: Nat) => Holds(same(r,1));
+    let result = fn(_: Nat,r: Nat) => r == 1;
+    let positive = fn(n: Nat) => Lt(0,n);
+    let size = fn(n: Nat) => n;
+    let check = fn(r: Nat) => select(Nat,same(r,1),yield_value(Nat,r),abort(Nat,0));
+    let step: Body(Nat) = fn(s,more) =>
+        select(Nat,lt(0,s),select(Nat,same(s,1),check(1),
+            require(Nat,0,le(1,s),bind(Nat,0,more(sub(s,1)),check))),abort(Nat,0));
+    let down: forall(s: Nat) -> Lt(0,s) -> Fails(same(s,1)) ->
+            And(Lt(0,sub(s,1)),Lt(sub(s,1),s)) =
+        fn(s,h,no) =>
+        let big: Lt(1,s) = cases le(s,1) {
+            True(t) => void(Lt(1,s),clash(same(s,1),both_intro(le(s,1),le(1,s),t,h),no))
+            False(f) => not_le(s,1,f)
+        };
+        let eq = restore(1,s,h);
+        pair(rewrite(symm(eq),Le(2),big),rewrite(eq,Le(Succ(sub(s,1))),le_refl(Succ(sub(s,1)))));
+    let descent: Descends(Nat,positive,size,result,step) =
+        fn(s,more,h,ih) =>
+        let branch_ok = select_ok(Nat,result(s),same(s,1),check(1),
+            require(Nat,0,le(1,s),bind(Nat,0,more(sub(s,1)),check)),fn(_) => pair(refl,refl),
+            fn(no) =>
+                let d = down(s,h,no);
+                let call = ih(sub(s,1),fst(d),snd(d));
+                require_ok(Nat,0,result(s),le(1,s),bind(Nat,0,more(sub(s,1)),check),h,
+                    bind_value(Nat,0,result(s),more(sub(s,1)),check,1,call,pair(refl,refl))));
+        rewrite(symm(h),fn(c) => Delivers(Nat,result(s),select(Nat,c,
+            select(Nat,same(s,1),check(1),require(Nat,0,le(1,s),bind(Nat,0,more(sub(s,1)),check))),
+            abort(Nat,0))),branch_ok);
+    let finish = fn(r: Nat) => branch(same(r,1),returned(r),fault);
+    pair(fn(h) =>
+        let end: Returns(output,finish(1)) = pair(refl,refl);
+        cases same(x,1) {
+            True(one) => rw(h,rw(one,pair(0,end)))
+            False(no) =>
+                let d = down(x,h,no);
+                let ok = rec_total(Nat,0,positive,size,result,step,descent,sub(x,1),fst(d));
+                let call = recur(Nat,0,step,fst(ok),sub(x,1));
+                let ret = invoke_value(Nat,output,call,finish,1,snd(ok),end);
+                rw(h,rw(no,pair(fst(ok),visit_guard(output,le(1,x),invoke(Nat,call,finish),h,ret))))
+        },
+        fn(h) =>
+            let bad: Fails(lt(0,x)) = cases lt(0,x) {
+                True(t) => void(Fails(lt(0,x)),clash(neg(lt(0,x)),h,neg_false(lt(0,x),t)))
+                False(f) => f
+            };
+            rw(bad,refl))
+}
+
+theorem live_KEY ->
+  Live(lt(0,1),fn(k: Nat) =>
+    with_depth(Nat,0,fn(s: Nat,more: Nat -> Outcome(Nat)) =>
+      select(Nat,lt(0,s),
+        select(Nat,same(s,1),
+          select(Nat,same(1,1),yield_value(Nat,1),abort(Nat,0)),
+          require(Nat,0,le(1,s),bind(Nat,0,more(sub(s,1)),fn(r) =>
+            select(Nat,same(r,1),yield_value(Nat,r),abort(Nat,0))))),
+        abort(Nat,0)),k,fn(f) =>
+      branch(lt(0,1),
+        branch(same(1,1),branch(same(1,1),returned(1),fault),
+          guard(le(1,1),invoke(Nat,f(sub(1,1)),fn(r) => branch(same(r,1),returned(r),fault)))),
+        denied))) {
+    pair(0,pair(refl,refl))
+}

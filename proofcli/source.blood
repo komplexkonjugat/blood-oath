@@ -16,7 +16,7 @@ pub struct Sources {
     parts: Vec<Part> = []
     texts: Vec<str> = []
     imports: Vec<oath.proof.Imports> = []
-    // The consumer reserves machine, spec and (for loop goals) loops.
+    // The consumer reserves machine, spec and the applicable extensions.
     // Sibling files can never replace an installed import.
     fixed: Map<str,u64> = Map.new()
     edges: u64 = oath.core.GRAPH_EDGES

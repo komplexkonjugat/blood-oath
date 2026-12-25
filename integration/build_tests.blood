@@ -67,10 +67,10 @@ test "distribution proof and replay require the bundled standard library" provid
     assert std.sys.Fs.read_text("$root/math/index.proof")? == std.sys.Fs.read_text("math/index.proof")?
     assert std.sys.Fs.read_text("$root/proofs/SHA256SUMS")?.contains("  proofs/index.ocp\n")
     let linked = std.sys.Fs.read_text("$root/proofs/LINKED.sha256")?
-    for name in ["double","repeated","equiv"] {
+    for name in ["double","repeated","equiv","bisect","split","bisect-split"] {
         for ext in ["ogs","ogp"] { assert linked.contains("  proofs/$name.$ext\n") }
     }
-    for name in ["remaining","double","midpoint_u32","countdown","repeated"] {
+    for name in ["remaining","double","midpoint_u32","countdown","repeated","recede","bisect","split"] {
         assert linked.contains("  proofs/$name.bir\n")
         let bytes = std.sys.Fs.read("$root/proofs/$name.bir")?
         let digest = std.enc.hex_str(std.hash.blake3_derive_key("oath.bir.v1",bytes.view_of()))
@@ -79,19 +79,22 @@ test "distribution proof and replay require the bundled standard library" provid
     }
     let accepted = std.sys.Fs.read_text("$root/double.json")?
     assert std.json.Value.parse(accepted)?.get("claim")?.as_str() == .Some(DOUBLE_CLAIM)
-    for file in ["bounds","double","induction","repeated"] { std.sys.Fs.remove("$root/examples/frozen/$file.proof")? }
+    for file in ["bounds","double","induction","repeated","divide","bisection","parts","bisect","split"] {
+        std.sys.Fs.remove("$root/examples/frozen/$file.proof")?
+    }
     // Replay reconstructs the base from the pinned prefix inside each
     // distributed pair. No access to the producer's library is needed.
-    for file in ["bridge","bridge-scan","bridge-machine","bridge-loops"] {
+    for file in ["bridge","bridge-scan","bridge-machine","bridge-loops","bridge-recursion"] {
         for ext in ["ocs","ocp"] { std.sys.Fs.remove("$root/bin/$file.$ext")? }
     }
-    assert frozen_report(root,"double",true)? == accepted
-    assert frozen_report(root,"repeated",true)? == std.sys.Fs.read_text("$root/repeated.json")?
-    for name in ["double","repeated"] {
+    for name in ["double","repeated","bisect","split"] {
+        assert frozen_report(root,name,true)? == std.sys.Fs.read_text("$root/$name.json")?
         for ext in ["ogs","ogp"] { std.sys.Fs.remove("$root/proofs/$name.$ext")? }
     }
-    assert equiv_report(root,true)? == std.sys.Fs.read_text("$root/equiv.json")?
-    for entry in ["remaining","countdown"] {
+    for name in ["equiv","bisect-split"] {
+        assert equiv_report(root,true,name)? == std.sys.Fs.read_text("$root/$name.json")?
+    }
+    for entry in ["remaining","countdown","recede"] {
         std.sys.Fs.remove("$root/examples/$entry.proof")?
         assert contract_report(root,entry,true)? == std.sys.Fs.read_text("$root/$entry.json")?
     }

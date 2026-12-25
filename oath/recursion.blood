@@ -1,0 +1,78 @@
+/// A direct self edge cuts exactly one definition. All other callees
+/// retain their ordinary frame and return continuation during tracing.
+namespace oath
+
+@derive(Copy)
+struct Recursion { function: u32, pair: bool }
+
+fn Trace.fueled(t: Trace) -> bool { t.cycle is .Some || t.recursion is .Some }
+
+priv fn pair_type(m: compiler.BirModule, ty: u32) -> bool {
+    if ty.to_u64() >= m.types.len() { return false }
+    let .Tuple { items } = m.types[ty.to_u64()] else { return false }
+    items.len() == 2 && is_signed(m,items[0]) && is_signed(m,items[1])
+}
+
+priv fn direct_recursion(m: compiler.BirModule) -> Option<Recursion> fails { Problem } {
+    let found: Option<Recursion> = .None
+    for i in 0..m.functions.len() {
+        let body = m.functions[i]
+        let f = body.function
+        if !f.blocks.any(|b| b.insts.any(|ins| ins.op is .Call { callee, .. } && callee == body.def)) {
+            continue
+        }
+        let pair = pair_type(m,f.return_type)
+        if found is .Some || f.params.len() != 1 || width(m,f.params[0].ty)? < 8 ||
+           !(f.params[0].convention is .Read) || (!pair && width(m,f.return_type)? < 8) {
+            fail Problem { why: "expected one directly recursive function on one integer with an integer or i64 pair result" }
+        }
+        found = .Some(Recursion { function: i.to_u32(), pair })
+    }
+    found
+}
+
+fn Trace.formal(mut t: Trace, m: compiler.BirModule, rec: Recursion) -> Frame fails { Problem } {
+    let ty = m.functions[rec.function.to_u64()].function.params[0].ty
+    let id = t.values.len()
+    t.values.push(Scalar { width: width(m,ty)?, signed: is_signed(m,ty), expr: .Formal })
+    enter(m,t,rec.function,[id],.None,0)?
+}
+
+// Each bind introduces a new level on just this path. Its payload is
+// visible to every continuation, including an inlined helper's caller.
+fn Trace.call(mut t: Trace, m: compiler.BirModule, rec: Recursion, mut frame: Frame,
+                   dst: u32, args: Vec<compiler.BirCallArg>, site: Site, level: u64) fails { Problem } {
+    let inner = t.step_start != 0
+    if inner && frame.function != rec.function {
+        fail Problem { why: "mutual recursion is unsupported", site: .Some(site) }
+    }
+    let f = m.functions[rec.function.to_u64()].function
+    let bad = Problem { why: "recursive call signature mismatch", site: .Some(site) }
+    if args.len() != 1 || !(args[0] is .ByValue { convention: .Read, .. }) { fail bad }
+    let input = arguments(frame,args)?[0]
+    if !t.values[input].has_type(m,f.params[0].ty)? { fail bad }
+    let id = t.values.len()
+    let expr = Expression.Bound(Payload { level, inner, high: false })
+    if rec.pair {
+        t.values.push(Scalar { width: 64, signed: true, expr })
+        t.values.push(Scalar { width: 64, signed: true, expr: .Bound(Payload { level, inner, high: true }) })
+        t.values.push(Scalar { width: 0, expr: .Tuple { first: id, second: id+1 } })
+    } else {
+        t.values.push(Scalar { width: width(m,f.return_type)?, signed: is_signed(m,f.return_type), expr })
+    }
+    frame.assign(m,t,dst,t.values.len()-1)?
+    t.events.push(.Call { input, site, level })
+}
+
+fn Trace.project(t: Trace, m: compiler.BirModule, frame: Frame, inst: compiler.BirInst,
+                      dst: u32, place: compiler.BirPlace) -> u64 fails { Problem } {
+    let bad = Problem { why: "expected a typed i64 pair projection with matching ownership" }
+    let .Some(.Copy { dst: d, access: .Root { at } }) = inst.ownership else { fail bad }
+    if d != dst || at.root != place.root || at.projections.len() != 1 || place.projections.len() != 1 { fail bad }
+    let .Field { field_idx, field_ty } = place.projections[0] else { fail bad }
+    let .Field { field_idx: j, field_ty: ty } = at.projections[0] else { fail bad }
+    let value = read(frame.slots,place.root)?
+    let .Tuple { first, second } = t.values[value].expr else { fail bad }
+    if field_idx != j || field_ty != ty || !is_signed(m,ty) || j > 1 { fail bad }
+    if j == 0 { first } else { second }
+}

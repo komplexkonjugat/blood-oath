@@ -141,11 +141,17 @@ fn run_frozen(p: Program, path: str, opt: Options, mut report: Report) -> Option
     if expected != a.claim { fail Problem { why: "frozen specification differs from --expect-claim" } }
     let t = trace(p)?
     require_interface(a.manifest,p,t)?
-    if t.cycle is .Some && request is .None {
+    if t.fueled() && request is .None {
         let extra = if src is .Some {
             graph.get_cloned(a.prefix.len()) ?? fail Problem { why: "missing loop library in graph" }
         } else { loop_library(p.base)? }
         a.add_loops(move extra)?
+        if t.recursion is .Some {
+            let rec = if src is .Some {
+                graph.get_cloned(a.prefix.len()+1) ?? fail Problem { why: "missing recursion library in graph" }
+            } else { recursion_library(p.base,a.prefix.len())? }
+            a.add_recursion(move rec)?
+        }
     }
     let roots = if request is .Some(x) {
         report.witness = x.input.clone()
