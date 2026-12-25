@@ -2,8 +2,8 @@ import Oath.Module
 
 /- A large kernel reduction can retain all intermediate terms at once.
    Prove the same check in segments, threading the exact remaining fuel,
-   declarations and witnesses. This file is only for proving results about
-   checkModule. It supplies no additional input to the executable. -/
+   declarations and witnesses. The lemmas also apply inside each relocated
+   graph segment. They supply no additional input to the executable. -/
 namespace Oath.Segments
 
 def remaining {E : Env} (v : Valid E) (m : Module) (ps : List Terms) (gas : Nat) :=
@@ -22,6 +22,13 @@ theorem result (h : Derives E m ps F) : extend E m ps = F := by
   induction h with
   | done => rfl
   | defn k a b _ _ ih | thm k a b _ _ ih => simp [extend,k,a,b,ih]
+
+theorem append (a : Derives E m ps F) (b : Derives F n qs G) :
+    Derives E (m ++ n) (ps ++ qs) G := by
+  induction a with
+  | done => exact b
+  | defn k t p c _ ih => exact .defn k t p c (ih b)
+  | thm k t p c _ ih => exact .thm k t p c (ih b)
 
 theorem validAfter {E : Env} {v : Valid E} (h : remaining v m ps f = some k) :
     Valid (extend E m ps) := by

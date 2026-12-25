@@ -1,6 +1,6 @@
 import Oath.Consistency
 import Oath.Module
-import Oath.Segments
+import Oath.Visibility
 
 namespace Oath
 
@@ -38,6 +38,12 @@ theorem checkModule_prefixes (ok : checkModule fuel m proofs = true) :
   obtain ⟨_,E,h⟩ := checkModule_sound _ _ _ ok
   exact ⟨E,h,fun n => module_consistency ((h.valid .start).take n)⟩
 
+theorem checkGraph_prefixes (ok : checkGraph fuel g = true) :
+    ∃ E, Derives [] (Graph.statements g) (Graph.proofs g) E ∧
+      ∀ n, Consistent (E.take n) := by
+  obtain ⟨_,_,E,v,d⟩ := checkGraph_sound _ _ ok
+  exact ⟨E,d,fun n => module_consistency (v.take n)⟩
+
 /-- Neither kind of checked slot can supply a contradiction, including
     through a type that computes to the contradictory identity. -/
 theorem Derives.no_contradiction (h : Derives [] m proofs E) {i : Nat} {b : Binding}
@@ -58,6 +64,16 @@ theorem Red.opaqueSlot {E : Env} {i : Nat} {b : Binding}
     cases s with
     | glob => rfl
     | delta p _ => simp [defs,slot,hidden] at p
+
+theorem checkGraph_opaque (ok : checkGraph fuel g = true) :
+    ∃ E, Derives [] (Graph.statements g) (Graph.proofs g) E ∧
+      ∀ ⦃i : Nat⦄ ⦃d t⦄, (Graph.statements g)[i]? = some d → d.definition = none →
+        Red (defs E) (.glob i) t → t = .glob i := by
+  obtain ⟨_,_,E,_,h⟩ := checkGraph_sound _ _ ok
+  refine ⟨E,h,?_⟩
+  intro i d t get hidden red
+  obtain ⟨b,e,flag⟩ := h.transparency get
+  exact red.opaqueSlot (b := b) (by simpa using e) (by simp [flag,hidden])
 
 theorem opaque_ne_rigid {E : Env} {i : Nat} {b : Binding}
     (slot : E[i]? = some b) (hidden : b.transparent = false) (head : tag t = some k) :

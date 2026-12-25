@@ -53,11 +53,16 @@ private def check (modules names : Array String) : IO Unit := IO.FS.withTempDir 
 
 def main (args : List String) : IO Unit := do
   let names ← roots "Audit.lean"
-  unless names.size >= 43 &&
+  unless names.size >= 79 &&
       ["Oath.action_replace","Oath.action_up","Oath.Red.betaMany","Oath.Ty.appMany",
        "Oath.checkModule_sound","Oath.consistency","Oath.module_consistency",
        "Oath.extension_consistency","Oath.checkModule_prefixes","Oath.Red.opaqueSlot",
-       "Oath.Segments.chain"].all names.contains do
+       "Oath.Segments.chain","Oath.Term.reloc_sub","Oath.Embedding.opaque","Oath.table_reloc",
+       "Oath.table_bound","Oath.Ty.relocate","Oath.Derives.relocate","Oath.Graph.imported_iff",
+       "Oath.Graph.root_reaches","Oath.Graph.slot_injective","Oath.Segments.chainRelocated",
+       "Oath.Segments.chainGraph","Oath.checkGraph_sound","Oath.checkGraph_opaque",
+       "Oath.Examples.diamond_derivable","Oath.Examples.diamond_sibling",
+       "Oath.Examples.diamond_dependency","Oath.Examples.diamond_reordered"].all names.contains do
     throw (IO.userError "incomplete formal theorem selection")
   match args with
   | [] => check #["Oath","Oath.Examples"] names
