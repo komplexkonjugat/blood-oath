@@ -99,7 +99,7 @@ test "substitution under binders avoids capture" {
     let under = k.emit(.Var(1))?
     let d = k.emit(.Const(.Nat))?
     let lam = k.emit(.Lam { domain: d, body: under })?
-    let result = k.rewrite(lam, .Substitute(free), 0, 0)?
+    let result = k.instantiate(lam, [free], 0)?
     k.equal(result, lam, 0)?
 }
 

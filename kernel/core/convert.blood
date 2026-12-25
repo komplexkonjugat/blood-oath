@@ -1,10 +1,11 @@
 namespace oath.core
 
 @derive(Copy)
-enum Edit { Lift(u32), Substitute(u32) }
+enum Edit { Lift(u32), Substitute([u32]) }
 
-/// `cut` counts the binders crossed. Substitution removes one binder, so
-/// variables beyond it move down and the replacement moves up under `cut`.
+/// Arguments are in application order, all in the caller's context.
+/// The last argument replaces the nearest binder. Never substitute into
+/// another argument; only lift it across the `cut` binders we entered.
 fn Kernel.rewrite(mut k: Kernel, id: u32, edit: Edit, cut: u32, depth: u64) -> u32 fails { Refusal } {
     k.tick(depth)?
     let node = k.at(id)
@@ -17,8 +18,10 @@ fn Kernel.rewrite(mut k: Kernel, id: u32, edit: Edit, cut: u32, depth: u64) -> u
                     if amount > std.u32.MAX - i { fail Refusal.Limit }
                     k.emit(.Var(i + amount))?
                 }
-                .Substitute(arg) => {
-                    if i != cut { return k.emit(.Var(i - 1))? }
+                .Substitute(args) => {
+                    let index = (i - cut).to_u64()
+                    if index >= args.len { return k.emit(.Var(i - args.len.to_u32()))? }
+                    let arg = args[args.len - 1 - index]
                     if cut == 0 { arg } else { k.rewrite(arg, .Lift(cut), 0, depth + 1)? }
                 }
             }
@@ -36,6 +39,24 @@ fn Kernel.rewrite(mut k: Kernel, id: u32, edit: Edit, cut: u32, depth: u64) -> u
             else { k.emit(.Lam { domain: a, body: b })? }
         }
     }
+}
+
+fn Kernel.instantiate(mut k: Kernel, body: u32, args: [u32], depth: u64) -> u32 fails { Refusal } {
+    if args.len == 0 { return body }
+    k.rewrite(body, .Substitute(args), 0, depth)?
+}
+
+/// Delay only across a syntactic binder with another argument waiting.
+/// Otherwise close the whole batch before exposing the next head.
+fn Kernel.bind_argument(mut k: Kernel, body: u32, arg: u32, mut args: Vec<u32>, delay: bool, depth: u64)
+    -> u32 fails { Refusal }
+{
+    if !delay && args.len() == 0 { return k.instantiate(body, [arg], depth)? }
+    args.push(arg)
+    if delay { return body }
+    let result = k.instantiate(body, args.view_of(), depth)?
+    args.truncate(0)
+    result
 }
 
 priv struct Spine { symbol: Primitive, args: Vec<u32> }
@@ -110,6 +131,13 @@ priv fn Kernel.reduce(mut k: Kernel, id: u32, depth: u64) -> Option<u32> fails {
 /// Weak-head reduction suffices: conversion descends through unreduced
 /// arguments, binder domains and bodies on demand.
 fn Kernel.weak(mut k: Kernel, id: u32, depth: u64) -> u32 fails { Refusal } {
+    let args: Vec<u32> = []
+    k.head(id, depth, mut args, false)?
+}
+
+/// Only callee recursion shares pending arguments. A pending result is
+/// always a lambda, consumed immediately by the caller's application.
+priv fn Kernel.head(mut k: Kernel, id: u32, depth: u64, mut args: Vec<u32>, more: bool) -> u32 fails { Refusal } {
     let current = id
     loop {
         k.tick(depth)?
@@ -118,9 +146,10 @@ fn Kernel.weak(mut k: Kernel, id: u32, depth: u64) -> u32 fails { Refusal } {
             continue
         }
         let .App { callee, argument } = k.at(current) else { return current }
-        let f = k.weak(callee, depth + 1)?
+        let f = k.head(callee, depth + 1, mut args, true)?
         if k.at(f) is .Lam { body, .. } {
-            current = k.rewrite(body, .Substitute(argument), 0, depth + 1)?
+            let delay = more && k.at(body) is .Lam { .. }
+            current = k.bind_argument(body, argument, mut args, delay, depth + 1)?
         } else {
             if f != callee { current = k.emit(.App { callee: f, argument })? }
             current = k.reduce(current, depth + 1)? ?? return current
@@ -152,7 +181,7 @@ fn Kernel.equal(mut k: Kernel, left: u32, right: u32, depth: u64) fails { Refusa
     // This judgment exports no term. Release every intermediate reduct
     // on return, retaining the shared fuel charge for all work performed.
     let frontier = k.sig.terms.nodes.len()
-    defer k.sig.terms.nodes.truncate(frontier)
+    defer k.truncate(frontier)
     // Congruence is sufficient for a common callee. It is not necessary:
     // the callee may discard its argument. On mismatch still try reduction.
     // This avoids expanding a large dependent predicate just to compare

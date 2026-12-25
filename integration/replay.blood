@@ -11,9 +11,9 @@ struct Sample { name: str, mode: str, ocs_sha256: str, work: Work, wall_ns: u64,
 
 fn gate(name: str, w: Work) fails { Error } {
     let b = match name {
-        "midpoint" | "midpoint_u32" => Work { nodes: 8400, fuel: 290000, peak_nodes: 7400, ocs: 8800, ocp: 16200 }
-        "first" => Work { nodes: 9600, fuel: 323000, peak_nodes: 4600, ocs: 10000, ocp: 18700 }
-        "index" => Work { nodes: 30000, fuel: 1890000, peak_nodes: 28400, ocs: 28500, ocp: 67700 }
+        "midpoint" | "midpoint_u32" => Work { nodes: 8400, fuel: 159000, peak_nodes: 3100, ocs: 8800, ocp: 16200 }
+        "first" => Work { nodes: 9600, fuel: 177000, peak_nodes: 3800, ocs: 10000, ocp: 18700 }
+        "index" => Work { nodes: 30000, fuel: 905000, peak_nodes: 12200, ocs: 28500, ocp: 67700 }
         _ => fail Error { reason: "unexpected benchmark $name" }
     }
     if w.nodes == 0 || w.nodes > b.nodes || w.fuel == 0 || w.fuel > b.fuel || w.peak_nodes == 0 ||

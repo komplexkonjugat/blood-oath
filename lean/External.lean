@@ -53,14 +53,17 @@ private def check (modules names : Array String) : IO Unit := IO.FS.withTempDir 
 
 def main (args : List String) : IO Unit := do
   let names ← roots "Audit.lean"
-  unless ["Oath.checkModule_sound","Oath.consistency","Oath.module_consistency",
-          "Oath.extension_consistency","Oath.Segments.chain"].all names.contains do
+  unless names.size >= 43 &&
+      ["Oath.action_replace","Oath.action_up","Oath.Red.betaMany","Oath.Ty.appMany",
+       "Oath.checkModule_sound","Oath.consistency","Oath.module_consistency",
+       "Oath.extension_consistency","Oath.checkModule_prefixes","Oath.Red.opaqueSlot",
+       "Oath.Segments.chain"].all names.contains do
     throw (IO.userError "incomplete formal theorem selection")
   match args with
   | [] => check #["Oath","Oath.Examples"] names
   | ["--artifacts"] =>
     let pairs ← roots "KernelReplay.lean"
-    unless ["paths_derivable","flags_derivable","halves_derivable","unsigned_derivable",
+    unless pairs.size >= 22 && ["paths_derivable","flags_derivable","halves_derivable","unsigned_derivable",
             "execution_derivable","bridge_derivable","midpoint_derivable",
             "midpoint_u32_derivable","iteration_derivable","scan_derivable"].all pairs.contains do
       throw (IO.userError "incomplete artifact theorem selection")

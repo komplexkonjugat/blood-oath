@@ -26,6 +26,10 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.module_consistency
 #print axioms Oath.signature_formed
 #print axioms Oath.Derives.counts
+#print axioms Oath.action_replace
+#print axioms Oath.action_up
+#print axioms Oath.Red.betaMany
+#print axioms Oath.Ty.appMany
 #print axioms Oath.checkModule_sound
 #print axioms Oath.checkModule_zero
 #print axioms Oath.checkModule_consistent

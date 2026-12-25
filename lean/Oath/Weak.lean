@@ -43,7 +43,17 @@ theorem Red.app (h : Red D f g) (p : Red D a b) : Red D (f ⋆ a) (g ⋆ b) :=
 
 theorem Red.conv (h : Red D a b) : Conv D a b := ⟨_,h,.refl⟩
 
-def weak (E : Env) (v : Valid E) : Nat → (t : Term) → Checked (Red (defs E) t)
+theorem Red.betaMany {xs : List Term}
+    (h : Red D f (sub (pushMany xs) (lam A b))) (x : Term) :
+    Red D (f ⋆ x) (sub (pushMany (x :: xs)) b) := by
+  rw [sub] at h
+  rw [pushMany, ← inst_up]
+  exact (h.app .refl).step (.root .beta)
+
+/- Only an exposed lambda can cross a callee boundary with arguments
+   pending. A scrutinee is always forced in a separate run of the traversal
+   sharing the same fuel. -/
+private def weakSpine (E : Env) (v : Valid E) : Nat → (t : Term) → Run (Batch (Red (defs E) t))
   | 0, _ => failure
   | d+1, .glob i => do
     tick
@@ -51,27 +61,37 @@ def weak (E : Env) (v : Valid E) : Nat → (t : Term) → Checked (Red (defs E) 
     | none => failure
     | some b =>
       if h : b.transparent then
-        let u ← weak E v d b.body
+        let u ← weakSpine E v d b.body
         have p : defs E i = some b.body := by simp [defs, e, h]
-        return ⟨u.val, (Red.step .refl (.delta p (v.closed e).2)).trans u.property⟩
-      else return ⟨glob i,.refl⟩
+        return ⟨u.term, u.args, (Red.step .refl (.delta p (v.closed e).2)).trans u.valid⟩
+      else return .ready (glob i) .refl
   | d+1, .app f x => do
     tick
-    let g ← weak E v d f
-    match h : g.val with
+    let g ← weakSpine E v d f
+    match h : g.term with
     | .lam A b =>
-      let u ← substitute b x
-      let w ← weak E v d u.val
-      have r : Red (defs E) f (lam A b) := h ▸ g.property
-      have s : Root (lam A b) x u.val := u.property.symm ▸ Root.beta
-      return ⟨w.val, ((r.app .refl).step (.root s)).trans w.property⟩
+      have r : Red (defs E) f (sub (pushMany g.args) (lam A b)) := h ▸ g.valid
+      have s := r.betaMany x
+      if let .lam .. := b then
+        -- Charge the next head just as in the recursive call below.
+        guard (d != 0)
+        tick
+        return ⟨b, x :: g.args, s⟩
+      let u ← substituteMany b (x :: g.args)
+      let w ← weakSpine E v d u.val
+      have p : Red (defs E) (f ⋆ x) u.val := u.property.symm ▸ s
+      return ⟨w.term, w.args, p.trans w.valid⟩
     | _ =>
-      if eliminates g.val then
-        let y ← weak E v d x
-        if let some r := reduce g.val y.val then
-          let w ← weak E v d r.val
-          return ⟨w.val, ((g.property.app y.property).step (.root r.property)).trans w.property⟩
-      return ⟨g.val ⋆ x, g.property.app .refl⟩
-  | _+1, t => tick *> pure ⟨t,.refl⟩
+      let a ← g.finish
+      if eliminates a.val then
+        let y ← (← weakSpine E v d x).finish
+        if let some r := reduce a.val y.val then
+          let w ← weakSpine E v d r.val
+          return ⟨w.term, w.args, ((a.property.app y.property).step (.root r.property)).trans w.valid⟩
+      return .ready (a.val ⋆ x) (a.property.app .refl)
+  | _+1, t => tick *> pure (.ready t .refl)
+
+def weak (E : Env) (v : Valid E) (d : Nat) (t : Term) : Checked (Red (defs E) t) := do
+  (← weakSpine E v d t).finish
 
 end Oath

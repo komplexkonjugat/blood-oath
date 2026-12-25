@@ -1,0 +1,111 @@
+namespace oath.core
+
+priv fn lifted_succ(k: Kernel, id: u32) -> bool {
+    let .App { callee, argument } = k.at(id) else { return false }
+    k.at(callee) is .Const(.Succ) && k.at(argument) is .Var(1)
+}
+
+test "simultaneous substitution protects locals, lifts copies and lowers outer indices" {
+    let k = Kernel { sig: signature() }
+    let n = k.emit(.Const(.Nat))?
+    let s = k.emit(.Const(.Succ))?
+    let x = k.emit(.Var(0))?
+    let y = k.emit(.Var(1))?
+    let z = k.emit(.Var(2))?
+    let w = k.emit(.Var(3))?
+    let arg = k.emit(.App { callee: s, argument: x })?
+    // At cutoff 1 with [Succ x, x], #0 stays put, #1 becomes #1,
+    // #2 becomes Succ #1 and #3 becomes #1 (outside both binders).
+    for before in [x,y,z,w] {
+        let body = k.emit(.Lam { domain: n, body: before })?
+        let result = k.instantiate(body,[arg,x],0)?
+        let .Lam { domain, body: after } = k.at(result) else { assert false; return }
+        assert domain == n
+        if before == z { assert lifted_succ(k,after) }
+        else if before == x { assert k.at(after) is .Var(0) }
+        else { assert k.at(after) is .Var(1) }
+    }
+    let twice = k.emit(.App { callee: z, argument: z })?
+    // Three visits to the original and three to each of two lifted copies.
+    k.fuel = 9
+    let result = k.rewrite(twice,.Substitute([arg,x]),1,0)?
+    let .App { callee, argument } = k.at(result) else { assert false; return }
+    assert lifted_succ(k,callee) && lifted_succ(k,argument)
+    assert k.fuel == 0
+    k.fuel = 8
+    assert (try k.rewrite(twice,.Substitute([arg,x]),1,0)) is .Err(.Limit)
+}
+
+test "an open first argument survives the whole lambda spine" {
+    // Under x : Nat, (λ a₁ ... aₖ. a₁) x 0 ... 0 must still be x.
+    // In particular a later substitution must not rewrite x to 0.
+    for arity in [1u64,2,6,7,8,12,16,17] {
+        let g = Terms {}
+        let n = g.add(.Const(.Nat))
+        let z = g.add(.Const(.Zero))
+        let x = g.add(.Var(0))
+        let first = g.add(.Var(arity.to_u32() - 1))
+        let fun = g.lam(Vec.filled(arity,n),first)
+        let args = Vec.filled(arity,z)
+        args[0] = x
+        let result = g.apply(fun,args)
+        let id = g.add(.Const(.Id))
+        let goal = g.apply(id,[n,result,x])
+        let statement = g.clone()
+        let _ = statement.pi([n],goal)
+        let proof = g.clone()
+        let refl = proof.add(.Const(.Refl))
+        let path = proof.apply(refl,[n,x])
+        let _ = proof.lam([n],path)
+        check(statement,proof)?
+        let captured = g.clone()
+        let wrong = captured.apply(id,[n,result,z])
+        let _ = captured.pi([n],wrong)
+        let false_path = proof.apply(refl,[n,z])
+        let _ = proof.lam([n],false_path)
+        assert (try check(captured,proof)) is .Err(.TypeMismatch)
+        args[0] = z
+        args[arity - 1] = g.add(.Const(.True))
+        let _ = g.apply(fun,args)
+        assert (try check(Terms { nodes: [.Const(.Nat)] },g)) is .Err(.TypeMismatch)
+    }
+}
+
+test "partial application and overapplication expose a new Pi and lambda" {
+    let g = Terms {}
+    let n = g.add(.Const(.Nat))
+    let u = g.add(.Universe(0))
+    let x = g.add(.Var(0))
+    let z = g.add(.Const(.Zero))
+    let id = g.lam([u,x],x)
+    let arrow = g.pi([n],n)
+    let f = g.lam([n],x)
+    let partial = g.apply(id,[n])
+    computes(g,arrow,partial,f)?
+    // id (Nat → Nat) (λx. x) 0. The third binder only appears after
+    // instantiating the previous two, in both synthesis and reduction.
+    let full = g.apply(id,[arrow,f,z])
+    computes(g,n,full,z)?
+    let _ = g.apply(full,[z])
+    assert (try check(Terms { nodes: [.Const(.Nat)] },g)) is .Err(.ExpectedFunction)
+}
+
+priv fn spine_cost(t: Terms, fuel: u64) -> u64 fails { Refusal } {
+    let k = Kernel { sig: signature(), fuel }
+    let x = k.load(t)?
+    let _ = k.infer(x,0)?
+    let _ = k.weak(x,0)?
+    fuel - k.fuel
+}
+
+test "application, argument checking and beta share one exact fuel budget" {
+    let g = Terms {}
+    let n = g.add(.Const(.Nat))
+    let z = g.add(.Const(.Zero))
+    let first = g.add(.Var(11))
+    let f = g.lam(Vec.filled(12,n),first)
+    let _ = g.apply(f,Vec.filled(12,z))
+    let cost = spine_cost(g,MODULE_FUEL)?
+    assert spine_cost(g,cost)? == cost
+    assert (try spine_cost(g,cost - 1)) is .Err(.Limit)
+}

@@ -13,16 +13,16 @@
 
 Blood Oath extends [Blood](https://github.com/anomalyco/blood) to prove that functions satisfy their `requires` and `ensures` contracts on **every permitted input**, or return a concrete counterexample and the exact expression that trapped when they don't.
 
-- **Tiny Blood proof kernel:** Every claim is checked by a [718-line (591 code lines) dependent-type kernel](docs/PROGRESS.md#code-to-review) in `kernel/core/` with zero package dependencies, zero capabilities, and no user axioms.
-- **Fast, portable proof certificates:** Proof artifacts (`.ocp`) are ~15 KB for linked functions and replay from an empty environment in ~1.9 ms with no external solver and no Lean installation required at runtime.
+- **Tiny Blood proof kernel:** Every claim is checked by a [761-line (621 code lines) dependent-type kernel](docs/PROGRESS.md#code-to-review) in `kernel/core/` with zero package dependencies, zero capabilities, and no user axioms.
+- **Fast, portable proof certificates:** Proof artifacts (`.ocp`) are ~15 KB for linked functions and replay from an empty environment in ~1.5 ms with no external solver and no Lean installation required at runtime.
 - **Exact counterexamples:** When a function or contract is wrong, Blood's evaluator confirms the failing input, trap kind, and source location before reporting `REFUTED`.
-- **Independently verified in Lean 4:** A standalone zero-Mathlib [Lean 4 development](lean/README.md) proves soundness and consistency of the formalized checker, with 61 theorem roots (3,764 declarations) independently rechecked by `nanoda`.
+- **Independently verified in Lean 4:** A standalone zero-Mathlib [Lean 4 development](lean/README.md) proves soundness and consistency of the formalized checker, with 65 theorem roots (3,798 declarations) independently rechecked by `nanoda`.
 
 We are building Blood Oath so humans and coding agents can write fast systems code in Blood and back it with small, independently checkable proofs rather than trusting the implementation or whoever wrote the proof.
 
 | Directory | Contents |
 |---|---|
-| [`kernel/core/`](kernel/core/) | The 591-line Blood dependent-type proof kernel and certificate checker |
+| [`kernel/core/`](kernel/core/) | The 621-line Blood dependent-type proof kernel and certificate checker |
 | [`oath/`](oath/) | Linked BIR bridge, contract reconstruction, counterexample confirmation, and `blood-oath` CLI |
 | [`proof/`](proof/) & [`math/`](math/) | Dependent `.proof` language, elaborator, and pure mathematical library |
 | [`examples/`](examples/) | Linked Blood functions (`midpoint`, `midpoint_u32`, `singleton`, `first`, `naive`) |
@@ -112,7 +112,7 @@ blood-oath replay examples example.midpoint_u32 build/midpoint_u32.ocp --dump
 PROVED  example.midpoint
   ...
   proof       32640 of 65536 inputs admitted; 32896 excluded
-  core        7803 nodes, 271253 fuel, 6968 peak; 7948 OCS / 15218 OCP bytes
+  core        7803 nodes, 148308 fuel, 2895 peak; 7948 OCS / 15218 OCP bytes
 ```
 
 ### Which inputs does the proof cover?
@@ -185,7 +185,7 @@ blood-oath proof replay math/index.proof build/index.ocp
 
 ### Independent Lean 4 certification (`lean/`)
 
-A standalone [Lean 4.37.1 development](lean/README.md) (zero Mathlib) formalizes the calculus and a separate functional checker, proving confluence, typed preservation, consistency under valid transparent and opaque extensions, and soundness (`checkModule_sound`). It compiles a standalone Lean replay binary, proves acceptance of ten literal modules directly by Lean kernel reduction, and exports 61 theorem roots (3,764 declarations) independently checked by `nanoda` under only `propext`, `Classical.choice`, and `Quot.sound`.
+A standalone [Lean 4.37.1 development](lean/README.md) (zero Mathlib) formalizes the calculus and a separate functional checker, proving confluence, typed preservation, consistency under valid transparent and opaque extensions, and soundness (`checkModule_sound`). It compiles a standalone Lean replay binary, proves acceptance of ten literal modules directly by Lean kernel reduction, and exports 65 theorem roots (3,798 declarations) independently checked by `nanoda` under only `propext`, `Classical.choice`, and `Quot.sound`.
 
 ### Measured replay costs
 
@@ -193,10 +193,10 @@ Median whole-process replay times on Linux x86-64 (Ryzen 9 9950X3D, Blood 0.0.22
 
 | Module | Type | Nodes | Proof size (`.ocp`) | Blood replay (`.ocs`) | Blood replay (source) | Standalone Lean |
 |---|---|---:|---:|---:|---:|---:|
-| [`midpoint`](docs/goals/midpoint.txt) | Linked `u8` | 7,803 | 15,218 B | 1.81 ms | 397.12 ms | 8.29 ms |
-| [`midpoint_u32`](docs/goals/midpoint_u32.txt) | Linked `u32` (2⁶⁴) | 7,947 | 15,362 B | 1.89 ms | 395.37 ms | 8.65 ms |
-| [`first`](docs/goals/first.txt) | Linked loop | 9,140 | 17,731 B | 2.07 ms | 390.15 ms | 8.90 ms |
-| [`index`](math/index.proof) | Pure math | 28,595 | 64,474 B | 8.44 ms | 10.42 ms | 40.98 ms |
+| [`midpoint`](docs/goals/midpoint.txt) | Linked `u8` | 7,803 | 15,218 B | 1.54 ms | 393.35 ms | 7.21 ms |
+| [`midpoint_u32`](docs/goals/midpoint_u32.txt) | Linked `u32` (2⁶⁴) | 7,947 | 15,362 B | 1.47 ms | 395.03 ms | 7.13 ms |
+| [`first`](docs/goals/first.txt) | Linked loop | 9,140 | 17,731 B | 1.55 ms | 397.21 ms | 7.79 ms |
+| [`index`](math/index.proof) | Pure math | 28,595 | 64,474 B | 4.74 ms | 6.43 ms | 29.25 ms |
 
 *(Linked source replay includes invoking Blood's frontend and linker, reconstructing the goal from BIR, and confirming the admission witness; raw `.ocs` replay checks the decoded proof certificate directly.)*
 
@@ -231,12 +231,12 @@ If the trusted base holds, you can rely on a `PROVED` result **without reading t
 **Current scope and what remains trusted:**
 - **Supported linked fragment:** Pure scalar programs over `()`, `bool`, `u8`–`u64` (up to 64 input bits), branches, acyclic direct calls, guarded arithmetic, unsigned widening, explicit unsigned wrapping add/sub, and [one bounded loop](docs/BRIDGE.md#one-bounded-loop) over an immutable local Boolean array. Recursion, multiplication, signed integers, and general loops return `UNKNOWN`.
 - **Proved relative to Lean:** Calculus metatheory, consistency, soundness of the formalized Lean checker, and kernel-reduced acceptance of ten literal modules.
-- **Tested, not proved:** Agreement between the Blood and Lean checkers (1,218 differential cases), forged-certificate and subject-mutation rejection, and native execution vs. evaluator checks (589,824 exhaustive `u8` midpoint executions + native runs).
+- **Tested, not proved:** Agreement between the Blood and Lean checkers (1,256 differential cases), forged-certificate and subject-mutation rejection, and native execution vs. evaluator checks (589,824 exhaustive `u8` midpoint executions + native runs).
 - **Still trusted:** Lean's kernel, the Blood implementation of `oath.core`, certificate decoding, Blood source lowering, contract matching, BIR-to-logic translation, Blood's evaluator/runtime, and LLVM/native codegen. See the complete [trust report](docs/PROGRESS.md#still-trusted).
 
 ## Roadmap and open questions
 
-1. **Modular checked imports:** Split exported modules so larger developments don't hit the 32,768-node aggregate limit by repeating their full import closure ([docs/BENCHMARKS.md](docs/BENCHMARKS.md#failure-boundaries)).
+1. **Modular checked imports:** Split exported modules so larger developments don't hit the 32,768-node aggregate limit by repeating their full import closure ([DESIGN.md](DESIGN.md#scaling-proof-checking)).
 2. **Independent BIR semantic validation:** Close the BIR translation trust gap by formally validating that generated proof obligations faithfully match linked BIR operational semantics.
 3. **Proof-directed optimization:** Use checked proofs to justify eliminating redundant runtime bounds and overflow checks in BIR.
 4. **Richer programs, ownership, and effects:** Extend loops to slices and mutable data (targeting Blood's [UTF-8 validator](#why-oath)), and formalize Blood's typed services and linear resources ([DESIGN.md](DESIGN.md#computation-ownership-and-effects)).

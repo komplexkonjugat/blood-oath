@@ -80,42 +80,42 @@ theorem nextStep {d : Tables} {i j gas left : Nat}
 local macro "afterSlot " h:ident : term =>
   `(nextStep $h (by decide) (by decide) (by decide +kernel))
 
-theorem slot13 : Through midpoint 13 1988396 := by decide +kernel
-theorem slot27 : Through midpoint 27 1976234 := afterSlot slot13
-theorem slot31 : Through midpoint 31 1962129 := afterSlot slot27
-theorem slot45 : Through midpoint 45 1945699 := afterSlot slot31
-theorem slot49 : Through midpoint 49 1937447 := afterSlot slot45
-theorem slot55 : Through midpoint 55 1921403 := afterSlot slot49
-theorem slot65 : Through midpoint 65 1909214 := afterSlot slot55
-theorem slot69 : Through midpoint 69 1896024 := afterSlot slot65
-theorem slot72 : Through midpoint 72 1880699 := afterSlot slot69
-theorem slot80 : Through midpoint 80 1866740 := afterSlot slot72
-theorem slot81 : Through midpoint 81 1831751 := afterSlot slot80
-theorem slot82 : Through midpoint 82 1793797 := afterSlot slot81
-theorem slot105 : Through midpoint 105 1777864 := afterSlot slot82
-theorem slot113 : Through midpoint 113 1768819 := afterSlot slot105
-theorem slot121 : Through midpoint 121 1756821 := afterSlot slot113
-theorem slot125 : Through midpoint 125 1743812 := afterSlot slot121
-theorem slot126 : Through midpoint 126 1726778 := afterSlot slot125
-theorem slot128 : Through midpoint 128 1718909 := afterSlot slot126
+theorem slot13 : Through midpoint 13 1993150 := by decide +kernel
+theorem slot27 : Through midpoint 27 1985704 := afterSlot slot13
+theorem slot31 : Through midpoint 31 1976055 := afterSlot slot27
+theorem slot45 : Through midpoint 45 1965110 := afterSlot slot31
+theorem slot49 : Through midpoint 49 1960529 := afterSlot slot45
+theorem slot55 : Through midpoint 55 1949355 := afterSlot slot49
+theorem slot65 : Through midpoint 65 1941546 := afterSlot slot55
+theorem slot69 : Through midpoint 69 1934281 := afterSlot slot65
+theorem slot72 : Through midpoint 72 1924907 := afterSlot slot69
+theorem slot80 : Through midpoint 80 1916927 := afterSlot slot72
+theorem slot81 : Through midpoint 81 1900177 := afterSlot slot80
+theorem slot82 : Through midpoint 82 1881624 := afterSlot slot81
+theorem slot105 : Through midpoint 105 1872673 := afterSlot slot82
+theorem slot113 : Through midpoint 113 1867515 := afterSlot slot105
+theorem slot121 : Through midpoint 121 1860510 := afterSlot slot113
+theorem slot125 : Through midpoint 125 1852963 := afterSlot slot121
+theorem slot126 : Through midpoint 126 1845117 := afterSlot slot125
+theorem slot128 : Through midpoint 128 1840284 := afterSlot slot126
 
 -- Only the concrete entry and admission witness differ at the other width.
-theorem common32 : Through midpoint_u32 126 1726778 := slot126
-theorem wide128 : Through midpoint_u32 128 1714061 := afterSlot common32
+theorem common32 : Through midpoint_u32 126 1845117 := slot126
+theorem wide128 : Through midpoint_u32 128 1837164 := afterSlot common32
 
-theorem order45 : Through halves 45 1945699 := slot45
-theorem halves50 : Through halves 50 1934610 := afterSlot order45
-theorem run105 : Through execution 105 1777864 := slot105
-theorem execution114 : Through execution 114 1765451 := afterSlot run105
+theorem order45 : Through halves 45 1965110 := slot45
+theorem halves50 : Through halves 50 1957321 := afterSlot order45
+theorem run105 : Through execution 105 1872673 := slot105
+theorem execution114 : Through execution 114 1865746 := afterSlot run105
 
 -- The scan adds a finite iteration rule to the same arithmetic base.
-theorem scan125 : Through scan 125 1743812 := slot125
-theorem scan140 : Through scan 140 1732176 := afterSlot scan125
-theorem scan142 : Through scan 142 1718080 := afterSlot scan140
-theorem scan146 : Through scan 146 1705399 := afterSlot scan142
-theorem scan147 : Through scan 147 1704868 := afterSlot scan146
-theorem scan148 : Through scan 148 1686221 := afterSlot scan147
-theorem scan150 : Through scan 150 1681436 := afterSlot scan148
+theorem scan125 : Through scan 125 1852963 := slot125
+theorem scan140 : Through scan 140 1845137 := afterSlot scan125
+theorem scan142 : Through scan 142 1836323 := afterSlot scan140
+theorem scan146 : Through scan 146 1830689 := afterSlot scan142
+theorem scan147 : Through scan 147 1830200 := afterSlot scan146
+theorem scan148 : Through scan 148 1821786 := afterSlot scan147
+theorem scan150 : Through scan 150 1819194 := afterSlot scan148
 
 theorem halves_checked : checkModule 2000000 halves.1 halves.2 = true :=
   closeModule halves50 (by decide +kernel)

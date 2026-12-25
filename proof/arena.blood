@@ -61,7 +61,7 @@ fn Elab.lift(mut e: Elab, id: u32, count: u32) -> u32 fails { oath.core.Refusal 
 }
 
 fn Elab.subst(mut e: Elab, body: u32, arg: u32) -> u32 fails { oath.core.Refusal } {
-    e.k.rewrite(body, .Substitute(arg), 0, 0)?
+    e.k.instantiate(body, [arg], 0)?
 }
 
 fn Elab.constant(mut e: Elab, op: oath.core.Primitive) -> Typed fails { oath.core.Refusal } {
@@ -116,10 +116,20 @@ fn Elab.builtin(mut e: Elab, op: oath.core.Primitive, args: Vec<u32>) -> u32 fai
 /// β-reduce a displayed family applied to its indices, preserving names of
 /// global definitions in diagnostics. Full conversion is still kernel weak/equal.
 fn Elab.beta(mut e: Elab, id: u32, depth: u64) -> u32 fails { oath.core.Refusal } {
+    let args: Vec<u32> = []
+    e.beta_spine(id, depth, mut args, false)?
+}
+
+priv fn Elab.beta_spine(mut e: Elab, id: u32, depth: u64, mut args: Vec<u32>, more: bool)
+    -> u32 fails { oath.core.Refusal }
+{
     e.k.tick(depth)?
     let .App { callee, argument } = e.k.at(id) else { return id }
-    let f = e.beta(callee, depth + 1)?
-    if e.k.at(f) is .Lam { body, .. } { return e.subst(body, argument)? }
+    let f = e.beta_spine(callee, depth + 1, mut args, true)?
+    if e.k.at(f) is .Lam { body, .. } {
+        let delay = more && e.k.at(body) is .Lam { .. }
+        return e.k.bind_argument(body, argument, mut args, delay, 0)?
+    }
     if f == callee { return id }
     e.call(f, argument)?
 }

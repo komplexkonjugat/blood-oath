@@ -117,55 +117,65 @@ test "both real linked widths produce the same general theorem and cold replay t
     }
 }
 
-@timeout(secs: 240)
-test "changing either real contract or body rejects relabeled and rechecksummed proofs" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
-    for wide in [false,true] {
-        let target = if wide { "example.midpoint_u32" } else { "example.midpoint" }
-        let src = published(wide)
-        let p = compile(src,target)?
-        let e = generate(p,MAX_SEARCH)?
-        assert replay(p,e)? is .Proved
-        let changes = [
-            (SAFE,"(lo + hi) / 2","integer_overflow")
-            (SAFE,"lo","ensures_violation")
-            (SAFE,"hi - (hi - lo) / 2","ensures_violation")
-            ("requires lo < hi","","ensures_violation")
-            ("requires lo < hi","requires lo <= hi","ensures_violation")
-            ("requires lo < hi","requires false","")
-            ("requires lo < hi","requires lo < hi && hi - lo == 1","")
-            ("result < hi","result > hi","ensures_violation")
-            ("result < hi","result <= hi","weaker")
-        ]
-        for (old,new,expected) in changes {
-            let q = compile(src.replace(old,new),target)?
-            assert q.key != p.key
-            assert (try replay(q,e)) is .Err(_)
-            let forged = relabel(q,e)?
-            assert (try replay(q,forged)) is .Err(_)
-            let full = rebind(q,e)?
-            let .Err(error) = try replay(q,full) else { assert false; return }
-            assert error.why.contains("core rejected")
-            if new == "" {
-                let underflow = Evidence { body: encode(q.key,move Claim.Violation([1,0])) }
-                assert replay(q,underflow)? is .Refuted(Violation { trap: "integer_overflow", .. })
-            }
-            if expected == "weaker" {
-                assert verified(q)? is .Proved
-            } else if expected == "" {
-                assert (try verified(q)) is .Err(_)
-            } else {
-                let v = refutation(q)?
-                assert v.trap == expected
-            }
+// Each width compiles twelve programs. Give the native runner a separate timeout for each.
+priv fn check_contract_or_body_changes(wide: bool)
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem, oath.core.BadFrame }
+{
+    let target = if wide { "example.midpoint_u32" } else { "example.midpoint" }
+    let src = published(wide)
+    let p = compile(src,target)?
+    let e = generate(p,MAX_SEARCH)?
+    assert replay(p,e)? is .Proved
+    let changes = [
+        (SAFE,"(lo + hi) / 2","integer_overflow")
+        (SAFE,"lo","ensures_violation")
+        (SAFE,"hi - (hi - lo) / 2","ensures_violation")
+        ("requires lo < hi","","ensures_violation")
+        ("requires lo < hi","requires lo <= hi","ensures_violation")
+        ("requires lo < hi","requires false","")
+        ("requires lo < hi","requires lo < hi && hi - lo == 1","")
+        ("result < hi","result > hi","ensures_violation")
+        ("result < hi","result <= hi","weaker")
+    ]
+    for (old,new,expected) in changes {
+        let q = compile(src.replace(old,new),target)?
+        assert q.key != p.key
+        assert (try replay(q,e)) is .Err(_)
+        let forged = relabel(q,e)?
+        assert (try replay(q,forged)) is .Err(_)
+        let full = rebind(q,e)?
+        let .Err(error) = try replay(q,full) else { assert false; return }
+        assert error.why.contains("core rejected")
+        if new == "" {
+            let underflow = Evidence { body: encode(q.key,move Claim.Violation([1,0])) }
+            assert replay(q,underflow)? is .Refuted(Violation { trap: "integer_overflow", .. })
         }
-        let cast = if wide { ".to_u64()" } else { ".to_u16()" }
-        let narrow = compile(src.replace(cast,""),target)?
-        assert refutation(narrow)?.trap == "integer_overflow"
-        assert (try replay(narrow,rebind(narrow,e)?)) is .Err(_)
-        let split = compile(src.replace("&& result < hi","} ensures { result => result < hi"),target)?
-        assert split.sources[0].checks.len() == 4 && verified(split)? is .Proved
-        assert (try replay(split,e)) is .Err(_)
+        if expected == "weaker" {
+            assert verified(q)? is .Proved
+        } else if expected == "" {
+            assert (try verified(q)) is .Err(_)
+        } else {
+            let v = refutation(q)?
+            assert v.trap == expected
+        }
     }
+    let cast = if wide { ".to_u64()" } else { ".to_u16()" }
+    let narrow = compile(src.replace(cast,""),target)?
+    assert refutation(narrow)?.trap == "integer_overflow"
+    assert (try replay(narrow,rebind(narrow,e)?)) is .Err(_)
+    let split = compile(src.replace("&& result < hi","} ensures { result => result < hi"),target)?
+    assert split.sources[0].checks.len() == 4 && verified(split)? is .Proved
+    assert (try replay(split,e)) is .Err(_)
+}
+
+@timeout(secs: 240)
+test "changing the u8 midpoint contract or body rejects relabeled and rechecksummed proofs" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    check_contract_or_body_changes(false)?
+}
+
+@timeout(secs: 240)
+test "changing the u32 midpoint_u32 contract or body rejects relabeled and rechecksummed proofs" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    check_contract_or_body_changes(true)?
 }
 
 test "runtime contracts can truncate integers but the unsigned extension rule cannot" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {

@@ -2,7 +2,7 @@
 
 What would go wrong if `example.midpoint_u32` returned `lo` instead of
 the average? It would still return an index inside every nonempty range.
-Checking only that weaker promise would miss the bug. Blood Oath 0.2.2
+Checking only that weaker promise would miss the bug. Blood Oath 0.2.3
 checks the actual contract branches **and** an independent specification
 of the returned value and input domain for each published midpoint.
 

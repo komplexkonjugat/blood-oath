@@ -168,6 +168,48 @@ test "argument mismatch under a shared transparent function still permits reduct
     assert (try elaborate(bad)) is .Err(Diagnostic { code: "type" })
 }
 
+test "conversion skips walk of a discarded capacity but checks its type" {
+    let source = "$PLUS
+        def capacity(h: Nat) -> Nat { induction h { Zero => 0 Succ(_, c) => Succ(c + c) } }
+        def walk(n: Nat) -> Nat { induction n { Zero => 0 Succ(_, ih) => ih } }
+        def discard2(x: Nat, y: Nat) -> Nat { 0 }"
+    verified("$source theorem lazy -> discard2(walk(capacity(16)), 0) == discard2(0, 0) { refl }")?
+    let bad = "$source theorem wrong -> discard2(walk(True), 0) == discard2(0, 0) { refl }"
+    assert (try elaborate(bad)) is .Err(Diagnostic { code: "type" })
+}
+
+test "dependent applications check later arguments against the instantiated domain" {
+    let source = "def choose(A: Type, x: A, f: A -> A, p: f(x) == x) -> A { x }
+        def id(A: Type, x: A) -> A { x }
+        def End(A: Type) -> Type { A -> A }
+        def delayed(A: Type, x: A) -> End(A) { id(End(A),fn(y) => x) }"
+    verified("$source theorem open_arg(n: Nat) -> choose(Nat,n,id(Nat),refl) == n { refl }
+        theorem exposed(n: Nat) -> id(Nat -> Nat,id(Nat),n) == n { refl }
+        theorem unfolded(n: Nat) -> delayed(Nat,n,0) == n { refl }")?
+    let bad = "theorem wrong(n: Nat) -> Nat { let unused = choose(Nat,n,id(Nat),refl(0)); n }"
+    assert (try elaborate("$source $bad")) is .Err(Diagnostic { code: "type" })
+    let hole = "theorem goal(n: Nat) -> Nat { choose(Nat,n,id(Nat),?) }"
+    let .Err(d) = try elaborate("$source $hole") else { assert false; return }
+    assert d.code == "hole" && d.expected.contains("id") && d.expected.ends_with(" == n")
+}
+
+test "displayed beta contracts consecutive lambdas and keeps global names" {
+    let e = Elab { k: oath.core.Kernel { sig: oath.core.signature() } }
+    let n = e.k.emit(.Const(.Nat))?
+    let z = e.k.emit(.Const(.Zero))?
+    e.k.globals.push(oath.core.Binding { ty: n, value: .Some(z) })
+    let named = e.k.emit(.Global(0))?
+    let first = e.k.emit(.Var(1))?
+    let inner = e.k.emit(.Lam { domain: n, body: first })?
+    let f = e.k.emit(.Lam { domain: n, body: inner })?
+    let partial = e.call(f,named)?
+    let full = e.call(partial,z)?
+    assert e.beta(full,0)? == named
+    assert e.k.weak(full,0)? == z
+    let result = e.beta(partial,0)?
+    assert e.k.at(result) == oath.core.Node.Lam { domain: n, body: named }
+}
+
 test "induction reports the permitted motive universe before checking branches" {
     for expr in [
         "def ntype(n: Nat) -> Type { induction n { Zero => Nat Succ(_,_) => Bool } }",

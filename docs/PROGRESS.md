@@ -1,21 +1,28 @@
-# Blood Oath 0.2.2: verification report
+# Blood Oath 0.2.3: verification report
 
-Blood Oath 0.2.2 targets Blood **0.0.22** (revision
+Blood Oath 0.2.3 [substitutes consecutive arguments together](../kernel/RULES.md#simultaneous-substitution)
+in the Blood kernel, the mathematical elaborator and the certified Lean
+checker. For `counter_index`, the most expensive distributed module,
+checking consumed **53.8% less Blood fuel** and **52.6% less Lean fuel**
+than in 0.2.2. Peak live Blood checker nodes fell from 27,062 to 15,163.
+All 21 distributed modules passed both checkers at the existing limits.
+See [measurements](BENCHMARKS.md) for timings, allocations and proof sizes.
+
+The target remains Blood **0.0.22** (revision
 `0d07ddcf89721ce27cff19f8a346029fc0f28937`) and
 [BIR v31](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/bir/bir.blood#L1-L4).
-All 12 files under `kernel/core/`, the mathematical library and the 18
-mathematical proof pairs are byte-identical to 0.2.0 (`8b492c2`).
-**Regenerate linked proofs and caches when upgrading.** The four marked
-functions have the same BIR as in 0.2.1. Their [subjects](../oath/link.blood#L3-L18)
-also bind the release, compiler image and sealed standard library, all
-of which changed.
+The [compiler patch](../integration/blood-0.0.22.patch), mathematical
+library and all 18 mathematical proof pairs are byte-identical to 0.2.2.
+**Regenerate linked proofs and caches when upgrading.** All four marked
+functions have the same BIR and proof terms. Their [subjects](../oath/link.blood#L3-L18)
+also bind the release, compiler image and sealed standard library, all of
+which changed.
 
-The [linked verifier](BRIDGE.md) and the [mathematical proof
-language](PROOFS.md) use one positive judgment. A proof carries
-an ordered list of terms (OCP). The consumer chooses or reconstructs
-the statements and transparent definitions (OCS). Every check starts
-at the [fixed signature](../kernel/core/signature.blood), with no globals
-and no user axioms.
+For both [linked programs](BRIDGE.md) and [mathematical specifications](PROOFS.md),
+`oath.core` checks an ordered list of proof terms (OCP) against the
+statements and transparent definitions (OCS) chosen or reconstructed
+by the consumer. Every check starts at the [fixed signature](../kernel/core/signature.blood),
+with no globals and no user axioms.
 
 The [u8](goals/midpoint.txt) and [u32](goals/midpoint_u32.txt) goals
 come from the actual linked functions. The same derivation for `w ≥ 2`
@@ -25,7 +32,30 @@ in `[lo, hi)`. The u32 theorem covers 2⁶⁴ pairs. The separate
 [singleton](goals/singleton.txt) admits just 255 adjacent pairs.
 A [bounded scan](goals/first.txt) also has a proof of progress and first-true
 position, with the length as the all-false result. See the [derivation,
-exact input counts and limits](BRIDGE.md) and [measured costs](BENCHMARKS.md).
+exact input counts and limits](BRIDGE.md).
+
+## What changed in 0.2.3
+
+Consider a function `choose(A, x, f, p)` where `x : A`, `f : A → A`
+and `p : f(x) = x`. Even if the function just returns `x`, the checker
+must verify `p`. It now substitutes `A`, `x` and `f` into that last
+domain together. Previously each application also traversed the entire
+remaining function type. The [elaborator](../proof/elaborate.blood#L97-L109)
+uses the same strategy with a separate fuel counter.
+
+During [head reduction](../kernel/core/convert.blood#L131-L158), consecutive
+lambdas similarly allow a single pass over the body. Under a caller's
+binder, `((λ x. λ y. x) #0) z` must return the caller's `#0`.
+The [rewrite](../kernel/core/convert.blood#L6-L60) lifts an argument past
+local binders and never substitutes another argument into it. Each lift
+costs fuel. A partial application, an intervening computation or the end
+of the application forces the pending substitution.
+
+No inferred type, conversion result or pending argument list survives a
+check. [Arena rollback](../kernel/core/check.blood#L34-L37) preserves both
+the fuel spent and the peak live node count. The calculus, signature,
+OCS1/OCP1 encoding and [resource limits](../kernel/RULES.md#ordered-modules)
+are unchanged.
 
 ## What accepts a proof
 
@@ -67,9 +97,15 @@ proof candidates for small Boolean circuits. Diagram search, the old
   conversion cannot unfold an opaque theorem.
 - [`checkModule_sound`](../lean/Oath/Module.lean#L115-L123) proves that a
   positive answer from the functional Lean checker on decoded tables
-  entails an ordered derivation. Every accepted prefix is consistent.
+  entails an ordered derivation. [Every accepted prefix is consistent](../lean/Oath.lean#L18-L49).
   `checkModule_zero` proves refusal at zero fuel. Refusal in general carries
   no conclusion about the truth of a claim.
+- [`action_replace` and `action_up`](../lean/Oath/Rewrite.lean#L52-L76)
+  relate list lookup to substitution and lifting under a binder.
+  [`Red.betaMany`](../lean/Oath/Weak.lean#L46-L51) and
+  [`Ty.appMany`](../lean/Oath/Infer.lean#L16-L21) justify extending a batch
+  with the ordinary β and application rules. Lean stores the newest argument
+  first. Blood stores arguments in application order and indexes from the end.
 - [Lean kernel reduction](../lean/KernelReplay.lean) proves acceptance
   and derivability of the literal tables for `paths`, `flags`, `halves`,
   `unsigned`, `execution`, `bridge`, `midpoint`, `midpoint_u32`, `iteration`
@@ -78,8 +114,8 @@ proof candidates for small Boolean circuits. Diagram search, the old
   kernel also checks rejection of a wrong `flags` proof and
   [cases](../lean/Oath/Examples.lean) involving opacity, unused cycles,
   vector indices and an ill-typed unchosen branch.
-- The [audit](../lean/Audit.lean) checked 1,187 declarations from the
-  imported formalization, including private lemmas. The 39 formal and
+- The [audit](../lean/Audit.lean) checked 1,254 declarations from the
+  imported formalization, including private lemmas. The 43 formal and
   22 artifact reports used only `propext`, `Classical.choice` and
   `Quot.sound` from Lean. The audit fails on other axioms, including
   `sorryAx`, `Lean.ofReduceBool` and `Lean.trustCompiler`. No Mathlib or
@@ -87,16 +123,27 @@ proof candidates for small Boolean circuits. Diagram search, the old
 
 ## Tested
 
-We tested the 0.2.2 port at `197775f67c288e4d9624dd44e97ad70f1b382893`
-(tree `db563745dd529ebfdf38f03ccbb5e6e8aaecf35b`) on Linux
+We tested the code in `543fd6191dddc3b7ed423e716bb4e3ccb8dd4d16`
+(tree `ef1a1a4ac330366c9ad7ac88876f578e9a8cbe9a`) on Linux
 x86-64 with stock Blood 0.0.22, Clang and LLD 21.1.8 and Lean 4.37.1.
 The [Blood driver](../integration/verify.blood) passed
-**83/83 VM** and **179/179 native** tests. No tests were cached, omitted,
-skipped or refused. Lint reported zero findings. These are local results.
-Hosted runs of the [Blood job](../.github/workflows/verify.yml) and
-separate [Lean job](../.github/workflows/lean.yml) remain unverified
-for this branch.
+**90/90 VM** and **187/187 native** tests. No tests were cached, omitted,
+skipped or refused. Lint reported zero findings. The results here are
+from local runs of the [Blood](../.github/workflows/verify.yml) and
+[Lean](../.github/workflows/lean.yml) verification commands.
 
+- **Substitution.** The [Blood tests](../kernel/core/spine_tests.blood)
+  and [Lean cases](../lean/Checks/Computation.lean) cover arities 1, 2,
+  6, 7, 8, 12, 16 and 17, open arguments, repeated lifts, partial and
+  extra applications, computation between applications, exact fuel and
+  opaque declarations. The [source tests](../proof/elaborate_tests.blood#L171-L211)
+  check the dependent `choose` example, including a bad unused `let`,
+  and keep global names in diagnostics. An ignored `walk(capacity(16))`
+  stays unevaluated; an ill-typed argument in that position still fails.
+  A separate generator built 916 OCS/OCP cases directly, varying which
+  argument a function returns through arity 40 and which earlier argument
+  a later domain uses through arity 32. Both CLIs on both releases accepted
+  the 452 positive cases and rejected the other 464 during checking.
 - **Compiler compatibility.** The [49-line patch](../integration/blood-0.0.22.patch)
   still changes just `cli_entry` and `oath_marked`. Both stock and patched
   compilers executed all [26 unmodified `pkg/core` native tests](../integration/cli_tests.blood#L194-L218)
@@ -117,7 +164,7 @@ for this branch.
   contract branches, scan back edge, indexed read, returns and traps.
   All four envelopes survived a byte-for-byte round trip. Truncation,
   trailing bytes and stale version tags failed decoding. Blood accepts
-  integer narrowing in runtime contracts. Oath [refuses `IntTrunc`](../oath/bridge_tests.blood#L171-L184)
+  integer narrowing in runtime contracts. Oath [refuses `IntTrunc`](../oath/bridge_tests.blood#L181-L194)
   in either clause during generation and replay. In a separate set of
   78 contract examples, fresh, explicit and cached checks each proved
   ten supported unsigned cases and returned `UNKNOWN` for 12 unsigned
@@ -125,29 +172,37 @@ for this branch.
 - **Independent checks.** The compiled Lean CLI replayed all 21 pairs
   without a working `PATH`, including `index` and the three linked pairs.
   Its test suite checked exact fuel and one tick less. Both CLIs agreed
-  on 1,218 cases, including all 13 false mathematical claims with fresh
+  on 1,256 cases, including all 13 false mathematical claims with fresh
   matching digests. The [case mapping](../lean/README.md#test-correspondence)
   covers the 128 seeded conversion pairs, malformed and noncanonical
   frames, opacity, scope, sharing and the exact aggregate proof budget
   and one node more. [nanoda](../lean/README.md#independent-kernel-check)
-  checked 61 theorem roots and their dependencies (3,764 declarations)
-  and rejected the same export with `Classical.choice` disallowed.
+  checked 65 theorem roots and their dependencies (3,798 declarations)
+  and rejected the same export with `Classical.choice` disallowed. The
+  original 61 axiom reports match 0.2.2 exactly. The four additions are
+  the substitution results above.
   We independently read the ten literal module pairs from the Lean
   export and re-encoded them. All 162,201 bytes matched the archive.
-  A build from the Lean subtree alone produced the same `oath-replay`
-  binary. System call traces of its 21 standalone replays showed only
-  system and proof-pair files, with no child programs or network calls.
+  A build from the Lean subtree alone checked 43 roots and 3,653
+  declarations and produced the same `oath-replay` binary. System call
+  traces of its 21 standalone replays showed only system and proof-pair
+  files, with no child programs or network calls.
   An instrumented copy of the Blood conversion test recorded every
   [`Tape.pick`](https://github.com/anomalyco/blood/blob/v0.0.22/std/tape.blood#L149-L175)
   result. Both VM and native runs matched the
   [Lean tape](../lean/Checks/Conversion.lean#L81-L99):
   seed 27483, 1,833 draws, 65 equal and 63 unequal pairs, SHA-256
   `77647ecc4353f95f68d2d41bc91a711df1204e5da42f35f3021f86f7b9a2263a`.
-- **Linked mutations.** [Tests at both widths](../oath/bridge_tests.blood)
-  change preconditions, promises, arithmetic, returned registers, operands,
-  branch targets and traps. They also recompute subjects and checksums
-  after changing definitions, goals, proof order or witnesses. Even a
-  derivable extra declaration fails the complete specification comparison.
+- **Linked mutations.** The [contract and body tests](../oath/bridge_tests.blood#L120-L179)
+  compile twelve programs per width. The native runner can schedule `midpoint`
+  and `midpoint_u32` independently, each with a 240-second timeout. The
+  [verification driver](../integration/verify.blood#L14-L25) rejects runs
+  with [fewer than 187 native tests](../integration/verify_tests.blood#L6-L14).
+  The linked tests change preconditions, promises, arithmetic, returned
+  registers, operands, branch targets and traps at both widths. They
+  recompute subjects and checksums after changing definitions, goals,
+  proof order or witnesses. Even a derivable extra declaration fails
+  the complete specification comparison.
   A genuine weakening of a promise can take a new proof. A change that
   excludes valid inputs fails the independent midpoint domain requirement.
   [Cache tests](../oath/main_tests.blood) and [independent process
@@ -186,8 +241,8 @@ for this branch.
   preheaders, extra state, array writes, ownership drops and changed
   projections. Stopping at seven meets the written bound on all inputs
   but fails `FirstHit`. Search can still find a fault after an earlier
-  inconclusive visit. Blood 0.0.22 now [checks `IndexMax`](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/eval/interp_place.blood#L177-L192)
-  even for reads inside the array. In the [new regression](../oath/scan_tests.blood#L248-L277),
+  inconclusive visit. Blood 0.0.22 [checks `IndexMax`](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/eval/interp_place.blood#L177-L192)
+  even for reads inside the array. In the [regression](../oath/scan_tests.blood#L248-L277),
   reading element 1 with a claimed maximum of 0 produces an evaluator
   gap. Oath refuses this projection for both proofs and counterexamples.
 - **Native code.** The [binary comparison](../integration/native_tests.blood)
@@ -207,7 +262,12 @@ for this branch.
   `(lo & hi) + ((lo ^ hi) >> 1)` and independently checked the interval and
   floor inequalities. Each build returned 32,640 u8 and 48,349 u32 results
   and raised 32,896 u8 and 48,647 u32 precondition traps. All **650,128**
-  invocations agreed. This supplementary run is separate from CI.
+  midpoint invocations agreed. All four example binaries matched 0.2.2
+  byte for byte. Across the four builds we also ran all 256 scan inputs
+  and every byte pair for `singleton` and `naive`. Per build, `singleton`
+  returned normally 255 times. `naive` returned normally 16,384 times,
+  failed its precondition 32,896 times and overflowed 16,256 times. This
+  gives **1,175,440** calls in the supplementary comparison, separate from CI.
 
 ## Still trusted
 
@@ -244,12 +304,12 @@ for this branch.
 ## Code to review
 
 The six production files under [`kernel/core/`](../kernel/core/) contain
-**718 physical lines, 591 lines of code**. The [signature](../kernel/core/signature.blood),
-[conversion rules](../kernel/core/convert.blood) and the other four
-production files are unchanged since `8b492c2`. Single-term checking shares
-`Kernel.declare` with ordered checking. The OCP decoder exposes untrusted
-tables for reconstruction. The [limits](../kernel/RULES.md#ordered-modules)
-are unchanged.
+**761 physical lines, 621 lines of code**, up 43/30 from 0.2.2. Changes
+are confined to [synthesis](../kernel/core/check.blood), [conversion](../kernel/core/convert.blood)
+and [module rollback](../kernel/core/module.blood). The mathematical
+frontend grew by 15/14 lines and the certified Lean algorithm, including
+its proofs, by 77/54. The signature, term representation, framing and
+Lean theory are unchanged.
 
 The **semantic translation is 743/670**, including the scan. This exceeds
 the 500–600 physical line target by 143 lines at the upper end. The
@@ -260,7 +320,7 @@ review surfaces for a program verdict.
 
 | Blood sources, excluding tests | Physical | Code |
 |---|---:|---:|
-| Core checking: `terms`, `signature`, `check`, `convert`, `module` | 600 | 497 |
+| Core checking: `terms`, `signature`, `check`, `convert`, `module` | 643 | 527 |
 | Core OCS/OCP framing: `certificate` | 118 | 94 |
 | [Symbolic execution](../oath/trace.blood) | 356 | 326 |
 | [Consumer policy](../oath/policy.blood) | 77 | 69 |
@@ -274,7 +334,7 @@ review surfaces for a program verdict.
 | CLI, cache, counting and reports: `main`, `version`, `report` | 431 | 389 |
 | Untrusted proof production: `automation`, `scan_proof` | 368 | 341 |
 | **All of `oath/`** (includes the four semantic files) | **2,499** | **2,230** |
-| Mathematical frontend `proof/` | 1,426 | 1,268 |
+| Mathematical frontend `proof/` | 1,441 | 1,282 |
 | Mathematical CLI `proofcli/` | 284 | 261 |
 | Optional producer `prover/` | 471 | 397 |
 | Build, verification and benchmarks `integration/` | 732 | 657 |
@@ -283,20 +343,20 @@ review surfaces for a program verdict.
 | Lean sources | Physical | Code |
 |---|---:|---:|
 | Syntax, theory, consistency and composition, including `Oath.lean` | 1,928 | 1,587 |
-| Certified algorithm: `Rewrite`, `Weak`, `Equal`, `Infer`, `Module` | 446 | 366 |
+| Certified algorithm: `Rewrite`, `Weak`, `Equal`, `Infer`, `Module` | 523 | 420 |
 | Byte reader, SHA-256 and executable: `Frame`, `SHA256`, `Main` | 204 | 174 |
 | Kernel examples and artifact proofs: `Examples`, `KernelReplay` | 245 | 190 |
-| Audits and drivers: `Audit`, `External`, `Verify` | 184 | 160 |
-| Differential tests: `Tests` and `Checks/` | 646 | 575 |
-| **All Lean** | **3,653** | **3,052** |
+| Audits and drivers: `Audit`, `External`, `Verify` | 191 | 167 |
+| Differential tests: `Tests` and `Checks/` | 730 | 645 |
+| **All Lean** | **3,821** | **3,183** |
 
 The 36 accepted [mathematical sources](../math/) contain **2,478/2,161**
 lines, 206 definitions and 296 theorems. The eight-file `bridge` closure
 uses 518/447 lines; `iteration` includes that closure and totals 621/538.
-The rejected `append_length` fixture adds 13/11. The 33 Blood test files
-total 4,587/4,196: kernel 936/860, linked verifier 1,696/1,562, mathematical
-frontend 369/336, mathematical CLI 57/47, producer 683/607, integration
-838/777 and examples 8/7.
+The rejected `append_length` fixture adds 13/11. The 34 Blood test files
+total 4,763/4,353: kernel 1,047/958, linked verifier 1,706/1,569, mathematical
+frontend 411/375, mathematical CLI 57/47, producer 683/607, integration
+851/790 and examples 8/7.
 
 **Counting method.** Count every physical line of tracked `.blood`,
 `.proof` and `.lean` sources. For the code column, omit blank lines and
@@ -354,11 +414,19 @@ See the [offline guide](OFFLINE.md) for individual replays. The
 The latter bind the compiler image and standard store. Their digests can
 change with the build even when the BIR and proof terms are unchanged.
 
-Both clean checkouts at `197775f` used separate homes, empty build databases
+The two clean builds of the code in `543fd61` used separate homes, empty build databases
 and independent Blood installations. They produced the same executable,
 sealed store, 42 proof files and compressed archive. Each executable accepted
 the other build's three distributed linked pairs and the separately generated
 `singleton` pair. All four goal dumps matched.
+
+We also rebuilt the code in the parent `9540759`, which still ran the two widths in
+a single test. Splitting that test and raising the minimum to 187 left the
+Blood executable and all 134 distribution files byte-identical. All four
+proof subjects and the `naive` counterexample subject matched. The Lean
+CLI, all 28 `.olean` files, the exported proof records and the verification
+results after compilation also matched.
+
 The [archive builder](../integration/build.blood#L178-L187)
 uses sorted entries, normalized modes, numeric owner and group zero,
 epoch timestamps and `gzip -n` with GNU tar. The [regression](../integration/build_tests.blood#L23-L44)
@@ -368,10 +436,30 @@ also passed with BusyBox tar.
 
 ### Worker settings
 
-We repeated the distribution build with `BLOOD_JOBS` and `BLOOD_THREADS`
-unset. With CPU affinity limited to four CPUs, the archive matched the
-six-worker build. With 32 CPUs, the full Blood driver passed and produced
-a [different archive checksum](BENCHMARKS.md#release-build).
+We repeated the full Blood verification with `BLOOD_JOBS` and
+`BLOOD_THREADS` unset. Both the four-CPU and 32-CPU runs passed all
+90 VM and 187 native tests. With CPU affinity limited to four CPUs, the
+archive matched the six-worker build. With 32 CPUs, the archive had a
+[different checksum](BENCHMARKS.md#release-build).
+
+We timed the individual mutation cases on four CPUs in the full native
+suite and in a separate run with only those cases selected:
+
+| Selection | u8 `midpoint` | u32 `midpoint_u32` |
+|---|---:|---:|
+| All 187 native tests | 64.568 s | 63.048 s |
+| Both mutation tests | 42.920 s | 42.879 s |
+
+The old combined case in `9540759` took 96.948 seconds on the same CPUs
+as the two-test run. It completed locally; the reported 240-second
+timeout occurred on a hosted runner. Scheduling and contention vary.
+To repeat the two-test run after building, select four available CPUs:
+
+```sh
+env -u BLOOD_JOBS -u BLOOD_THREADS BLOOD_NO_VERDICT_CACHE=1 \
+  taskset -c 4-7 blood test oath --engine native -k 'contract or body rejects' \
+  --timeout 240 --slowest 2 --all-errors --json
+```
 
 We [sealed the library](../integration/build.blood#L260-L265) 15 times
 with the same executable and fresh output directories. Blood distinguishes
@@ -400,37 +488,23 @@ The [builder](../integration/build.blood#L42-L89) also refuses to overwrite
 an older or edited compiler source tree. We checked this with the 0.0.21
 sources and with separate edits to each of the six downloaded packages.
 
-At `197775f` we tested two upgrades from 0.2.1. One used a copy of the
-6,446-file `.blood/` directory from a development checkout. The other
-started with a clean `--dist` build at `39baefd` and carried only its
-2,458-file `.blood/` directory across the upgrade. Both used the same
-0.0.22 compiler and source archives as the clean builds, with six jobs
-and six runtime threads. They produced the same [upgrade archive](BENCHMARKS.md#build-identities),
-which differed from the clean archive. An immediate rebuild reproduced
-the upgrade archive byte for byte.
-
-We isolated the difference by restoring subsets of the 6,446 files in
-disposable checkouts. Each run reused the same paths and started with an
-empty home. Keeping only the five files in Blood's [private build
-cursor](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/drive/session/execute.blood#L688-L708)
-(`.blood/store-main/k2-cache/build/cursor/`) reproduced the upgrade archive.
-Keeping the other 6,441 files reproduced the clean archive. The full and
-empty database controls confirmed both results. All four passed offline
-replay. These tests identify which saved inputs were sufficient to change
-the executable. The reason for the change inside the compiler remains open.
-
-We repeated the 650,128-call native comparison with the upgrade compiler.
-The four example binaries matched their clean-build counterparts byte for
-byte. The return values, precondition traps and source locations agreed.
+We copied the 6,471-file `.blood/` directory from a 0.2.2 development
+checkout into an otherwise clean checkout of 0.2.3. We used the same
+Blood 0.0.22 binary and source archives, six jobs and six runtime threads.
+The [upgrade archive](BENCHMARKS.md#build-identities) differed from the
+clean archive. An immediate rebuild reproduced the upgrade archive byte
+for byte. The original database was untouched.
 
 Blood exposes both a [compiler identity and an image digest](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/emit/stage_ids.blood#L477-L522).
 [Oath uses the image](../oath/compiler.blood#L48-L65) to open the
 [sealed store](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/drive/std_sysroot/model.blood#L209-L239).
-The two 0.2.2 images have the same [store format vintage](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/drive_core/identity/stage_identity.blood#L124-L139).
-Both the image digest and the standard-library row key changed.
+The two 0.2.3 images have the same [store format vintage](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/drive_core/identity/stage_identity.blood#L124-L139).
+Of the [eight stage digests](https://github.com/anomalyco/blood/blob/v0.0.22/compiler/drive_core/identity/stage_record.blood#L95-L104),
+only `body` changed. Both the image digest and the standard-library row
+key changed. The cause inside the compiler remains open.
 
-We compared three compiler images pairwise: clean 0.2.1, clean 0.2.2
-and upgraded 0.2.2. The 36 mathematical proof files, all four
+We compared three compiler images pairwise: clean 0.2.2, clean 0.2.3
+and upgraded 0.2.3. The 36 mathematical proof files, all four
 linked BIR envelopes and all four proof bodies matched. Only the two
 subject labels in each linked OCS and the corresponding OCS digest and
 checksum in its OCP changed. We exchanged evidence in both directions for
@@ -448,14 +522,18 @@ Restoring each image's own store and evidence restored successful replay.
 The raw checker accepts an ordered derivation relative to the supplied
 statements. Only source replay connects it to the program being checked.
 
-With the Git history available, record the commit and tree under test.
-The changes since `197775f` update two reports with the results above.
-Check every other tracked path against the measured commit, including the
-packaged offline guide:
+With the Git history available, compare the measured revision with its
+parent `9540759`, which contains the substitution changes on `f58c023a`.
+Only the mutation tests, verification driver and driver test changed.
+The two reports were updated after measurement. Check all other paths,
+including the [packaged offline guide](OFFLINE.md), and compare the
+protected inputs with the base:
 
 ```sh
 git log -1 --format='%H %T'
-git diff --exit-code 197775f HEAD -- . ':!docs/BENCHMARKS.md' ':!docs/PROGRESS.md'
-git diff --exit-code 8b492c2 HEAD -- kernel/core math integration/proofs.sha256
-git show 8b492c2:integration/blood-0.0.19.patch | cmp - integration/blood-0.0.22.patch
+git diff --name-only 9540759 543fd61
+git diff --exit-code 543fd61 HEAD -- . ':!docs/BENCHMARKS.md' ':!docs/PROGRESS.md'
+git diff --exit-code f58c023a HEAD -- math integration/proofs.sha256 \
+  integration/blood-0.0.22.patch kernel/core/terms.blood \
+  kernel/core/signature.blood kernel/core/certificate.blood
 ```

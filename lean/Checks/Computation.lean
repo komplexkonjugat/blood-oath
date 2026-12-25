@@ -23,19 +23,99 @@ private def substitution (r : Runner) : IO Unit := do
   let term := lam (v ⋆ ♯0) (lam (v ⋆ ♯1) ♯2)
   let arg := s ⋆ ♯0
   let result := lam (v ⋆ arg) (lam (v ⋆ (s ⋆ ♯1)) (s ⋆ ♯2))
-  let some (substituted,_) := (substitute term arg).run 10000
+  let some (substituted,_) := (substituteMany term [arg]).run 10000
     | throw (IO.userError "substitution under binders")
   require "three occurrences at depths 0,1,2" (substituted.val == result)
   -- The internal test works in context x : Nat. Close it over x for replay.
   let ty := n ⇒' (v ⋆ arg) ⇒' (v ⋆ (s ⋆ ♯1)) ⇒' n
   r.computes "compound substitution" ty (lam n (lam n term ⋆ arg)) (lam n result)
+  let nested := lam (v ⋆ ♯1) (lam (v ⋆ ♯2) ♯3)
+  r.computes "batch under dependent binders" ty
+    (lam n (lam n (lam n nested) ⋆ arg ⋆ con .zero)) (lam n result)
   let under := lam n ♯1
-  let some (lifted,_) := (substitute under ♯0).run 1000 | throw (IO.userError "lift")
+  let some (lifted,_) := (substituteMany under [♯0]).run 1000 | throw (IO.userError "lift")
   require "lift across one binder" (lifted.val == under)
+  -- Exercise the raw rewrite separately from typing. Preserve the local,
+  -- use the last actual first, lift both copies, lower the outer index.
+  let batch := substituteMany (lam n (♯0 ⋆ ♯1 ⋆ ♯2 ⋆ ♯2 ⋆ ♯3)) [con .zero,arg]
+  -- Eleven syntax visits plus one for Zero and three for each lifted Succ.
+  let some (out,0) := batch.run 18 | throw (IO.userError "simultaneous substitution")
+  require "cutoff and argument order" (out.val == lam n (♯0 ⋆ con .zero ⋆ (s ⋆ ♯1) ⋆ (s ⋆ ♯1) ⋆ ♯1))
+  require "metered replacement" (batch.run 17).isNone
+  let some (empty,0) := (substituteMany term []).run 0 | throw (IO.userError "empty batch")
+  require "no pending substitution" (empty.val == term)
+
+private def spines (r : Runner) : IO Unit := do
+  let n := con .nat
+  let z := con .zero
+  for k in [1,2,6,7,8,12,16,17] do
+    let first := (List.range k).foldl (fun b _ => lam n b) (var (k-1))
+    let use := fun x => (List.range (k-1)).foldl (fun f _ => f ⋆ z) (first ⋆ x)
+    let goal := fun y => n ⇒' con .id ⋆ n ⋆ use ♯0 ⋆ y
+    let refl := fun y => lam n (con .refl ⋆ n ⋆ y)
+    r.term s!"{k} arguments under a binder" true (goal ♯0) (refl ♯0)
+    r.term s!"{k} arguments cannot capture the first" false (goal z) (refl z)
+    let bad := (List.range (k-1)).foldl (fun f _ => f ⋆ z) first ⋆ con .yes
+    r.term s!"{k} arguments check the last domain" false n bad
+  let poly := lam (univ 0) (lam ♯0 ♯0)
+  let nn := n ⇒' n
+  let identity := lam n ♯0
+  r.computes "partial application" nn (poly ⋆ n) identity
+  let full := poly ⋆ nn ⋆ identity ⋆ z
+  r.computes "expose Pi and lambda after substitution" n full z
+  r.term "overapply a nonfunction" false n (full ⋆ z)
+  let choose := lam (univ 0) (lam ♯0 (lam (con .id ⋆ ♯1 ⋆ ♯0 ⋆ ♯0) ♯1))
+  r.computes "domain depends on two earlier arguments" n (choose ⋆ n ⋆ z ⋆ (con .refl ⋆ n ⋆ z)) z
+  r.term "wrong dependent argument" false n (choose ⋆ n ⋆ z ⋆ (con .refl ⋆ n ⋆ (con .succ ⋆ z)))
+  -- The result of the next batch has to compute before the third
+  -- application. Test both a Pi in synthesis and a lambda in conversion.
+  let b := con .bool
+  let family := con .boolElim1 ⋆ lam b (univ 0) ⋆ nn ⋆ n
+  r.computes "iota exposes Pi" n (poly ⋆ (family ⋆ con .yes) ⋆ identity ⋆ z) z
+  r.term "iota exposes Nat" false n (poly ⋆ (family ⋆ con .no) ⋆ z ⋆ z)
+  let select := lam n (lam b (con .boolElim ⋆ lam b nn ⋆ lam n ♯2 ⋆ identity ⋆ ♯0))
+  for (flag,value) in [(con .yes,♯0),(con .no,z)] do
+    r.computes "iota between beta steps" nn (lam n (select ⋆ ♯0 ⋆ flag ⋆ z)) (lam n value)
+
+  -- A checked theorem can have the same type and proof as a definition,
+  -- but its two applications must remain stuck during conversion.
+  let ty := (emit (n ⇒' n ⇒' n) #[]).toList
+  let body := (emit (lam n (lam n ♯1)) #[]).toList
+  let lhs := glob 0 ⋆ z ⋆ (con .succ ⋆ z)
+  let law : Oath.Declaration := ⟨"law",(emit (con .id ⋆ n ⋆ lhs ⋆ z) #[]).toList,none⟩
+  let refl := (emit (con .refl ⋆ n ⋆ z) #[]).toList
+  r.raw "transparent lambda spine" true [⟨"first",ty,some body⟩,law] [refl]
+  r.raw "opaque lambda spine" false [⟨"first",ty,none⟩,law] [body,refl]
+    false "term does not inhabit the declared type"
+
+-- Comparing the first arguments of the two calls to discard2 would
+-- demand a walk over 65,535 successors. Check their types, then let
+-- the common definition discard them without forcing either one.
+private def discarded (r : Runner) : IO Unit := do
+  let n := con .nat
+  let z := con .zero
+  let s := con .succ
+  let fold := fun base step => con .natElim ⋆ lam n n ⋆ base ⋆ lam n (lam n step)
+  let defn := fun name ty body =>
+    Oath.Declaration.mk name (emit ty #[]).toList (some (emit body #[]).toList)
+  let spec := [
+    defn "plus" (n ⇒' n ⇒' n) (lam n (lam n (fold ♯0 (s ⋆ ♯0) ⋆ ♯1))),
+    defn "capacity" (n ⇒' n) (lam n (fold z (s ⋆ (glob 0 ⋆ ♯0 ⋆ ♯0)) ⋆ ♯0)),
+    defn "walk" (n ⇒' n) (lam n (fold z ♯0 ⋆ ♯0)),
+    defn "discard2" (n ⇒' n ⇒' n) (lam n (lam n z))]
+  let sixteen := (List.range 16).foldl (fun x _ => s ⋆ x) z
+  for (input,ok) in [(sixteen,true),(con .yes,false)] do
+    let lhs := glob 3 ⋆ (glob 2 ⋆ (glob 1 ⋆ input)) ⋆ z
+    let rhs := glob 3 ⋆ z ⋆ z
+    let claim := (emit (con .id ⋆ n ⋆ lhs ⋆ rhs) #[]).toList
+    r.raw "discard2(walk(capacity(16)), 0) == discard2(0, 0)" ok
+      (spec ++ [⟨"law",claim,none⟩]) [(emit (con .refl ⋆ n ⋆ lhs) #[]).toList]
 
 def computation (r : Runner) : IO Unit := do
   signatures r
   substitution r
+  spines r
+  discarded r
   let n := con .nat
   let b := con .bool
   let z := con .zero

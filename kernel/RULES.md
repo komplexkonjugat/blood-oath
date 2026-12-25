@@ -188,6 +188,35 @@ a universe level escapes those judgments. After checking an argument, its
 original term enters substitution; the temporary type can also be dropped.
 No fuel is refunded. No inferred type is cached across binder contexts.
 
+### Simultaneous substitution
+
+The checker can implement successive β steps or dependent applications
+by traversing the remaining body once. It collects actual arguments only
+along the callee of an application. It can defer a substitution across
+another visible λ (for reduction) or Π (for synthesis). It instantiates
+each Π domain with the preceding arguments **before** checking the next
+argument, including arguments the function ignores. It applies the pending
+substitution before any other head computation or return to the caller.
+Partial applications therefore yield the instantiated binder and its body.
+
+For arguments `a₁ … aₖ` in application order, let `c` count the binders
+crossed inside the term. In a binder's domain `c` stays fixed; in its
+body it increases by one. Rewrite a local index `i` as follows:
+
+| Index | Result |
+|---|---|
+| `i < c` | Keep `i` (bound locally). |
+| `c ≤ i < c + k` | Use `aₖ` at `i = c`, then `aₖ₋₁`, down to `a₁`. Lift the selected term by `c`. |
+| `i ≥ c + k` | Lower `i` by `k`. |
+
+Every argument is already in the caller's context. A replacement is
+never itself a target of the pending substitution: `((λ x. λ y. x) #0) z`
+returns the caller's `#0`. Global slots do not move. The traversal and
+any necessary lifts consume the same fuel as the surrounding judgment.
+The [implementation](core/convert.blood) keeps only a temporary list of
+node indices. Its length is bounded by the application depth, independently
+of the six-argument limit on primitive computation rules.
+
 ### Standalone term checking
 
 `oath.core.check` takes a statement table and a proof table in memory.

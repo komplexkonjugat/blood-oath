@@ -63,25 +63,34 @@ with a witness for `x`. Addition compares the low `n` bits of `a+b` and
 `b+a` using interleaved pairs of input bits and supplies a witness for
 carry out. Nodes count statements, definitions and proof bodies.
 
-| Circuit | Forks | Apply steps | Nodes | OCS B | OCP B | Blood fuel | Peak live nodes |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| Parity 1 | 1 | 3 | 353 | 431 | 646 | 6,146 | 714 |
-| Parity 2 | 4 | 10 | 461 | 479 | 916 | 19,850 | 1,788 |
-| Parity 3 | 9 | 18 | 574 | 527 | 1,278 | 53,159 | 3,243 |
-| Parity 4 | 16 | 28 | 719 | 575 | 1,828 | 139,400 | 5,525 |
-| Parity 5 | 25 | 40 | 896 | 623 | 2,546 | 361,731 | 9,363 |
-| Parity 6 | 36 | 54 | 1,105 | 671 | 3,505 | 928,798 | 16,475 |
-| Parity 7 | 49 | 70 | 1,346 | 719 | 4,531 | 2,000,000 exhausted | 30,079 |
-| Addition 1 | 7 | 24 | 657 | 695 | 1,390 | 46,285 | 4,859 |
-| Addition 2 | 22 | 64 | 1,129 | 971 | 3,073 | 278,225 | 14,846 |
-| Addition 3 | 49 | 119 | 1,835 | 1,307 | 5,872 | 1,244,383 | 31,429 |
-| Addition 4 | 88 | 192 | 2,758 | 1,687 | 9,679 | 2,000,000 exhausted | 54,815 |
+| Circuit | Forks | Apply steps | Nodes | OCS B | OCP B | Blood fuel | Peak live nodes | Lean fuel |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Parity 1 | 1 | 3 | 353 | 431 | 646 | 3,707 | 424 | 3,850 |
+| Parity 2 | 4 | 10 | 461 | 479 | 916 | 9,032 | 482 | 9,573 |
+| Parity 3 | 9 | 18 | 574 | 527 | 1,278 | 21,844 | 626 | 23,590 |
+| Parity 4 | 16 | 28 | 719 | 575 | 1,828 | 53,629 | 856 | 58,872 |
+| Parity 5 | 25 | 40 | 896 | 623 | 2,546 | 131,971 | 1,220 | 147,027 |
+| Parity 6 | 36 | 54 | 1,105 | 671 | 3,505 | 323,700 | 1,820 | 365,505 |
+| Parity 7 | 49 | 70 | 1,346 | 719 | 4,531 | 788,672 | 2,860 | 901,326 |
+| Parity 8 | 64 | 88 | 1,619 | 767 | 5,713 | 1,904,659 | 4,748 | exhausted |
+| Parity 9 | 81 | 108 | 1,924 | 815 | 7,048 | exhausted | 6,684 | exhausted |
+| Addition 1 | 7 | 24 | 657 | 695 | 1,390 | 17,238 | 654 | 18,770 |
+| Addition 2 | 22 | 64 | 1,129 | 971 | 3,073 | 99,546 | 1,241 | 110,748 |
+| Addition 3 | 49 | 119 | 1,835 | 1,307 | 5,872 | 436,795 | 2,396 | 498,444 |
+| Addition 4 | 88 | 192 | 2,758 | 1,687 | 9,679 | 1,792,287 | 4,788 | exhausted |
+| Addition 5 | 139 | 283 | 3,914 | 2,081 | 14,628 | exhausted | 5,885 | exhausted |
 
-Both refusals occur in `safe` (slot 5). To distinguish fuel from the
+Both Blood refusals occur in `safe` (slot 5). To distinguish fuel from the
 other limits, a temporary diagnostic repeated the declaration loop with
 the same kernel operations and inspected the remaining fuel and live
 node peak at refusal. The public API returns only the slot and `Limit`
 on failure. The DAG encoding shares repeated syntax; inference still
 checks each occurrence in context. A small diagram can therefore be
-expensive to check. All nine successful pairs also replayed in the
-standalone Lean CLI during development.
+expensive to check.
+
+The [Lean CLI](../lean/README.md) checked these same files separately.
+Both checkers have a 2,000,000-tick budget. Lean spends more ticks here:
+Parity 8 and Addition 4 pass Blood but exhaust Lean fuel. A diagnostic
+counted 2,199,986 and 2,095,770 visits respectively to finish those
+checks. The public checkers retain their limits. These optional circuits
+are separate from the 21 distributed modules, which pass both checkers.
