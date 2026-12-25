@@ -1,0 +1,43 @@
+import loops
+
+// Move one unit from the left counter to the right on each visit.
+// The client sees a totality statement, independent of how we prove it.
+def Counters -> Type { And(Nat,Nat) }
+def move_one(s: Counters, more: Counters -> Run) -> Run {
+    branch(lt(0,fst(s)),
+        guard(le(1,fst(s)),more(pair(sub(fst(s),1),Succ(snd(s))))),
+        returned(snd(s)))
+}
+def transfer(n: Nat, k: Nat) -> Run { visits(Counters,move_one,k,pair(n,0)) }
+def Balance(n: Nat, s: Counters) -> Type { fst(s)+snd(s) == n }
+def left(s: Counters) -> Nat { fst(s) }
+def Is(n: Nat, r: Nat) -> Type { r == n }
+
+theorem moving(n: Nat) -> Progress(Counters,Balance(n),left,Is(n),move_one) {
+    fn(s,more,h,resume) =>
+    let a = fst(s);
+    let b = snd(s);
+    let next: Counters = pair(sub(a,1),Succ(b));
+    visit_branch(Is(n),lt(0,a),guard(le(1,a),more(next)),returned(b),
+        fn(go) =>
+            let dec = restore(1,a,go);
+            let balance = trans(add_succ(sub(a,1),b),cong(fn(z: Nat) => z+b,dec),h);
+            let less = rewrite(dec,Le(Succ(sub(a,1))),le_refl(Succ(sub(a,1))));
+            visit_guard(Is(n),le(1,a),more(next),go,resume(next,balance,less)),
+        fn(stop) =>
+            let zero = le_antisym(a,0,not_lt(0,a,stop),refl);
+            pair(refl,trans(cong(fn(z: Nat) => z+b,symm(zero)),h)))
+}
+theorem transferred(n: Nat) -> Terminates(True,Is(n),transfer(n)) {
+    fn(_) => loop_total(Counters,Balance(n),left,Is(n),move_one,moving(n),pair(n,0),add_zero(n))
+}
+theorem admitted_transfer -> Live(True,transfer(5)) {
+    loop_live(True,Is(5),transfer(5),transferred(5),refl)
+}
+theorem transfer_identity(n: Nat) -> EqualRuns(transfer(n),fn(_) => returned(n)) {
+    substitute(n,transfer(n),fn(_) => returned(n),transferred(n,refl),
+        constant_run(Is(n),returned(n),pair(refl,refl)))
+}
+theorem exhausted(n: Nat) -> And(Fails(normal(transfer(n,0))),Fails(excluded(transfer(n,0)))) {
+    pair(refl,refl)
+}

@@ -121,3 +121,11 @@ fn Compiler.link(tool: Compiler, mut batch: Checkout, target: str, single_file: 
     p.base = tool.base.clone()
     p
 }
+
+fn Compiler.checkout(mut tool: Compiler, input: Capture, db: str, target: str) -> Program
+    needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
+{
+    let batch = tool.prepare(input, db, [Target { name: target.clone(), file: "" }])?
+    defer batch.read.cs.close()
+    tool.link(mut batch, target, input.single_file)?
+}

@@ -10,6 +10,7 @@ struct Site { function: u32, origin: Option<u32> }
 @derive(Copy)
 enum Expression {
     Input
+    Carried(u64)
     Cursor
     Read(u64)
     Literal(u64)
@@ -27,6 +28,8 @@ enum Event {
     Branch { condition: u64, other: u64 }
     Return(u64)
     Continue(u64)
+    Enter(u64)
+    Back(u64)
     Trap { kind: compiler.BirTrapKind, site: Site, caller: Option<Site> }
 }
 
@@ -39,6 +42,9 @@ struct Trace {
     unit: Option<u64> = .None
     events: Vec<Event> = []
     scan: Option<Scan> = .None
+    cycle: Option<Loop> = .None
+    step_start: u64 = 0
+    states: Vec<Vec<u64>> = []
 }
 
 priv struct Frame {
@@ -281,6 +287,7 @@ fn trace(p: Program) -> Trace fails { Problem } {
     }
     let frame = enter(m,t,0,[i for i in 0..t.inputs],.None,0)?
     if array is .Some(ty) { t.start_scan(p,mut frame,ty)? }
+    else { t.cycle = scalar_loop(p)? }
     let stack: Vec<Frame> = []
     let pending: Vec<(u64,Frame,Vec<Frame>)> = []
     let visits = 0u64
@@ -323,7 +330,9 @@ fn trace(p: Program) -> Trace fails { Problem } {
         frame.offset = 0
         match block.term {
             .Jump { target } => {
-                if t.scan is .Some(s) && target == s.header {
+                if frame.function == 0 && t.cycle is .Some(plan) && target == plan.header {
+                    t.transfer(frame)?
+                } else if t.scan is .Some(s) && target == s.header {
                     if frame.checked != 0 { fail Problem { why: "contract check on a loop continuation" } }
                     let next = read(frame.slots,s.cursor)?
                     if t.values[next].signed { fail Problem { why: "signed scan cursor" } }
@@ -369,6 +378,16 @@ fn trace(p: Program) -> Trace fails { Problem } {
             _ => fail Problem { why: "unsupported BIR terminator" }
         }
         let .Ok((at,other,parents)) = try pending.pop() else {
+            if t.cycle is .Some {
+                if t.step_start == 0 {
+                    // The last preheader alternative can terminate inside
+                    // a callee. The header starts in a fresh entry frame.
+                    stack.truncate(0)
+                    frame = t.header_frame(entry)?
+                    continue
+                }
+                if !t.events.any(|e| e is .Back) { fail Problem { why: "missing loop continuation" } }
+            }
             if t.scan is .Some && (!t.events.any(|e| e is .Continue) || !t.values.any(|v| v.expr is .Read)) {
                 fail Problem { why: "expected a scan with a bounded read and a back edge" }
             }

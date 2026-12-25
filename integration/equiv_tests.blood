@@ -1,0 +1,89 @@
+namespace integration
+
+@timeout(secs: 180)
+test "equiv cold and cached CLI relink both files even when their qualified names coincide" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-equiv")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    copy_double(dir)?
+    let iterative = std.sys.Fs.read_text("examples/frozen/repeated.blood")?.replace("repeated","double")
+    let straight = std.sys.Fs.read_text("$dir/double.blood")?
+    std.sys.Fs.write_atomic("$dir/loop.blood",iterative)?
+    std.sys.Fs.write_atomic("$dir/induction.proof",std.sys.Fs.read_text("examples/frozen/induction.proof")?)?
+    std.sys.Fs.write_atomic("$dir/loop.proof",std.sys.Fs.read_text("examples/frozen/repeated.proof")?.replace("3","5"))?
+    let head: Vec<str> = ["equiv","loop.blood","demo.double","double.blood","demo.double","--dump"]
+    let prove = head.clone()
+    prove.append_move(["--left-proof","loop.proof","--right-proof","double.proof","--out","pair.ogp","--cache","cache"])
+    let replay = head.clone()
+    replay.append_move(["--replay","pair.ogp"])
+    let hit = head.clone()
+    hit.append_move(["--cache","cache","--budget","0"])
+    let missing = replay.clone()
+    missing.append_move(["--frozen","double.oath"])
+    let denied = report(exe,dir,move missing,2)?
+    assert (denied.get("reason")?.as_str() ?? "").contains("--expect-claim")
+    let fresh = linked(exe,dir,prove.clone(),0)?
+    assert fresh.get("verdict")?.as_str() == .Some("PROVED") && fresh.get("mode")?.as_str() == .Some("equiv")
+    assert fresh.get("claim")?.as_str() == .Some(APPROVED_DOUBLE)
+    assert fresh.get("left")?.get("implementation")? != fresh.get("right")?.get("implementation")?
+    assert fresh.get("left")?.get("bir")? != fresh.get("right")?.get("bir")?
+    assert fresh.get("graph")?.get("fuel")?.as_u64() == .Some(382775u64)
+    assert (fresh.get("goals")?.as_str() ?? "").contains("loops.EqualRuns(")
+    let raw = report(exe,dir,["proof","replay","pair.ogs","pair.ogp","--dag"],0)?
+    assert raw.get("verdict")?.as_str() == .Some("REPLAYED")
+    let roles = raw.get("theorems")?
+    assert (roles.at(roles.len()-1)?.as_str() ?? "").contains("equiv_")
+    for file in ["double","loop","induction","bounds"] { std.sys.Fs.remove("$dir/$file.proof")? }
+    let no_fallback = linked(exe,dir,prove,2)?
+    assert no_fallback.get("verdict")?.as_str() == .Some("UNKNOWN")
+    for (request,cached) in [(replay.clone(),false),(hit.clone(),true)] {
+        let result = linked(exe,dir,request.clone(),0)?
+        assert result.get("cached")?.as_bool() == .Some(cached)
+        for field in ["subject","claim","left","right","graph","goals","evidence_id"] {
+            assert fresh.get(field)? == result.get(field)?
+        }
+    }
+    let swapped = replay.clone()
+    swapped[1] = "double.blood"
+    swapped[3] = "loop.blood"
+    let _ = linked(exe,dir,move swapped,2)?
+    let key = fresh.get("subject")?.as_str() ?? ""
+    assert key.len == 64
+    for (file,source,changed) in [("loop",iterative.clone(),iterative.replace("total += 2","total += 3")),
+                                  ("double",straight.clone(),straight.replace("x + x","x * x"))] {
+        assert source != changed
+        std.sys.Fs.write_atomic("$dir/$file.blood",changed)?
+        let stale = linked(exe,dir,replay.clone(),2)?
+        let other = stale.get("subject")?.as_str() ?? ""
+        assert other.len == 64 && other != key
+        for suffix in ["ogs","ogp"] {
+            let bytes = std.sys.Fs.read("$dir/pair.$suffix")?
+            std.sys.Fs.write_atomic("$dir/cache/$other.$suffix",bytes.view_of())?
+        }
+        assert linked(exe,dir,hit.clone(),2)?.get("verdict")?.as_str() == .Some("UNKNOWN")
+        std.sys.Fs.write_atomic("$dir/$file.blood",source)?
+    }
+    // Both sides must independently select a transparent function with
+    // the approved Claim and provide the live theorem for their witness.
+    std.sys.Fs.make_dir_all("$dir/right")?
+    let spec = std.sys.Fs.read_text("$dir/spec.proof")?
+    let manifest = std.sys.Fs.read_text("$dir/double.oath")?
+    for (body,policy,reason) in [
+        (spec.replace("1000000","999999"),manifest.clone(),"differs from --expect-claim"),
+        (spec.replace("2*x","x"),manifest.clone(),"differs from --expect-claim"),
+        (spec.replace("def S","theorem S"),manifest.clone(),"opaque dependency"),
+        (spec.replace("Nat { 2*x }","Bool { True }"),manifest.clone(),"wrong type"),
+        ("$spec\ndef extra -> Nat { 0 }\n",manifest.clone(),"shared specification graph"),
+        (spec.clone(),manifest.replace("[5]","[3]"),"reconstructed goals")
+    ] {
+        std.sys.Fs.write_atomic("$dir/right/spec.proof",body)?
+        std.sys.Fs.write_atomic("$dir/right/other.oath",policy)?
+        for request in [replay.clone(),hit.clone()] {
+            let args = request.clone()
+            args.append_move(["--right-frozen","right/other.oath"])
+            let err = linked(exe,dir,move args,2)?
+            assert (err.get("reason")?.as_str() ?? "").contains(reason)
+        }
+    }
+}

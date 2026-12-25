@@ -55,8 +55,8 @@ priv fn execute(p: Program, t: Trace, input: Vec<u64>) -> blood.eval.Val fails {
 }
 
 /// Return bits only if the translated run and blood.eval agree exactly.
-fn normal_value(p: Program, t: Trace, input: Vec<u64>, context: str) -> u64 fails { Problem } {
-    let .Normal(bits) = t.observe(input)? else { fail Problem { why: "invalid $context" } }
+fn normal_value(p: Program, t: Trace, input: Vec<u64>, context: str, frozen: bool = false) -> u64 fails { Problem } {
+    let .Normal(bits) = t.observe(input,frozen)? else { fail Problem { why: "invalid $context" } }
     let expected = argument(t.result_width,bits)
     let actual = try { execute(p,t,input)? } catch {
         blood.eval.Trap { kind: .StepBudgetExceeded, .. } =>
@@ -75,8 +75,8 @@ fn normal_value(p: Program, t: Trace, input: Vec<u64>, context: str) -> u64 fail
 }
 
 /// Run the very same values used in the Admitted theorem.
-fn confirm_return(p: Program, t: Trace, input: Vec<u64>) fails { Problem } {
-    let _ = normal_value(p,t,input,"normal-return witness")?
+fn confirm_return(p: Program, t: Trace, input: Vec<u64>, frozen: bool = false) fails { Problem } {
+    let _ = normal_value(p,t,input,"normal-return witness",frozen)?
 }
 
 fn bindings(p: Program, t: Trace, input: Vec<u64>) -> Vec<Binding> {

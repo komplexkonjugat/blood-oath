@@ -50,7 +50,7 @@ with the published dumps for both midpoints and `first`. The
    [translate ordinary entry clauses](../oath/contract.blood) and
    [construct the statements](../oath/bridge.blood). In contract mode the `oath.subject.v2`
    binding covers the Oath and Blood versions, Blood revision, compiler
-   image, model `oath-bir-v4`, checker, all three library pins, standard store,
+   image, model `oath-bir-v4`, checker, all four library pins, standard store,
    empty axiom list, selected target, linked definition identities and text,
    and digest of the linked envelope. The goal includes the instructions'
    actual operands, branch conditions, failure edges and returned value.
@@ -65,10 +65,13 @@ with the published dumps for both midpoints and `first`. The
    For a frozen specification, [check the graph](../oath/frozen_replay.blood)
    with the pinned machine prefix, consumer-selected specification and
    reconstructed root. Private proof modules may appear between the
-   specification and the root. Every module passes `check_graph` together.
+   specification and the root. For [substitution](FROZEN.md#check-a-substitution)
+   also reconstruct the second root and the ordered equality theorem.
+   Every module passes `check_graph` together.
 4. **Check a concrete return.** Replay the exact admission witness in
    the symbolic model and Blood's evaluator. Check the returned type and
-   value. Only then report `PROVED` and any available domain counts.
+   value. For a substitution, repeat this step for the other implementation.
+   Only then report `PROVED` and any available domain counts.
 
 Automatic proofs, [attached derivations](PROOFS.md#attaching-a-proof-to-a-blood-function),
 named and marked cache hits and explicit source replay all use these steps.
@@ -95,12 +98,16 @@ decoder rejects v29 and v30 tags at byte offset 4.
 | [bridge](../math/bridge.proof) | 125 | `71d0f7e6618b2c68e53ec300418fbc31ea8a3625184208c64830cc0c6de9f575` |
 | [iteration](../math/iteration.proof) | 146 | `613e28947be352f768c29c728a5c022299f3f38fb87a6fe18a2875f12978839a` |
 | [machine](../math/machine.proof) | 202 | `b4aae79a14126aacb79384417efaf79e2f90089a75e91ce09fb76200903c1c13` |
+| [loops](../math/loops.proof) | 219 | `2ff93deb03e9477514379a3786d21b27491ca851f0f997ad2173a9d9b8367649` |
 
 `machine` extends `bridge` with binary digits, multiplication, Euclidean
 division lemmas, polynomial identities and frozen correctness. The
 [prefix selection](../oath/evidence.blood) uses it for frozen graphs and
 for unsigned scalar contracts that need a product or compact numerals,
-including an admission witness just above 64. Scans keep `iteration`.
+including an admission witness just above 64. A scalar loop contract uses
+the entire `loops` prefix. A frozen loop or [substitution](FROZEN.md#check-a-substitution)
+shares `machine` and imports the 17 additional declarations as a separate
+module. Scans keep `iteration`.
 
 `proof replay SPEC.ocs CERT.ocp` and the [independent Lean
 replayer](../lean/README.md) check the supplied statement alone. They can
@@ -127,9 +134,9 @@ proved cache hits. A refusal or refutation writes no new envelope. Use
 fresh paths: an earlier file can still exist after an unsuccessful command.
 Source replay always reconstructs the program itself.
 
-The distribution includes three envelopes in `proofs/LINKED.sha256`.
+The distribution includes five envelopes in `proofs/LINKED.sha256`.
 The [Lean verification run](../lean/README.md#reproduce-the-full-comparison)
-checks each one against its packaged proof and a separately selected
+checks the three below against their packaged proofs and separately selected
 [contract or frozen specification](../lean/Checks/Claims.lean):
 
 | Envelope | Blocks | Result in the Lean machine | Admission |
@@ -146,8 +153,10 @@ derive finite, unique executions with those results. They use no trace,
 obligation dump or verdict from the Blood translator.
 
 This additional check covers an acyclic, single-function scalar subset.
-The [scan](#one-bounded-loop), calls and other unsupported operations have
-no such execution theorem. Source lowering, matching trap origins to
+The other two envelopes, `countdown.bir` and `repeated.bir`, exercise
+[scalar loops](#scalar-loops). Their certificates pass compiled Lean
+replay. Loops, the [scan](#one-bounded-loop) and calls have no independent
+execution theorem here. Source lowering, matching trap origins to
 written clauses, file and subject identity, agreement of the model with
 Blood's implementation, and code generation remain separate obligations.
 
@@ -198,8 +207,8 @@ last-in, first-out stack. A call saves the caller's next instruction. A
 nested return assigns its value to that caller's destination. Only an
 outermost return ends the run. Each path tracks active blocks in each
 frame, and each call checks the active functions. A join can jump to a
-lower-numbered block. Re-entering an active block requires the specific
-[scan rule](#one-bounded-loop); recursion is refused.
+lower-numbered block. Only the [scalar loop](#scalar-loops) and
+[scan](#one-bounded-loop) rules accept a back edge. Recursion is refused.
 
 The compiler lowers contracts to branches and traps. Matching the set of
 trap locations alone would miss a jump around an `ensures`. For each such
@@ -243,7 +252,7 @@ See the [concrete limits](../kernel/RULES.md#what-the-consumer-checks).
 ## Domain, safety and result
 
 The [execution library](../math/run.proof) distinguishes `returned(n)`,
-`denied` and `fault`. Only a failed **entry** precondition can produce
+`denied` and `fault`. Only a failed **entry** precondition in contract mode can produce
 `denied`. A trap evaluating that precondition, a failed callee requirement,
 a failed promise or a false arithmetic guard produces `fault`. In the
 following equations, `d` is the required domain predicate, `P` the result
@@ -258,13 +267,16 @@ Admitted(d,t)   = (d = True) ∧ (normal(t) = True)
 
 `fault` satisfies neither possible classification in `Total`. An
 `Admitted` theorem on a specific assignment prevents an empty domain.
-Ordinary contract verification requires `Correct`. The
+For runs without a visit parameter, ordinary contract verification
+requires `Correct`. The
 [frozen entry](../oath/frozen.blood) requires `OnDomain` for **all**
 natural arguments, with `P(r)` the equality `r == S(x)`. Its run starts
 by guarding the representability of every input and includes all linked
 contract checks. If `D(x)` holds, even entry exclusion violates this
 obligation. Outside `D` the result and all failure behavior are unconstrained.
-Both modes require `Admitted` for a positive verdict.
+Both modes require `Admitted` for a positive verdict. The [scalar loop
+statements](#scalar-loops) package the corresponding results with visit
+counts.
 
 ### Written clauses
 
@@ -380,6 +392,84 @@ emits decimal strings so even the full `u32 × u32` count is lossless.
 | `example.midpoint_u32` | 18,446,744,073,709,551,616 | 9,223,372,034,707,292,160 | 9,223,372,039,002,259,456 |
 | `example.singleton` | 65,536 | 255 | 65,281 |
 
+## Scalar loops
+
+The [countdown](../examples/countdown.blood) subtracts one until a byte
+reaches zero. The [repeated addition](../examples/frozen/repeated.blood)
+example increments one `i64` and adds two to another. The verifier derives
+both loops from the actual control flow. A proof author supplies neither
+slot names nor a bound for unrolling the machine.
+
+1. **Find the cut.** [Search from block zero](../oath/loops.blood) for
+   one edge to an active ancestor. Its target is the header and its
+   source the latch. Both the single outside predecessor (preheader) and
+   the latch must end in jumps to the header. Require that the header
+   dominates the latch, has a path to a return and is distinct from the
+   entry and latch. Every block must be reachable. Removing the back
+   edge leaves an acyclic graph. Nested loops, multiple latches, side
+   entries and cycles in callees are refused.
+2. **Find the state.** Work backwards on that graph. A slot is live at
+   the header if any path reads it before a new definition, including a
+   path that exits immediately. Capture unmodified parameters directly.
+   The remaining live slots, in increasing slot order, form the state:
+   one cell, a right-nested product of cells, or the constant zero if
+   empty. The [template](PROOFS.md#attaching-a-proof-to-a-blood-function)
+   prints the block numbers, captures, slots and types. Registers do
+   not cross the cut.
+3. **Translate the entry and one visit.** Each path entering the header
+   must supply all live cells after checking the entry requirements.
+   Start a [fresh frame](../oath/trace.blood) at the header with just the
+   captures and symbolic cells. Follow both successors of each branch,
+   with all guards, traps, calls and return checks in execution order.
+   At a jump back, pass the tuple of current values to the continuation.
+   Every component is evaluated in the same visit, before replacing the
+   state. An uninitialized read or missing cell refuses the translation.
+
+For `repeated`, input slot 0 is captured as `x`. The [quoted state](../oath/loop_terms.blood)
+is `And(Nat,Nat)` for slots 1 and 2, initialized to `(0,0)`. With
+`s = (i,total)`, the step is:
+
+```text
+branch(lt(i,x),
+  guard(I64NatBool(i+1),
+    guard(I64NatBool(total+2), more((i+1,total+2)))),
+  returned(total))
+```
+
+The [loop library](../math/loops.proof) defines a step on any small state
+type `A`. The natural `k` counts visits including the final exit test:
+
+```text
+visits(A,step,0,s)     = fault
+visits(A,step,k+1,s)   = step(s, visits(A,step,k))
+Terminates(d,P,run)    = Holds(d) → Σ k, Holds(normal(run(k))) ∧ P(value(run(k)))
+Exact(d,P,run)         = Terminates(d,P,run) ∧ (Holds(neg(d)) → Holds(excluded(run(0))))
+Live(d,run)            = Σ k, Admitted(d,run(k))
+```
+
+The `run` family includes the preheader and paths that return or trap
+before the first visit. A contract requires `Exact`, so an excluded input
+must be denied before entering the loop. Exhaustion is neither exclusion
+nor a normal result. A frozen claim requires `Terminates` with the result
+predicate `r == S(x)`. Both modes require `Live` at a concrete input and
+an independent evaluator check there.
+
+The [private induction proof](../examples/frozen/induction.proof) uses
+`i ≤ x ∧ total = i+i` and measure `x−i`. `loop_total` packages one plus
+the initial measure as the witness. Its `Progress` premise lets the proof
+resume only after establishing the invariant and strict decrease; every
+exit must prove a normal result. Other derivations can supply different
+witnesses. The verifier never reads an invariant or measure from a
+manifest. See also [transfer](../math/transfer.proof) for the induction
+and equality proofs without a Blood frontend.
+
+Visit witnesses are mathematical naturals. They do not change the
+symbolic path limits, the 100,000 evaluator steps available for a
+concrete witness, or the proof checker's fuel. The
+[observer](../oath/observe.blood) also charges loop visits against a
+2,000,000-unit work allowance. Exhausting either diagnostic limit is
+inconclusive.
+
 ## One bounded loop
 
 [`example.first`](../examples/first.blood) builds an immutable local array
@@ -448,7 +538,8 @@ outside the approved domain cannot refute `OnDomain`.
 
 The core judgment concerns the reconstructed terms. The Blood CLI trusts
 source lowering, identity, contract parsing and translation, BIR path
-coverage, the word representation and arithmetic rules, and the scan's
+coverage, the scalar loop cut and live state, the word representation
+and arithmetic rules, and the scan's
 preheader, immutable frame and index guards. The [independent scalar
 check](#independent-scalar-validation) proves coverage and agreement with
 its own machine for the selected programs. See the [trust boundaries](../DESIGN.md#trust-boundaries)

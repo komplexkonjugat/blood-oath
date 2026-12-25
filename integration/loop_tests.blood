@@ -1,0 +1,66 @@
+namespace integration
+
+@timeout(secs: 120)
+test "loop attachments, envelopes and both replay paths work in a standalone consumer project" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-loops")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"consumer\" }\n")?
+    for file in ["spec.proof","bounds.proof","induction.proof","repeated.oath"] {
+        std.sys.Fs.write_atomic("$dir/$file",std.sys.Fs.read_text("examples/frozen/$file")?)?
+    }
+    // A colliding filename cannot supply the visit semantics.
+    std.sys.Fs.write_atomic("$dir/loops.proof","not the library")?
+    for (name,stem,ext) in [("countdown","examples/countdown","ocp"),("repeated","examples/frozen/repeated","ogp")] {
+        let file = "$name.blood"
+        let target = "demo.$name"
+        let path = "$name.$ext"
+        let source = std.sys.Fs.read_text("$stem.blood")?
+        std.sys.Fs.write_atomic("$dir/$file",source)?
+        let _ = invoke("blood",dir,["check","."],0)?
+        let prove: Vec<str> = ["prove",file.clone(),target.clone()]
+        let replay: Vec<str> = ["replay",file.clone(),target.clone(),path.clone()]
+        if name == "repeated" {
+            let policy: Vec<str> = ["--frozen","repeated.oath","--expect-claim",APPROVED_DOUBLE]
+            prove.append_move(policy.clone())
+            replay.append_move(move policy)
+        }
+        let args = prove.clone()
+        args.push("--dump-obligations")
+        let template = report(exe,dir,move args,0)?
+        let text = template.get("goals")?.as_str() ?? ""
+        assert template.get("verdict")?.as_str() == .Some("OBLIGATIONS")
+        assert text.contains("// state[0] = slot 1") && text.contains("visits(") && text.contains("more(")
+        let key = template.get("subject")?.as_str() ?? ""
+        assert key.len == 64
+        let proof = std.sys.Fs.read_text("$stem.proof")?
+            .replace("entry_KEY","entry_${key[0..32]}").replace("live_KEY","live_${key[32..64]}")
+        let attach = prove.clone()
+        attach.append_move(["--proof","$name.proof","--out",path.clone(),"--emit-bir","--cache","cache","--budget","0"])
+        std.sys.Fs.write_atomic("$dir/$name.proof",text)?
+        let _ = report(exe,dir,attach.clone(),2)?
+        assert !std.sys.Fs.exists("$dir/$name.bir")?
+        std.sys.Fs.write_atomic("$dir/$name.proof",proof)?
+        let fresh = report(exe,dir,move attach,0)?
+        assert fresh.get("verdict")?.as_str() == .Some("PROVED") && fresh.get("cached")?.as_bool() == .Some(false)
+        let bytes = std.sys.Fs.read("$dir/$name.bir")?
+        let id = std.enc.hex_str(std.hash.blake3_derive_key("oath.bir.v1",bytes.view_of()))
+        assert fresh.get("bir")?.as_str() == .Some(id)
+        std.sys.Fs.remove("$dir/$name.proof")?
+        prove.append_move(["--cache","cache","--budget","0"])
+        let hit = report(exe,dir,prove.clone(),0)?
+        let cold = report(exe,dir,replay.clone(),0)?
+        assert hit.get("cached")?.as_bool() == .Some(true) && cold.get("cached")?.as_bool() == .Some(false)
+        for field in ["subject","claim","implementation","bir","proof","graph","evidence_id"] {
+            assert fresh.get(field)? == hit.get(field)? && fresh.get(field)? == cold.get(field)?
+        }
+        let altered = source.replace("y -= 1","y -= 2").replace("total += 2","total += 3")
+        assert altered != source
+        std.sys.Fs.write_atomic("$dir/$file",altered)?
+        for request in [prove,replay] {
+            let bad = report(exe,dir,request.clone(),2)?
+            assert bad.get("verdict")?.as_str() == .Some("UNKNOWN")
+        }
+    }
+}

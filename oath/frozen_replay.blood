@@ -41,13 +41,17 @@ fn Artifact.decode(e: Artifact) -> Vec<oath.core.Segment> fails { Problem } {
     catch { oath.core.BadFrame { why } => fail Problem { why } }
 }
 
-priv fn Artifact.describe(e: Artifact, mut report: Report, count: u64, cost: oath.core.GraphUsage) {
-    let stats = GraphStatistics {
+fn Artifact.statistics(e: Artifact, count: u64, cost: oath.core.GraphUsage) -> GraphStatistics {
+    GraphStatistics {
         modules: count, declarations: cost.declarations, nodes: cost.nodes,
         fuel: cost.fuel, conversion_fuel: cost.conversion_fuel, peak_nodes: cost.peak_nodes,
         ogs_bytes: e.frames.statements.len(), ogp_bytes: e.frames.evidence.len(),
         ogs_sha256: sha(e.frames.statements.view_of()), ogp_sha256: sha(e.frames.evidence.view_of())
     }
+}
+
+priv fn Artifact.describe(e: Artifact, mut report: Report, count: u64, cost: oath.core.GraphUsage) {
+    let stats = e.statistics(count,cost)
     let key = EvidenceKey { claim: report.claim.clone(), implementation: report.implementation.clone(),
                             kind: "entry", witness: report.witness.clone(),
                             ogs: stats.ogs_sha256.clone(), ogp: stats.ogp_sha256.clone() }
@@ -137,6 +141,12 @@ fn run_frozen(p: Program, path: str, opt: Options, mut report: Report) -> Option
     if expected != a.claim { fail Problem { why: "frozen specification differs from --expect-claim" } }
     let t = trace(p)?
     require_interface(a.manifest,p,t)?
+    if t.cycle is .Some && request is .None {
+        let extra = if src is .Some {
+            graph.get_cloned(a.prefix.len()) ?? fail Problem { why: "missing loop library in graph" }
+        } else { loop_library(p.base)? }
+        a.add_loops(move extra)?
+    }
     let roots = if request is .Some(x) {
         report.witness = x.input.clone()
         report.evidence_format = COUNTEREXAMPLE
@@ -164,7 +174,7 @@ fn run_frozen(p: Program, path: str, opt: Options, mut report: Report) -> Option
         artifact.ocv = counter_bytes(h,artifact)?
         .Refuted(move v)
     } else {
-        confirm_return(p,t,a.manifest.witness)?
+        confirm_return(p,t,a.manifest.witness,true)?
         let usage = oath.core.Usage { fuel: cost.fuel, peak_nodes: cost.peak_nodes }
         .Proved { admitted: "unavailable", excluded: "unavailable", total: "unavailable",
                   nodes: cost.nodes, usage, ocs: 0, ocp: 0 }

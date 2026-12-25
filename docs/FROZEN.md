@@ -98,8 +98,9 @@ to its own model. Counts for a frozen domain are reported as `unavailable`.
 ### Writing an attachment
 
 Start the specification with `import machine` and the attachment with
-`import spec`. The verifier supplies both names. The attachment can
-import ordinary sibling modules after `spec`. The example uses
+`import spec`. The verifier supplies both names. For a [loop](#prove-a-loop),
+also import `loops` immediately after `spec`. The attachment can then
+import ordinary sibling modules. The example uses
 [bounds.proof](../examples/frozen/bounds.proof) for the intermediate
 bounds and the equality `x+x == 2*x`. In the
 [attachment](../examples/frozen/double.proof), `goal.entry(5,h)` reuses
@@ -129,9 +130,118 @@ proves their mathematical meanings and derives a normal return of `2*x`
 for every `x ≤ 1000000`, including `10` at the witness. The consumer still
 selects the intended specification and approves its Claim digest.
 
+## Prove a loop
+
+The [second implementation](../examples/frozen/repeated.blood) starts
+at zero and adds two `x` times. The [manifest](../examples/frozen/repeated.oath)
+selects `demo.repeated` and witness 3. It uses exactly the same `D` and
+`S` as `demo.double`, so the approved Claim stays the same.
+
+```bash
+f=examples/frozen
+approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
+loop=("$f/repeated.blood" demo.repeated)
+loop_policy=(--frozen "$f/repeated.oath" --expect-claim "$approved")
+blood-oath prove "${loop[@]}" "${loop_policy[@]}" --dump-obligations
+blood-oath prove "${loop[@]}" "${loop_policy[@]}" --proof "$f/repeated.proof" \
+  --budget 0 --out build/repeated.ogp --emit-bir
+blood-oath replay "${loop[@]}" build/repeated.ogp "${loop_policy[@]}" --dump
+```
+
+The printed template starts with `import spec` and `import loops`.
+These direct imports fix the slots of the specification and the pinned
+loop definitions. Additional modules can follow. See the [attachment](../examples/frozen/repeated.proof)
+and [private lemmas](../examples/frozen/induction.proof).
+
+The consumer [recovers the state and step](BRIDGE.md#scalar-loops) from
+the linked blocks. Write `run(x,k)` for the guarded execution with `k`
+visits available at the header. `entry` requires that for every `x` with
+`Holds(D(x))` there exists a `k` such that `run(x,k)` returns normally
+with value `S(x)`. `live` requires `D(3)` and normal return at 3 for
+some visit count. The proof uses `x+1` visits, including the final test.
+The invariant, decreasing measure and choice of visit count occur only
+in the derivation. No loop fields are added to the manifest. For an
+in-domain wrong result, the [pointwise refutation](#refute-a-wrong-result)
+workflow works for loops too.
+
+## Check a substitution
+
+`equiv` proves agreement on the entire approved domain. Here the left
+side counts up in a loop; the right side adds `x+x` in one block.
+The two functions may live in independent projects, even with identical
+qualified names. Omit `--right-frozen` to use the same manifest for both.
+
+```bash
+f=examples/frozen
+approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
+compare=(equiv "$f/repeated.blood" demo.repeated "$f/double.blood" demo.double
+         --frozen "$f/repeated.oath" --right-frozen "$f/double.oath" --expect-claim "$approved")
+blood-oath "${compare[@]}" --left-proof "$f/repeated.proof" --right-proof "$f/double.proof" \
+  --budget 0 --out build/equiv.ogp --cache build/cache --dump
+blood-oath "${compare[@]}" --replay build/equiv.ogp
+blood-oath "${compare[@]}" --cache build/cache --budget 0 --json
+blood-oath proof replay build/equiv.ogs build/equiv.ogp --dag
+```
+
+Each `--left-proof` or `--right-proof` may also name a linked `.ogp`
+with its sibling `.ogs`. For example, after running both individual
+proofs above:
+
+```bash
+blood-oath "${compare[@]}" --left-proof build/repeated.ogp --right-proof build/double.ogp \
+  --budget 0 --out build/composed.ogp
+cmp build/equiv.ogs build/composed.ogs
+cmp build/equiv.ogp build/composed.ogp
+```
+
+Both manifest selections must match `--expect-claim` and have the same
+ordered specification modules, dependencies and declaration tables.
+Two different specification layouts can describe the same Claim; this
+command requires a common prefix. It accepts different private proof
+libraries on each side. [Composition](../proof/compose.blood) identifies
+each module by its ordered dependencies and local declarations, so two
+different modules can share a filename. Conflicting proof streams for
+one module identity are refused.
+
+The [consumer](../oath/equiv.blood) reconstructs the following final
+statement, shown here with `L` and `R` standing for the two quoted runs:
+
+```text
+∀ x, Holds(D(x)) → EqualRuns(L(x), R(x))
+
+EqualRuns(l, r) =
+  Σ i, Σ j, Holds(normal(l(i))) ∧ Holds(normal(r(j))) ∧ value(l(i)) == value(r(j))
+```
+
+The [proof](../math/loops.proof) takes the two entry proofs at `x` and
+uses equality to the same `S(x)` to derive equality to each other.
+Each side supplies its own visit witness. A straight-line run ignores
+the count and uses zero. This argument needs a functional specification:
+two results satisfying the same inequality need not be equal.
+
+In the example, the eight modules in order are `machine`, `spec`,
+`loops`, `bounds`, `induction`, the two implementation roots and the
+equality. The last module imports `[1,2,5,6]` in that order. Identical
+roots need only one import. The equality label carries all 256 bits of
+the ordered `oath.equiv.v1` subject `(Claim, Implementation_left,
+Implementation_right)` in unpadded Base32. The evidence identity also
+binds both admission inputs and both graph digests.
+
+Fresh, explicit and cached checks [relink both programs](../oath/equiv_cli.blood),
+reconstruct the specification, both `entry`/`live` pairs and the final
+equality, then check every reachable declaration from the fixed
+signature. Blood's evaluator must also confirm the witness on each
+side, here `3 → 6` and `5 → 10`. `--replay` needs only the combined
+pair, the consumer inputs and a matching verifier installation. Missing
+or stale evidence yields `UNKNOWN`. Raw `proof replay … --dag` and
+the [standalone Lean checker](../lean/README.md#graph-replay) check the
+graph tables alone. Linking, loop translation and the evaluator checks
+remain separate from that mathematical judgment.
+
 ## Refute a wrong result
 
-Use the same Bash variables and leave the original example unchanged:
+Use `src` and `policy` from [Prove and replay](#prove-and-replay) and
+leave the original example unchanged:
 
 ```bash
 sed 's/x + x/x + 1/' "$src" > build/wrong.blood

@@ -11,6 +11,7 @@ priv struct Subject {
     base: str = BASE_SHA256
     iteration: str = SCAN_SHA256
     machine: str = MACHINE_SHA256
+    loops: str = LOOPS_SHA256
     library: blood.Hash
     axioms: Vec<str> = []
     target: str

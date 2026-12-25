@@ -1,0 +1,48 @@
+import spec
+import loops
+import bounds
+
+// Each visit has i <= x and total = i+i. Only this proof chooses x-i
+// as a variant and relates the two cells to the input.
+def State -> Type { And(Nat,Nat) }
+def Inv(x: Nat, s: State) -> Type { And(Le(fst(s),x),snd(s) == fst(s)+fst(s)) }
+def V(x: Nat, s: State) -> Nat { sub(x,fst(s)) }
+def Answer(x: Nat, r: Nat) -> Type { r == S(x) }
+def step(x: Nat, s: State, more: State -> Run) -> Run {
+    branch(lt(fst(s),x),
+        guard(I64NatBool(fst(s)+1),
+        guard(I64NatBool(snd(s)+2),more(pair(fst(s)+1,snd(s)+2)))),
+        returned(snd(s)))
+}
+
+theorem decreases(x: Nat, i: Nat, go: Lt(i,x)) -> Lt(sub(x,i+1),sub(x,i)) {
+    let j = sub(x,i+1);
+    let a = trans(symm(add_assoc(i,1,j)),restore(i+1,x,increment(i,x,go)));
+    let b = restore(i,x,weaken(i,x,go));
+    add_cancel(i,1+j,sub(x,i),rw(a,b,le_refl(x)))
+}
+theorem next_total(i: Nat) -> (i+i)+2 == (i+1)+(i+1) { by_poly }
+theorem progress(x: Nat, hx: Holds(D(x))) -> Progress(State,Inv(x),V(x),Answer(x),step(x)) {
+    fn(s,more,h,resume) =>
+    let i = fst(s);
+    let a = snd(s);
+    let next: State = pair(i+1,a+2);
+    visit_branch(Answer(x),lt(i,x),
+        guard(I64NatBool(i+1),guard(I64NatBool(a+2),more(next))),returned(a),
+        fn(go) =>
+            let bound = increment(i,x,go);
+            let inside = within(i+1,le_trans(i+1,x,1000000,bound,hx));
+            let eq: a+2 == (i+1)+(i+1) = trans(cong(fn(z: Nat) => z+2,snd(h)),next_total(i));
+            let safe: Holds(I64NatBool(a+2)) = rw(eq,sum_ok(i+1,inside));
+            visit_guard(Answer(x),I64NatBool(i+1),guard(I64NatBool(a+2),more(next)),input_ok(i+1,inside),
+            visit_guard(Answer(x),I64NatBool(a+2),more(next),safe,
+                resume(next,pair(bound,eq),decreases(x,i,go)))),
+        fn(stop) =>
+            let done = le_antisym(i,x,fst(h),not_lt(i,x,stop));
+            pair(refl,trans(snd(h),cong(twice,done),twice_value(x))))
+}
+theorem finish(x: Nat) ->
+    Terminates(D(x),Answer(x),fn(k) => guard(I64NatBool(x),visits(State,step(x),k,pair(0,0)))) {
+    fn(h) => rw(input_ok(x,h),loop_total(State,Inv(x),V(x),Answer(x),step(x),
+        progress(x,h),pair(0,0),pair(refl,refl)))
+}

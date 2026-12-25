@@ -1,5 +1,5 @@
 /// The consumer reads the specification before opening any attachment.
-/// The only supplied module accepted here is a byte-pinned machine library.
+/// Supplied modules are the pinned machine and its typed loop extension.
 namespace oath
 
 struct Approved {
@@ -7,6 +7,7 @@ struct Approved {
     sources: oath.math.Sources
     prefix: Vec<oath.core.Segment>
     claim: str
+    loops: Option<oath.core.Segment> = .None
 }
 
 fn machine_library(base: str) -> oath.core.Segment needs { std.sys.Fs } fails { Problem } {
@@ -17,15 +18,55 @@ fn machine_library(base: str) -> oath.core.Segment needs { std.sys.Fs } fails { 
     oath.core.Segment { spec, proofs }
 }
 
+// In a graph the extra declarations form a separate module with a single
+// dependency. Their local addresses are precisely those of the flattened
+// contract library. Sharing machine leaves old scalar roots unchanged.
+fn loop_library(base: str) -> oath.core.Segment needs { std.sys.Fs } fails { Problem } {
+    let bytes = load("$base-loops.ocs")?
+    let m = parse_spec(bytes.view_of())?
+    require_pin(m,LOOPS_SIZE,LOOPS_SHA256)?
+    let lib = load("$base-loops.ocp")?
+    let ps = proof_tables(m,lib.view_of())?
+    let skip = 0u64
+    for i in 0..MACHINE_SIZE { if m.entries[i].definition is .None { skip += 1 } }
+    if skip > ps.len() { fail Problem { why: "incomplete loop library" } }
+    let spec = oath.core.Module { entries: [m.entries[i].clone() for i in MACHINE_SIZE..LOOPS_SIZE] }
+    oath.core.Segment { deps: [0], spec, proofs: [ps[i].clone() for i in skip..ps.len()] }
+}
+
+fn require_loops(machine: oath.core.Segment, extra: oath.core.Segment) fails { Problem } {
+    if extra.deps != [0u64] || machine.deps.len() != 0 || machine.spec.entries.len() != MACHINE_SIZE ||
+       extra.spec.entries.len() != LOOPS_SIZE-MACHINE_SIZE {
+        fail Problem { why: "expected the pinned loop extension of machine" }
+    }
+    let combined = machine.spec.clone()
+    combined.entries.append_move(extra.spec.entries.clone())
+    require_pin(combined,LOOPS_SIZE,LOOPS_SHA256)?
+}
+
+fn Approved.add_loops(mut a: Approved, move extra: oath.core.Segment) fails { Problem } {
+    require_loops(a.prefix[0],extra)?
+    if a.sources.edges == 0 || a.sources.imports.len() >= oath.proof.MAX_FILES ||
+       a.sources.imports.any(|i| i.name == "loops") {
+        fail Problem { why: "cannot import the reserved loop library" }
+    }
+    a.sources.edges -= 1
+    a.sources.fixed.insert("loops",a.prefix.len())
+    a.sources.imports.push(oath.proof.Imports { name: "loops", deps: [0] })
+    a.sources.texts.push("")
+    a.loops = .Some(move extra)
+}
+
 fn source_problem(d: oath.proof.Diagnostic) -> Problem {
     let detail = if d.expected == "" && d.inferred == "" { "" } else { "; expected ${d.expected}, inferred ${d.inferred}" }
     Problem { why: "${d.file}:${d.at.line}:${d.at.column} ${d.declaration}: ${d.message}$detail" }
 }
 
-fn compile_graph(s: oath.math.Sources, machine: oath.core.Segment, template: bool = false)
+fn compile_graph(s: oath.math.Sources, machine: oath.core.Segment, template: bool = false,
+                 loops: Option<oath.core.Segment> = .None)
     -> Vec<oath.core.Segment> fails { Problem }
 {
-    let c = match (try oath.proof.elaborate_graph(s.imports,s.texts,template,.Some(machine.clone()))) {
+    let c = match (try oath.proof.elaborate_graph(s.imports,s.texts,template,.Some(machine.clone()),loops)) {
         .Ok(result) => result
         .Err(d) => {
             s.locate(mut d)
@@ -83,6 +124,7 @@ fn Approved.tree(a: Approved) -> Tree {
             g.register(if i == 0 { d.name } else { "$owner.${d.name}" })
         }
     }
+    if a.loops is .Some(extra) { for d in extra.spec.entries { g.register(d.name) } }
     g
 }
 
@@ -99,9 +141,9 @@ fn Roots.add(mut roots: Roots, g: Tree, role: str, suffix: str, term: u32) fails
 
 /// All mathematical inputs are quantified. Representation is part of
 /// normal execution under D, never a premise narrowing an approved domain.
-priv fn frozen_run(mut g: Tree, t: Trace, xs: Vec<u32>) -> u32 fails { Problem } {
+priv fn frozen_run(mut g: Tree, t: Trace, xs: Vec<u32>, depth: u64) -> u32 fails { Problem } {
     let ws = Widths { narrow: 0, w: 0, double: 0 }
-    let run = execution(mut g,t,ws,xs)?
+    let run = execution(mut g,t,ws,xs,depth,true)?
     for j in 0..t.inputs {
         let i = t.inputs-1-j
         let c = if t.values[i].signed { g.call("I64NatBool",[xs[i]]) } else {
@@ -110,6 +152,10 @@ priv fn frozen_run(mut g: Tree, t: Trace, xs: Vec<u32>) -> u32 fails { Problem }
             g.call("le",[xs[i],cap])
         }
         run = g.call("guard",[c,run])
+    }
+    if t.cycle is .Some {
+        let nat = g.prim(.Nat)
+        return g.bind_all([nat],run,false)
     }
     run
 }
@@ -129,12 +175,12 @@ fn frozen_roots(a: Approved, t: Trace, key: str) -> Roots fails { Problem } {
     let r = g.var(t.inputs)
     let eq = g.builtin(.Id,[nat,r,answer])
     let post = g.bind_all([nat],eq,false)
-    let run = frozen_run(mut g,t,xs)?
-    let claim = g.call("OnDomain",[domain,post,run])
+    let run = frozen_run(mut g,t,xs,t.inputs)?
+    let claim = g.call(if t.cycle is .Some { "Terminates" } else { "OnDomain" },[domain,post,run])
     let entry = g.bind_all(Vec.filled(t.inputs,nat),claim,true)
     let admitted = g.call("spec.${m.domain}",args)
-    let concrete = frozen_run(mut g,t,args)?
-    let live = g.call("Admitted",[admitted,concrete])
+    let concrete = frozen_run(mut g,t,args,0)?
+    let live = g.call(if t.cycle is .Some { "Live" } else { "Admitted" },[admitted,concrete])
     let roots = Roots {}
     roots.add(g,"entry",key[0..32],entry)?
     roots.add(g,"live",key[32..64],live)?
@@ -145,15 +191,24 @@ fn frozen_roots(a: Approved, t: Trace, key: str) -> Roots fails { Problem } {
 /// must therefore begin with the exact prefix used to build the statements.
 /// All root globals point into that prefix. No producer-chosen offset is
 /// used here, even when private modules have different dependency orders.
-fn require_roots(a: Approved, roots: Roots, graph: Vec<oath.core.Segment>) fails { Problem } {
+fn require_roots_at(a: Approved, roots: Roots, graph: Vec<oath.core.Segment>, index: u64) fails { Problem } {
     let n = a.prefix.len()
     let bad = Problem { why: "graph differs from the consumer's specification or reconstructed goals" }
-    if graph.len() <= n { fail bad }
+    if index < n || index >= graph.len() { fail bad }
     for i in 0..n {
         if graph[i].deps != a.prefix[i].deps || graph[i].spec != a.prefix[i].spec { fail bad }
     }
-    let root = graph[graph.len()-1]
+    let root = graph[index]
     if root.deps.get_cloned(0) != .Some(n-1) || root.spec != roots.spec { fail bad }
+    if a.loops is .Some(extra) {
+        if index <= n || root.deps.get_cloned(1) != .Some(n) ||
+           graph[n].deps != extra.deps || graph[n].spec != extra.spec { fail bad }
+    }
+}
+
+fn require_roots(a: Approved, roots: Roots, graph: Vec<oath.core.Segment>) fails { Problem } {
+    if graph.len() == 0 { fail Problem { why: "missing implementation graph" } }
+    require_roots_at(a,roots,graph,graph.len()-1)?
 }
 
 /// Resolve source roles only in the final module. Retain the consumer's
@@ -175,7 +230,7 @@ fn seal_roles(roots: Roots, mut part: oath.core.Segment) fails { Problem } {
 fn attachment_graph(a: Approved, roots: Roots, path: str) -> oath.proof.GraphFrames needs { std.sys.Fs } fails { Problem } {
     let sources = a.sources.clone()
     if (try sources.attach(path)) is .Err(d) { fail source_problem(d) }
-    let graph = compile_graph(sources,a.prefix[0])?
+    let graph = compile_graph(sources,a.prefix[0],false,a.loops)?
     let last = graph.len()-1
     seal_roles(roots,mut graph[last])?
     require_roots(a,roots,graph)?

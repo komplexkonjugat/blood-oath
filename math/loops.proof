@@ -1,0 +1,77 @@
+import machine
+
+// A visit starts at the header. Only a back edge invokes the continuation.
+// Fuel zero cannot establish either a successful return or an exclusion.
+def Step(A: Type) -> Type { A -> (A -> Run) -> Run }
+def visits(A: Type, step: Step(A), fuel: Nat) -> A -> Run {
+    induction fuel {
+        Zero => fn(_) => fault
+        Succ(_,more) => fn(s) => step(s,more)
+    }
+}
+def Returns(P: Nat -> Type, t: Run) -> Type { And(Holds(normal(t)),P(value(t))) }
+def Finite(P: Nat -> Type, run: Nat -> Run) -> Type {
+    Sigma(Nat,fn(k) => Returns(P,run(k)))
+}
+def Terminates(d: Bool, P: Nat -> Type, run: Nat -> Run) -> Type {
+    Holds(d) -> Finite(P,run)
+}
+def Exact(d: Bool, P: Nat -> Type, run: Nat -> Run) -> Type {
+    And(Terminates(d,P,run),Holds(neg(d)) -> Holds(excluded(run(0))))
+}
+def Live(d: Bool, run: Nat -> Run) -> Type {
+    Sigma(Nat,fn(k) => Admitted(d,run(k)))
+}
+theorem loop_live(d: Bool, P: Nat -> Type, run: Nat -> Run, ok: Terminates(d,P,run), h: Holds(d))
+    -> Live(d,run) {
+    pair(fst(ok(h)),pair(h,fst(snd(ok(h)))))
+}
+theorem visit_guard(P: Nat -> Type, c: Bool, t: Run, h: Holds(c), ok: Returns(P,t)) ->
+    Returns(P,guard(c,t)) { rw(h,ok) }
+theorem visit_branch(P: Nat -> Type, c: Bool, yes: Run, no: Run,
+                     y: Holds(c) -> Returns(P,yes), n: Fails(c) -> Returns(P,no)) ->
+    Returns(P,branch(c,yes,no)) {
+    cases c { True(h) => rw(h,y(h)) False(h) => rw(h,n(h)) }
+}
+
+// I and V belong to the proof of termination. Neither appears in Finite,
+// Terminates, Exact or Live. The induction motive stays in Type even when
+// the external predicate I ranges over all small types.
+def Resume(A: Type, I: A -> Type, V: A -> Nat, P: Nat -> Type, s: A, more: A -> Run) -> Type {
+    forall(t: A) -> I(t) -> Lt(V(t),V(s)) -> Returns(P,more(t))
+}
+def Progress(A: Type, I: A -> Type, V: A -> Nat, P: Nat -> Type, step: Step(A)) -> Type {
+    forall(s: A, more: A -> Run) -> I(s) -> Resume(A,I,V,P,s,more) -> Returns(P,step(s,more))
+}
+theorem loop_bound(A: Type, I: A -> Type, V: A -> Nat, P: Nat -> Type, step: Step(A),
+                   ok: Progress(A,I,V,P,step), fuel: Nat) ->
+    forall(s: A) -> I(s) -> Le(V(s),fuel) -> Returns(P,visits(A,step,Succ(fuel),s)) {
+    induction fuel {
+        Zero => fn(s,h,zero) => ok(s,visits(A,step,0),h,
+            fn(t,_,lt) => void(Returns(P,visits(A,step,0,t)),
+                le_trans(Succ(V(t)),V(s),0,lt,zero)))
+        Succ(n,ih) => fn(s,h,fit) => ok(s,visits(A,step,Succ(n)),h,
+            fn(t,ht,lt) => ih(t,ht,le_trans(Succ(V(t)),V(s),Succ(n),lt,fit)))
+    }
+}
+theorem loop_total(A: Type, I: A -> Type, V: A -> Nat, P: Nat -> Type, step: Step(A),
+                   ok: Progress(A,I,V,P,step), s: A, h: I(s)) ->
+    Finite(P,fn(k) => visits(A,step,k,s)) {
+    pair(Succ(V(s)),loop_bound(A,I,V,P,step,ok,V(s),s,h,le_refl(V(s))))
+}
+
+// Two implementations may need unrelated numbers of visits. A straight
+// line run can be lifted to a constant family with a dummy witness of zero.
+def EqualRuns(left: Nat -> Run, right: Nat -> Run) -> Type {
+    Sigma(Nat,fn(i) => Sigma(Nat,fn(j) =>
+        And(Holds(normal(left(i))),And(Holds(normal(right(j))),value(left(i)) == value(right(j))))))
+}
+theorem constant_run(P: Nat -> Type, t: Run, h: Returns(P,t)) -> Finite(P,fn(_) => t) {
+    pair(0,h)
+}
+theorem substitute(n: Nat, left: Nat -> Run, right: Nat -> Run,
+                   a: Finite(fn(r) => r == n,left), b: Finite(fn(r) => r == n,right)) ->
+    EqualRuns(left,right) {
+    pair(fst(a),pair(fst(b),pair(fst(snd(a)),pair(fst(snd(b)),
+        trans(snd(snd(a)),symm(snd(snd(b))))))))
+}

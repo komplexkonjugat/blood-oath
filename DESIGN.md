@@ -7,6 +7,7 @@
 | `proof check`, `proof certify`, `proof replay` | Mathematical definitions and statements, from source or an exported specification on replay | `oath.core` checks every declaration in an ordered module or, with `--dag`, a graph of modules. Universally quantified inputs have no machine-size bound. |
 | `prove`, `replay` | A Blood package, selected function and ordinary contracts | The consumer reconstructs an ordered module from source clauses and linked BIR. `oath.core` checks every declaration. Blood's evaluator must also agree on a concrete normal return. |
 | `prove`, `replay` with `--frozen` | A Blood function, [manifest and specification](docs/FROZEN.md), and an independently approved Claim digest | The consumer reconstructs the specification and linked obligations. `oath.core` checks the whole graph. Success requires normal return with the specified value on the approved domain and a concrete admission witness. |
+| `equiv` | Two Blood functions, their manifests and a single approved Claim digest | The consumer checks both implementations, both admissions and a [pointwise equality theorem](docs/FROZEN.md#check-a-substitution) in one graph. |
 
 The [Lean project](lean/README.md) certifies the calculus and a separate checking algorithm. For three [scalar programs](lean/README.md#scalar-bir-adequacy) it also derives execution properties directly from serialized BIR and the checked certificates. Source lowering and compiled native code remain outside those proofs.
 
@@ -56,7 +57,7 @@ When an agent revises a function, the verification report should separate change
 
 An agent or automated prover can submit a proof certificate containing evidence for the obligations. A deterministic checker must validate it without repeating proof search or calling an AI model. A counterexample must replay against the same program and contract.
 
-Each linked result [identifies](oath/link.blood) the selected program, contract and referenced definitions, compiler image and library, verification model and assumptions. `--version --json` exposes the three pinned OCS digests and checker. OCS contains the claims and transparent definitions; OCP carries the opaque proofs. OGS and OGP group these records into graphs. A concrete violation uses a separate negative-only OCV file.
+Each linked result [identifies](oath/link.blood) the selected program, contract and referenced definitions, compiler image and library, verification model and assumptions. `--version --json` exposes the four pinned OCS digests and checker. OCS contains the claims and transparent definitions; OCP carries the opaque proofs. OGS and OGP group these records into graphs. A concrete violation uses a separate negative-only OCV file.
 
 Those inputs key a content-addressed proof cache. An unrelated edit can leave reusable evidence intact. A changed callee, imported predicate or arithmetic model invalidates dependent results. [Fresh, cached and explicitly replayed proofs](oath/main.blood) all pass through the same checks for their mode. The verifier compares the [whole contract OCS](oath/replay.blood) or [frozen prefix and root](oath/frozen_replay.blood) and checks every proof from scratch. No checked prefix or positive Boolean verdict can be supplied by a producer.
 
@@ -154,6 +155,16 @@ a producer from gaining approval by regenerating a valid certificate for
 a smaller domain. Raw graph replay alone establishes only the selected
 mathematics.
 
+**Substitution.** For a functional specification, the two equalities
+`left(x) = S(x)` and `right(x) = S(x)` imply `left(x) = right(x)`.
+The [implementation](oath/equiv.blood) reconstructs that conclusion under
+`Holds(D(x))` with separate witnesses for termination and both normal
+returns. The [proof](math/loops.proof) uses symmetry and transitivity.
+The [graph union](proof/compose.blood) shares imports by identity, keeping
+each module's own slot numbering. A distinct ordered subject binds the
+Claim and both Implementations. Replaying a different pair requires a
+fresh comparison against the newly linked bodies.
+
 **Large arithmetic.** [Compact naturals](docs/PROOFS.md#large-naturals)
 use transparent doubling and successor. A proof producer can compute a
 product with machine arithmetic, but the result needs a term built from
@@ -181,7 +192,7 @@ A cleanup proof must distinguish normal returns, declared failures, and traps. B
 
 ## Checking Blood contracts
 
-The [linked fragment](docs/BRIDGE.md) covers pure scalar programs with at most 64 total input bits, acyclic direct calls and a restricted first-true scan. Compiler-inferred `NoWrap`, `NonZero` and `.Proved` bounds facts produce obligations in the execution model. Each guard must hold on the paths reaching it. The model includes explicit rules for unsigned wrapping addition and subtraction. Unsupported operations are refused.
+The [linked fragment](docs/BRIDGE.md) covers pure scalar programs with at most 64 total input bits, acyclic direct calls, a single structured scalar loop or a restricted first-true scan. Compiler-inferred `NoWrap`, `NonZero` and `.Proved` bounds facts produce obligations in the execution model. Each guard must hold on the paths reaching it. The model includes explicit rules for unsigned wrapping addition and subtraction. Unsupported operations are refused.
 
 Extract the contract and Blood intermediate representation (BIR) from the same compiler build. Generate obligations for **total correctness**:
 
@@ -191,6 +202,14 @@ Extract the contract and Blood intermediate representation (BIR) from the same c
 4. Every normal return satisfies every postcondition.
 
 The model also requires exact agreement between claimed admission and normal return, and between its complement and entry exclusion. A separate theorem supplies a concrete admitted input. The [narrower midpoint contract](README.md#which-inputs-does-the-proof-cover) passes that check because it admits 255 pairs. For the two published midpoints an independent policy requires **every** `lo < hi` pair and the exact floor average. For a scan it requires the first true position, with the length as sentinel.
+
+For a [scalar loop](docs/BRIDGE.md#scalar-loops), the consumer derives the
+header, state and step from the linked control flow. The obligation asks
+for some finite number of visits that suffices to return normally. Running
+out of visits faults. This lets two authors choose different invariants
+and termination measures while proving identical statements. The
+[induction rule](math/loops.proof) requires a strictly smaller measure
+and a preserved invariant at each use of the continuation.
 
 For the [bounded scan](docs/BRIDGE.md#one-bounded-loop), the consumer checks a fixed preheader, preserves an immutable array and a cursor and requires a newly defined value for any other register or slot read in a visit. The reconstructed step must preserve the invariant and decrease the measure on each continuation. The [induction proof](math/iteration.proof) treats exhaustion as a fault. This rule introduces no general recursion in the logic.
 
@@ -214,8 +233,10 @@ even when it has no `requires` clauses. The consumer reconstructs
 inputs. `run` includes representation checks and every reachable
 arithmetic and contract guard. [OnDomain](math/machine.proof) requires
 normal return with exactly that value for every input satisfying `D`.
-The separate `Admitted` theorem and evaluator check still rule out an
-empty domain. No behavior is prescribed outside it.
+For a scalar loop, [Terminates](math/loops.proof) additionally packages
+a sufficient visit count for each such input. The separate admission
+theorem and evaluator check still rule out an empty domain. No behavior
+is prescribed outside it.
 
 Using a function `S` makes a single wrong result decisive. A
 [pointwise proof](kernel/RULES.md#frozen-counterexamples) establishes that
@@ -312,6 +333,7 @@ The same calculus supports both a fixed-width midpoint and proofs about families
 - [x] Combine independently numbered libraries using [checked imports](kernel/RULES.md#checked-imports) with shared dependencies and scoped global references.
 - [x] Certify the calculus and positive checking algorithm in Lean and test independent replay of every packaged pair.
 - [x] Derive [execution theorems](lean/README.md#scalar-bir-adequacy) from three serialized scalar BIR programs and their checked proofs.
+- [x] Check [a scalar loop and a straight-line replacement](docs/FROZEN.md#check-a-substitution) against the same frozen function and replay the equality proof.
 
 ### Midpoint verification
 

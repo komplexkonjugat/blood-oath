@@ -1,0 +1,11 @@
+namespace demo
+
+pub fn repeated(x: i64) -> i64 {
+    let i = 0i64
+    let total = 0i64
+    while i < x {
+        i += 1
+        total += 2
+    }
+    total
+}

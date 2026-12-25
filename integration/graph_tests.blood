@@ -6,7 +6,8 @@ test "graph CLI checks independent diamonds and replays exact statements without
     let temp = std.r#test.TempDir.with_prefix("oath-graph")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
-    for (name,count) in [("unsigned",6u64),("mergesort",8),("index",22),("examples",23),("combined",27),("compute",14)] {
+    for (name,count) in [("unsigned",6u64),("mergesort",8),("index",22),("examples",23),("combined",27),("compute",14),
+                         ("transfer",16)] {
         let path = std.sys.Fs.resolve("math/$name.proof")?
         let bench = report(exe,dir,["proof","bench",path.clone(),"--dag"],0)?
         let graph = bench.get("graph")?
@@ -18,6 +19,12 @@ test "graph CLI checks independent diamonds and replays exact statements without
         assert graph.get("fuel")? == bench.get("benchmark")?.get("replay_fuel")?
         assert graph.get("fuel")? == bench.get("benchmark")?.get("check_fuel")?
         if name == "compute" { assert graph.get("largest_table")?.as_u64() == .Some(1823) }
+        if name == "transfer" {
+            assert graph.get("nodes")?.as_u64() == .Some(15524)
+            assert graph.get("fuel")?.as_u64() == .Some(299053)
+            assert graph.get("peak_nodes")?.as_u64() == .Some(5265)
+            assert bench.get("benchmark")?.get("elaborate_fuel")?.as_u64() == .Some(243010)
+        }
         for (command,suffix) in [("export","ogs"),("certify","ogp")] {
             let r = report(exe,dir,["proof",command.clone(),"--dag",path.clone(),"--out","$name.$suffix"],0)?
             assert r.get("subject")? == bench.get("subject")? && r.get("graph")? == graph

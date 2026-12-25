@@ -67,8 +67,10 @@ test "distribution proof and replay require the bundled standard library" provid
     assert std.sys.Fs.read_text("$root/math/index.proof")? == std.sys.Fs.read_text("math/index.proof")?
     assert std.sys.Fs.read_text("$root/proofs/SHA256SUMS")?.contains("  proofs/index.ocp\n")
     let linked = std.sys.Fs.read_text("$root/proofs/LINKED.sha256")?
-    for ext in ["ogs","ogp"] { assert linked.contains("  proofs/double.$ext\n") }
-    for name in ["remaining","double","midpoint_u32"] {
+    for name in ["double","repeated","equiv"] {
+        for ext in ["ogs","ogp"] { assert linked.contains("  proofs/$name.$ext\n") }
+    }
+    for name in ["remaining","double","midpoint_u32","countdown","repeated"] {
         assert linked.contains("  proofs/$name.bir\n")
         let bytes = std.sys.Fs.read("$root/proofs/$name.bir")?
         let digest = std.enc.hex_str(std.hash.blake3_derive_key("oath.bir.v1",bytes.view_of()))
@@ -77,14 +79,22 @@ test "distribution proof and replay require the bundled standard library" provid
     }
     let accepted = std.sys.Fs.read_text("$root/double.json")?
     assert std.json.Value.parse(accepted)?.get("claim")?.as_str() == .Some(DOUBLE_CLAIM)
-    for file in ["bounds","double"] { std.sys.Fs.remove("$root/examples/frozen/$file.proof")? }
+    for file in ["bounds","double","induction","repeated"] { std.sys.Fs.remove("$root/examples/frozen/$file.proof")? }
     // Replay reconstructs the base from the pinned prefix inside each
     // distributed pair. No access to the producer's library is needed.
-    for file in ["bridge","bridge-scan","bridge-machine"] {
+    for file in ["bridge","bridge-scan","bridge-machine","bridge-loops"] {
         for ext in ["ocs","ocp"] { std.sys.Fs.remove("$root/bin/$file.$ext")? }
     }
-    assert double_report(root,true)? == accepted
-    assert remaining_report(root,true)? == std.sys.Fs.read_text("$root/remaining.json")?
+    assert frozen_report(root,"double",true)? == accepted
+    assert frozen_report(root,"repeated",true)? == std.sys.Fs.read_text("$root/repeated.json")?
+    for name in ["double","repeated"] {
+        for ext in ["ogs","ogp"] { std.sys.Fs.remove("$root/proofs/$name.$ext")? }
+    }
+    assert equiv_report(root,true)? == std.sys.Fs.read_text("$root/equiv.json")?
+    for entry in ["remaining","countdown"] {
+        std.sys.Fs.remove("$root/examples/$entry.proof")?
+        assert contract_report(root,entry,true)? == std.sys.Fs.read_text("$root/$entry.json")?
+    }
     for t in LINKED {
         for ext in ["ocs","ocp"] { assert linked.contains("  proofs/$t.$ext\n") }
         let replay = bundled_command(root, ["replay","examples","example.$t","proofs/$t.ocp","--json"])?

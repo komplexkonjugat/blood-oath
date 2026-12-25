@@ -1,0 +1,114 @@
+namespace oath
+
+const REPEATED_PATH: str = "examples/frozen/repeated.oath"
+
+fn repeated_options() -> Options {
+    Options { file: "examples/frozen/repeated.blood", target: "demo.repeated", frozen: .Some(REPEATED_PATH),
+              expected: .Some(DOUBLE_CLAIM), attachment: .Some("examples/frozen/repeated.proof"), budget: 0 }
+}
+
+fn changed_increment(p: Program) -> Program fails { std.Malformed } {
+    let q = p.clone()
+    let edited = false
+    for block in mut q.module.functions[0].function.blocks {
+        for inst in mut block.insts {
+            if inst.op is .Const { dst, value: .Scalar { scalar: .I64, bits: 2 } } {
+                inst.op = .Const { dst, value: .Scalar { scalar: .I64, bits: 3 } }
+                edited = true
+            }
+        }
+    }
+    assert edited
+    repack(mut q)?
+    assert p.bir != q.bir
+    q
+}
+
+test "loop frozen replay pins the extension and reconstructs both roles even under a rebound envelope" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-frozen-loop")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let opt = repeated_options()
+    opt.dump = true
+    opt.cache = .Some(dir.clone())
+    let p = compile(std.sys.Fs.read_text(opt.file)?,opt.target)?
+    let first = frozen_report(p,opt)?
+    assert first.code() == 0 && first.claim == DOUBLE_CLAIM && first.witness == [3u64]
+    assert first.graph is .Some(g) && (g.modules,g.fuel,g.peak_nodes,g.nodes) == (6,366407,5830,16867)
+    for text in ["import spec\nimport loops","slot 0 captures input 0","state[1] = slot 2 (i64)",
+                 "loops.visits","loops.Terminates","loops.Live","machine.I64NatBool","more(pair("] {
+        assert first.goals.contains(text)
+    }
+    assert !first.goals.contains("Inv(") && !first.goals.contains("decreases")
+    let graph = read_artifact(first.evidence)?.decode()?
+    let last = graph.len()-1
+    assert graph[2].deps == [0u64] && graph[2].spec.entries.len() == LOOPS_SIZE-MACHINE_SIZE
+    let t = trace(p)?
+    for n in [0u64,1,2,3,7,30,1234] { assert normal_value(p,t,[n],"double")? == 2*n }
+    let a = specification(REPEATED_PATH,graph[0])?
+    a.add_loops(graph[2].clone())?
+    let roots = frozen_roots(a,t,first.subject)?
+    require_roots(a,roots,graph)?
+    // Drop each guard before quotation, or replace a back edge with
+    // an immediate result. Both the entry and the live run must change.
+    let edits = 0u64
+    for i in 0..t.events.len() {
+        let u = t.clone()
+        match t.events[i] {
+            .Back(index) => u.events[i] = .Return(t.states[index][1])
+            .Guard { .. } => {
+                u.events = [t.events[j] for j in 0..t.events.len() if j != i]
+                for e in mut u.events {
+                    if e is .Branch { condition, other } && other > i {
+                        e = .Branch { condition, other: other-1 }
+                    }
+                }
+            }
+            _ => continue
+        }
+        let changed = frozen_roots(a,u,first.subject)?
+        for role in 0..2 { assert roots.spec.entries[role].statement != changed.spec.entries[role].statement }
+        assert (try require_roots(a,changed,graph)) is .Err
+        edits += 1
+    }
+    assert edits == 3
+    p.base = "$dir/no-producer-library"
+    opt.attachment = .None
+    let cold = opt.clone()
+    cold.cache = .None
+    cold.evidence = .Some(first.evidence.clone())
+    assert frozen_report(p,cold)?.evidence_id == first.evidence_id
+    let hit = frozen_report(p,opt)?
+    assert hit.cached && hit.goals == first.goals && hit.evidence_id == first.evidence_id
+    for i in 0..6 {
+        let bad = graph.clone()
+        match i {
+            0 => bad[2].spec.entries[1].name = "other_visits"
+            1 => bad[2].proofs[4] = oath.core.Terms { nodes: [.Const(.Zero)] }
+            2 => bad[last].proofs[0] = oath.core.Terms { nodes: [.Const(.Zero)] }
+            3 => bad[last].proofs[1] = oath.core.Terms { nodes: [.Const(.Zero)] }
+            4 => bad[4].proofs[2] = oath.core.Terms { nodes: [.Const(.Zero)] }
+            _ => {
+                bad[last].spec.entries[1].statement = oath.core.Terms { nodes: [.Const(.Nat)] }
+                bad[last].proofs[1] = oath.core.Terms { nodes: [.Const(.Zero)] }
+            }
+        }
+        if i == 0 || i == 5 { let _ = checked_graph(bad)? }
+        let e = Artifact { frames: oath.proof.encode_graph(bad)? }
+        e.store(opt.file,REPEATED_PATH,first.evidence)?
+        for request in [cold.clone(),opt.clone()] { assert (try frozen_report(p,request)) is .Err }
+    }
+    let q = changed_increment(p)?
+    assert normal_value(q,trace(q)?,[3],"wrong result")? == 9
+    let key = binding(first.claim,implementation(q))
+    graph[last].spec.entries[0].name = "entry_${key[0..32]}"
+    graph[last].spec.entries[1].name = "live_${key[32..64]}"
+    let _ = checked_graph(graph)?
+    let forged = Artifact { frames: oath.proof.encode_graph(graph)? }
+    forged.store(opt.file,REPEATED_PATH,"$dir/$key.ogp")?
+    cold.evidence = .Some("$dir/$key.ogp")
+    for request in [cold.clone(),opt.clone()] {
+        let .Err(error) = try frozen_report(q,request) else { assert false; return }
+        assert error.why.contains("reconstructed goals")
+    }
+}

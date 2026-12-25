@@ -28,7 +28,7 @@ The core checks terms. Source lowering and [BIR translation](../oath/trace.blood
 are separate assumptions of linked Blood replay. A separate [Lean check](#independent-certification)
 relates selected judgments to the scalar BIR machine.
 See the [linked goals](../docs/BRIDGE.md) for the precise subject fields,
-the three prefix digests, and examples of the generated terms.
+the four prefix digests, and examples of the generated terms.
 
 For each assignment in range, the [run](../math/run.proof) must return
 normally exactly when the specified domain holds, and be excluded exactly
@@ -57,6 +57,22 @@ prefix module's dependencies and declaration tables, plus the exact
 reconstructed root statements and labels. It checks all proofs, including
 those in the prefix and private modules, with `check_graph` from scratch.
 
+For a [scalar loop](../docs/BRIDGE.md#scalar-loops), the run takes a
+natural visit count. At zero visits the header faults. An admitted input
+requires some count giving a normal return and the requested result.
+Contract exclusion is checked at zero, before any visit. The admission
+theorem packages a count and `Admitted` for the chosen input. These
+are [definitions and theorems](../math/loops.proof) in the existing
+calculus. Contract replay pins 219 declarations. A frozen loop root
+imports `spec` first and the 17-declaration extension of `machine` second.
+
+An [equivalence graph](../docs/FROZEN.md#check-a-substitution) has an
+additional root. Linked replay reconstructs both pairs of `entry` and
+`live` declarations, the ordered imports and the equality statement
+before checking the graph. The equality quantifies over the approved
+domain, with independent visit witnesses and both normality proofs.
+Both concrete admission points are replayed in the evaluator.
+
 The bridge represents unsigned words by bounded naturals. Frozen mode
 also admits `i64` in `0..2^63-1` and requires constant divisors.
 Checked and inferred addition, subtraction, multiplication, division and
@@ -65,8 +81,8 @@ Only contract mode permits unsigned wrapping addition and subtraction
 using `wrap_add` and `wrap_sub`. The bridge checks both successors, the order and sites
 of contract failures and coverage at returns. It trusts Blood's lowering
 of the source expressions. Acyclic jumps to lower block numbers are
-allowed. Active recursive calls and all cycles outside the scan rule
-below are refused.
+allowed. Active recursive calls and all cycles outside the scalar loop
+and scan rules are refused.
 
 The [scan rule](../oath/scan.blood) requires a straight-line preheader
 that builds one immutable Boolean array from one to eight arguments in

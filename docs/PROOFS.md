@@ -306,18 +306,20 @@ exclude the pair safely. The `live_` theorem uses the entry proof at
 `x ≥ 5` first; its witness is `(5,0)`.
 
 For a new function, save the template, replace each `?` with a derivation
-and pass the file to `--proof`. The two worked derivations
-([original](../examples/remaining.proof), [restricted](../examples/restricted.proof))
+and pass the file to `--proof`. Three worked derivations
+([original](../examples/remaining.proof), [restricted](../examples/restricted.proof),
+[countdown](../examples/countdown.proof))
 already contain the bodies. Their `entry_KEY` and `live_KEY` placeholders
 stand for the two subject-specific names. Run this from the repository
-root to copy the names from your build and check both proofs:
+root to copy the names from your build and check all three proofs:
 
 ```sh
 (
   set -eu
-  for stem in remaining restricted; do
+  for stem in remaining restricted countdown; do
     target=demo.remaining
     if [ "$stem" = restricted ]; then target=restricted.remaining; fi
+    if [ "$stem" = countdown ]; then target=demo.countdown; fi
     src=examples/$stem.blood
     out=build/$stem
     blood-oath prove "$src" "$target" --dump-obligations > "$out.goals"
@@ -343,8 +345,18 @@ The [attachment elaborator](../proof/module.blood) starts with the
 definitions. Standalone `proof check` lacks this environment. A scan
 template shows `visit` in a comment and asks for `progress`. A published
 midpoint template asks for `all_widths`.
-When the [machine prefix](../math/machine.proof) is selected, the
+When the [machine prefix](../math/machine.proof) or its
+[loop extension](../math/loops.proof) is selected, the
 attachment also supports compact literals and arithmetic proof expressions.
+
+For a [scalar loop](BRIDGE.md#scalar-loops), the comments identify
+the header and the live slots. `entry` has an `Exact` goal; `live` asks
+for an admission proof at some finite number of visits. In `countdown`,
+the state is one natural, the invariant is `Unit` and the decreasing
+measure is the state itself. A witness of 2 visits suffices at input 1:
+one subtraction, then an exit test. The step must also satisfy the
+linked `ensures` branch on exit. The separate [frozen loop example](FROZEN.md#prove-a-loop)
+uses a two-cell state and an imported proof of progress.
 
 Keep every theorem in order with the exact name and statement. Binder
 names can change. Matching compares de Bruijn syntax after sharing identical

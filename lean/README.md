@@ -47,7 +47,7 @@ lean --run Verify.lean --external /path/to/blood-oath/proofs /path/to/blood-oath
 Omit the executable path to run without Blood. Omit `--external` to skip
 the second Lean kernel. The [driver](Verify.lean)
 starts each standalone replay with an empty inherited environment and an
-unusable program search path. It checks 22 standalone and seven graph
+unusable program search path. It checks 23 standalone and ten graph
 pairs, repeats them at zero fuel and refuses requests over the budget.
 Only the optional last argument starts a separate Blood checker
 for each differential test. The [workflow](../.github/workflows/lean.yml)
@@ -56,7 +56,7 @@ the mathematical pairs to the [standalone](../integration/proofs.sha256)
 and [graph](../integration/graphs.sha256) pins and checks the
 compiler-specific `proofs/LINKED.sha256` manifest.
 
-The full local run compared **1,634** pairs (1,263 standalone, 371 graph),
+The full local run compared **1,662** pairs (1,268 standalone, 394 graph),
 including 13 false mathematical claims with matching digests and repaired
 evidence for damaged imports. The audit covered **3,536** declarations
 in the imported Oath modules, with **123** named formal results, **32**
@@ -425,6 +425,8 @@ The two midpoint modules each have 128 declarations with 83 proofs.
 Their measured Lean costs are 159,716 and 162,836 ticks respectively.
 `remaining` has 127 declarations, 82 proofs and costs 215,708 ticks.
 The scan has 150 declarations, 95 proofs and costs 180,806 ticks.
+The [scalar countdown](../examples/countdown.proof) has 221 declarations,
+158 proofs and costs 318,988 ticks.
 `index` (282 declarations, 169 proofs, 895,940 ticks) and `counter_index`
 (289 declarations, 171 proofs, 928,867 ticks) are checked by the standalone
 executable and differential tests. Both are outside the eleven literal kernel
@@ -434,10 +436,10 @@ for examples where the checkers exhaust fuel at different sizes.
 
 ### Graph replay
 
-The six mathematical graphs and one linked graph run through both
+The seven mathematical graphs and three linked graphs run through both
 compiled checkers. These are deterministic counts from `blood-oath proof
-bench math/NAME.proof --dag --json`, the [linked report](../docs/FROZEN.md#prove-and-replay)
-for `double`, and [graphCorpus](Checks/Graph.lean). Conversion is included
+bench math/NAME.proof --dag --json`, the [linked reports](../docs/FROZEN.md#check-a-substitution)
+for `double`, `repeated` and `equiv`, and [graphCorpus](Checks/Graph.lean). Conversion is included
 in Blood fuel.
 
 | Root | Modules | Declarations | Nodes | Blood fuel | Conversion | Peak Blood nodes | Lean fuel |
@@ -448,16 +450,22 @@ in Blood fuel.
 | `examples` | 23 | 291 | 28,959 | 870,736 | 787,198 | 11,615 | 905,541 |
 | `combined` | 27 | 365 | 33,502 | 961,066 | 867,436 | 11,615 | 1,003,600 |
 | `compute` | 14 | 169 | 18,574 | 852,466 | 637,682 | 5,951 | 1,079,494 |
+| `transfer` | 16 | 230 | 15,524 | 299,053 | 262,483 | 5,265 | 320,650 |
 | `double` | 4 | 210 | 14,785 | 301,762 | 258,592 | 4,686 | 333,995 |
+| `repeated` | 6 | 236 | 16,867 | 366,407 | 317,431 | 5,830 | 402,754 |
+| `equiv` | 8 | 239 | 17,409 | 379,502 | 328,196 | 5,830 | 417,621 |
 
 For each pair the tests check exact Lean fuel, fail one tick below it and
 reject an ill-typed imported proof with all integrity fields recomputed.
-The tests also replace `squares_million`, the private bound `sum_ok` and
-the two linked `double` proofs with `Zero`, recomputing every integrity
+The tests also replace `squares_million`, the private bound `sum_ok`,
+the loop induction and substitution proofs, each linked entry and
+admission, and the final equality with `Zero`, recomputing every integrity
 field. Both checkers reject each mutation at the affected declaration.
 `unsigned` and `double` also have literal graph reductions in
 `KernelReplay.lean`. The [million-input computation](../math/compute.proof)
-uses compiled replay. The separate reversed diamond is a synthetic example.
+and loop proofs use compiled replay. The new loop examples and the
+combined equality have no independent BIR execution theorem here.
+The separate reversed diamond is a synthetic example.
 
 Lean checks the 65,536-node limit for the serialized terms live at each
 declaration: start with 180 signature nodes, add each statement and body,
