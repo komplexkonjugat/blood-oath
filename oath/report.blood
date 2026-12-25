@@ -48,7 +48,13 @@ struct Report {
     bir: str = ""
     axioms: Vec<str> = []
     contracts: Vec<Contract> = []
+    mode: str = "contract"
+    claim: str = ""
+    implementation: str = ""
     subject: str = ""
+    witness: Vec<u64> = []
+    evidence_id: str = ""
+    graph: Option<GraphStatistics> = .None
     evidence: str = ""
     goals: str = ""
     cached: bool = false
@@ -103,19 +109,29 @@ fn Report.render(r: Report) -> str {
     else { out = "$out  checker     ${r.checker} (${r.evidence_format})\n  axioms      none\n" }
     if r.bir != "" { out = "$out  BIR v${r.bir_version}     ${r.bir}\n" }
     if r.std_store != "" { out = "$out  std-store   ${r.std_store}\n" }
+    if r.claim != "" { out = "$out  claim       ${r.claim}\n" }
+    if r.implementation != "" { out = "$out  impl        ${r.implementation}\n" }
     if r.subject != "" { out = "$out  subject     ${r.subject}\n" }
+    if r.evidence_id != "" { out = "$out  evidence id ${r.evidence_id}\n" }
     for contract in r.contracts {
         out = "$out  contract    ${contract.function}\n"
         if contract.clauses.len() == 0 { out = "$out              (no explicit clauses)\n" }
         for clause in contract.clauses { out = "$out              $clause\n" }
     }
     if r.proof is .Some(p) {
-        if p.admitted == "unavailable" {
+        if r.mode == "frozen" {
+            out = "$out  proof       normal and correct on the approved domain; admission at ${std.json.encode(r.witness)}\n"
+        } else if p.admitted == "unavailable" {
             out = "$out  proof       ${p.total} inputs; exact admitted and excluded counts unavailable\n"
         } else {
             out = "$out  proof       ${p.admitted} of ${p.total} inputs admitted; ${p.excluded} excluded\n"
         }
-        out = "$out  core        ${p.nodes} nodes, ${p.fuel} fuel, ${p.peak_nodes} peak; ${p.ocs} OCS / ${p.ocp} OCP bytes\n"
+        if r.graph is .None {
+            out = "$out  core        ${p.nodes} nodes, ${p.fuel} fuel, ${p.peak_nodes} peak; ${p.ocs} OCS / ${p.ocp} OCP bytes\n"
+        }
+    }
+    if r.graph is .Some(g) {
+        out = "$out  core        ${g.modules} modules, ${g.nodes} nodes, ${g.fuel} fuel, ${g.peak_nodes} peak; ${g.ogs_bytes} OGS / ${g.ogp_bytes} OGP bytes\n"
     }
     if r.counterexample is .Some(v) {
         let args: Vec<str> = ["${a.name} = ${a.value}" for a in v.input]

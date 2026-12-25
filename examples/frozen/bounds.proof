@@ -1,0 +1,14 @@
+import spec
+
+// Keep conversion symbolic even if the admission point is a million.
+theorem within(x: Nat, hx: Le(x,1000000)) -> Holds(D(x)) { hx }
+theorem input_ok(x: Nat, h: Holds(D(x))) -> Holds(I64NatBool(x)) {
+    i64_below(x,1000000,h,i64_bound(1000000,num_bound(1000000,63)))
+}
+theorem sum_ok(x: Nat, h: Holds(D(x))) -> Holds(I64NatBool(x+x)) {
+    let bound = plus_mono(x,x,1000000,1000000,h,h);
+    let fits: I64Nat(1000000+1000000) =
+        rw(num_add(1000000,1000000),i64_bound(2000000,num_bound(2000000,63)));
+    i64_below(x+x,1000000+1000000,bound,fits)
+}
+theorem twice_value(x: Nat) -> x+x == 2*x { by_poly }

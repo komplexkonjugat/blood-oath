@@ -63,6 +63,23 @@ test "proof commands distinguish marked targets and named replay" {
     assert options(["replay",".","f","p.ocp","--proof","p.proof"]) is .None
     assert options(["replay",".","f","p.ocp","--dump-obligations"]) is .None
     assert options(["prove",".","f","--proof","p.proof","--proof","q.proof"]) is .None
+    let flags: Vec<str> = ["--frozen","s.oath","--expect-claim","abc"]
+    let named: Vec<str> = ["prove",".","f"]
+    named.append_move(flags.clone())
+    named.append_move(["--dump-obligations","--json"])
+    assert options(named) is .Some(Options { frozen: .Some("s.oath"), expected: .Some("abc"), json: true, obligations: true })
+    let explicit: Vec<str> = ["replay",".","f","test.ogp"]
+    explicit.append_move(move flags)
+    assert options(explicit) is .Some(Options { evidence: .Some("test.ogp"), expected: .Some("abc") })
+    let pairs: Vec<Vec<str>> = [["--frozen","q.oath"],["--expect-claim","other"],["--proof","p.proof"],["--cache","cache"]]
+    for pair in pairs {
+        let args = explicit.clone()
+        args.append_move(pair.clone())
+        assert options(args) is .None
+    }
+    assert options(["prove",".","--frozen","s.oath"]) is .None
+    assert options(["prove",".","f","--expect-claim","abc"]) is .None
+    assert options(["prove",".","f","--dump-obligations","--budget","0"]) is .None
 }
 
 test "a cache hit needs valid evidence and a miss never claims an output" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
