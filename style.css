@@ -133,9 +133,9 @@ header > * + * {
 .wordmark {
   display: inline-flex;
   align-items: center;
-  gap: 18px;
+  gap: 20px;
   color: var(--red);
-  font: 400 clamp(54px, 9vw, 96px) / 0.92 Anton, Impact, sans-serif;
+  font: 400 96px / 0.92 Anton, Impact, sans-serif;
   letter-spacing: 0.01em;
   text-transform: uppercase;
   text-decoration: none;
@@ -146,12 +146,24 @@ header > * + * {
 }
 
 .wordmark-logo {
-  height: 1.05em;
-  width: auto;
+  width: 82px;
+  height: 100px;
   display: block;
   flex-shrink: 0;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
+}
+
+@media (max-width: 600px) {
+  .wordmark {
+    font-size: 56px;
+    gap: 14px;
+  }
+  .wordmark-logo {
+    width: 49px;
+    height: 60px;
+    image-rendering: auto;
+  }
 }
 
 .wordmark-text {
