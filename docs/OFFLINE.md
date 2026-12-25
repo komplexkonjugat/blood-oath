@@ -1,12 +1,24 @@
 # Blood Oath offline checks
 
-Run these commands from the extracted `blood-oath/` directory. Keep the
-binary together with its `bin/std-store-oath`. No network access, separate
-Blood installation or Lean installation is required. `--version --json` should
-report Blood Oath `0.2.3`, Blood `0.0.22` and BIR version `31`. Regenerate
-linked proofs and caches when changing compiler images.
+For Linux x86-64, verify the release archive against a checksum you trust
+before extracting it:
 
 ```sh
+archive=blood-oath-0.3.3-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz
+sha256sum -c "$archive.sha256"
+tar -xzf "$archive"
+cd blood-oath
+```
+
+Run the following checks from that directory. Keep the executable with
+`bin/std-store-oath` and unset `BLOOD_STD_STORE` so it uses the bundled
+library. No network access, separate Blood installation or Lean installation
+is required. `--version --json` should report Blood Oath `0.3.3`, Blood
+`0.0.23` (revision `f3fc22cb0beab5bef698feaf274a7d472deb61af`) and BIR
+version `31`. Regenerate linked proofs and caches when changing compiler images.
+
+```sh
+unset BLOOD_STD_STORE
 sha256sum -c proofs/SHA256SUMS proofs/LINKED.sha256 proofs/GRAPHS.sha256
 bin/blood-oath --version --json
 bin/blood-oath replay examples example.midpoint proofs/midpoint.ocp --dump
@@ -107,12 +119,11 @@ done
 source on replay; it never takes the companion as authority. The separate
 Lean project in the source checkout checks all eight envelopes against
 their certificates and independently selected specifications. It also
-uses `equiv.ogs` and `equiv.ogp` to [prove that `repeated` and `double`
-agree](../lean/README.md#structured-loops-and-substitution) on the
-approved domain, and `bisect-split.ogs` and `bisect-split.ogp` for the
-[recursive substitution](../lean/README.md#direct-calls-and-recursion).
-With the pinned Lean toolchain, run this from the
-checkout's `lean/` directory:
+uses `equiv.ogs` and `equiv.ogp` to prove that `repeated` and `double`
+agree on the approved domain, and `bisect-split.ogs` and `bisect-split.ogp`
+to prove the same for the recursive implementations. For this optional
+check, use the matching source checkout and its pinned Lean toolchain.
+Run from the checkout's `lean/` directory:
 
 ```sh
 lean --run Verify.lean --external /path/to/blood-oath/proofs
