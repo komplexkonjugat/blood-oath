@@ -110,7 +110,7 @@ jobs:
           sha256sum "$ARCHIVE" | diff -u "$ARCHIVE.sha256" -
           read -r digest _ < "$ARCHIVE.sha256"
           repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
-          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$TAG" --jq .sha)
+          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)
           if [[ "$current" != "$COMMIT" ]]; then
             echo "::error::Release tag no longer points to the verified commit"
             exit 1
