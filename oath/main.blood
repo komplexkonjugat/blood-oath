@@ -1,6 +1,6 @@
 namespace oath
 
-priv const USAGE: str = "Blood Oath verification:\n  blood-oath prove PATH FUNCTION --dump-obligations\n  blood-oath prove PATH FUNCTION [--proof FILE.proof] [--out FILE.ocp] [--cache DIR] [--budget N] [--dump] [--json]\n  blood-oath prove [PATH] [--cache DIR] [--budget N] [--dump] [--json]\n  blood-oath replay PATH FUNCTION EVIDENCE [--dump] [--json]\nPATH is a Blood file, package or workspace (default: current directory).\nOmit FUNCTION to select every @oath function. --budget bounds proof search (0 to 200000).\n--dump-obligations prints a proof template without verification. --proof bypasses search and cache reads.\nProofs use a sibling .ocs file. --dump prints the checked linked goals.\nExit: 0 proved or template printed, 1 refuted, 2 unknown or invalid usage.\n"
+priv const USAGE: str = "Blood Oath verification:\n  blood-oath prove PATH FUNCTION --dump-obligations [--json]\n  blood-oath prove PATH FUNCTION [--proof FILE.proof] [--out FILE.ocp] [--cache DIR] [--budget N] [--dump] [--json]\n  blood-oath prove [PATH] [--cache DIR] [--budget N] [--dump] [--json]\n  blood-oath replay PATH FUNCTION EVIDENCE [--dump] [--json]\n  blood-oath claim FILE.oath [--json]\nFor a frozen claim add --frozen FILE.oath --expect-claim DIGEST to named prove or replay.\nUse an independently approved digest. The claim command only computes a candidate.\nFor a frozen refutation add --counterexample INPUT[,INPUT...]:EXPECTED or :trap to prove.\nSupply --proof FILE.proof for the pointwise goals, or inspect them with --dump-obligations.\nPATH is a Blood file, package or workspace (default: current directory).\nOmit FUNCTION to select every @oath function. --budget bounds proof search (0 to 200000).\n--dump-obligations prints a proof template without verification. --proof bypasses search and cache reads.\nContract proofs use .ocs/.ocp, frozen proofs .ogs/.ogp, counterexamples .ocv. --dump prints the checked linked goals.\nExit: 0 proved or template printed, 1 refuted, 2 unknown or invalid usage.\n"
 
 struct Options {
     file: str
@@ -8,6 +8,9 @@ struct Options {
     marked: bool = false
     evidence: Option<str> = .None
     attachment: Option<str> = .None
+    frozen: Option<str> = .None
+    expected: Option<str> = .None
+    counter: Option<str> = .None
     obligations: bool = false
     output: Option<str> = .None
     cache: Option<str> = .None
@@ -37,20 +40,24 @@ fn options(args: Vec<str>) -> Option<Options> {
         }
     }
     let has_budget = false
-    if !opt.marked && opt.evidence is .None && args.len() == i+1 && args[i] == "--dump-obligations" {
-        opt.obligations = true
-        return .Some(move opt)
-    }
     while i < args.len() {
         let flag = args[i]
         i += 1
         if flag == "--json" && !opt.json { opt.json = true; continue }
         if flag == "--dump" && !opt.dump { opt.dump = true; continue }
-        if opt.evidence is .Some || i == args.len() { return .None }
+        if flag == "--dump-obligations" && !opt.marked && !opt.obligations && opt.evidence is .None {
+            opt.obligations = true
+            continue
+        }
+        if i == args.len() { return .None }
         let value = args[i]
         if value == "" || value.starts_with("--") { return .None }
         i += 1
-        if flag == "--out" && !opt.marked && opt.output is .None { opt.output = .Some(value.clone()) }
+        if flag == "--frozen" && !opt.marked && opt.frozen is .None { opt.frozen = .Some(value.clone()) }
+        else if flag == "--expect-claim" && !opt.marked && opt.expected is .None { opt.expected = .Some(value.clone()) }
+        else if opt.evidence is .Some { return .None }
+        else if flag == "--counterexample" && !opt.marked && opt.counter is .None { opt.counter = .Some(value.clone()) }
+        else if flag == "--out" && !opt.marked && opt.output is .None { opt.output = .Some(value.clone()) }
         else if flag == "--proof" && !opt.marked && opt.attachment is .None && value.ends_with(".proof") {
             opt.attachment = .Some(value.clone())
         }
@@ -61,6 +68,9 @@ fn options(args: Vec<str>) -> Option<Options> {
             if opt.budget > MAX_SEARCH { return .None }
         } else { return .None }
     }
+    if (opt.expected is .Some || opt.counter is .Some) && opt.frozen is .None { return .None }
+    if opt.obligations && (opt.dump || opt.output is .Some || opt.attachment is .Some ||
+                           opt.cache is .Some || has_budget) { return .None }
     .Some(move opt)
 }
 
@@ -162,6 +172,10 @@ priv fn verify_target(tool: Compiler, mut batch: Checkout, input: Capture, opt: 
             fail Problem { why: "the selected definition is not the @oath function in ${target.file}" }
         }
         report.identify(p)
+        if opt.frozen is .Some(path) {
+            if run_frozen(p,path,opt,mut report)? is .Some(verdict) { report.accept(move verdict) }
+            return report
+        }
         if opt.obligations {
             report.goals = template(p)?
             return report
@@ -230,6 +244,7 @@ fn verify(opt: Options) -> Vec<Report> needs { std.os.Libc, std.sys.Env, std.sys
 pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process } {
     let args = std.os.args()
     if args.len() > 0 && args[0] == "proof" { return oath.math.command(args) }
+    if args.len() > 0 && args[0] == "claim" { return claim_command(args) }
     if version_request(args) {
         std.sys.Stdio.write_out(version(args.len() == 2)) ?? return 2
         return 0
@@ -251,8 +266,10 @@ pub fn main() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Stdio, std.sys.Fs,
     }
     let reports = verify(opt)
     if reports.len() == 0 { return 2 }
-    if opt.obligations && reports[0].goals != "" {
-        std.sys.Stdio.write_out(reports[0].goals) ?? return 2
+    if opt.obligations && reports[0].goals != "" && reports[0].reason == "" {
+        reports[0].verdict = "OBLIGATIONS"
+        let text = if opt.json { "${std.json.encode(reports[0])}\n" } else { reports[0].goals.clone() }
+        std.sys.Stdio.write_out(text) ?? return 2
         return 0
     }
     if opt.json {

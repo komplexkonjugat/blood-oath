@@ -25,32 +25,33 @@ fn compute(op: compiler.BirBinOp, a: u64, b: u64, w: u64) -> (u64,bool) fails { 
             (a.wrapping_add(b) & mask,op is .IntAddWrap || a <= mask-b)
         .IntSubWrap | .IntSubChecked | .IntSubNoWrap =>
             (a.wrapping_sub(b) & mask,op is .IntSubWrap || a >= b)
+        .IntMulChecked | .IntMulNoWrap => (a.wrapping_mul(b) & mask,a == 0 || b <= mask/a)
         .IntDivChecked | .IntDivNonZero => (if b == 0 { 0u64 } else { a/b },b != 0)
         .IntRemChecked | .IntRemNonZero => (if b == 0 { 0u64 } else { a%b },b != 0)
         _ => fail Problem { why: "unsupported arithmetic observation" }
     }
 }
 
-fn Trace.observe(t: Trace, input: Vec<u64>) -> Outcome fails { Problem } {
-    t.bounded(input)? ?? fail Problem { why: "scan exceeded its visit bound" }
+fn Trace.observe(t: Trace, input: Vec<u64>, frozen: bool = false) -> Outcome fails { Problem } {
+    t.bounded(input,frozen)? ?? fail Problem { why: "scan exceeded its visit bound" }
 }
 
 // A visit bound applies to this input alone. Keep malformed observations
 // distinct from inconclusive trials so search can continue after the latter.
-priv fn Trace.bounded(t: Trace, input: Vec<u64>) -> Option<Outcome> fails { Problem } {
+priv fn Trace.bounded(t: Trace, input: Vec<u64>, frozen: bool = false) -> Option<Outcome> fails { Problem } {
     if input.len() != t.inputs { fail Problem { why: "wrong witness arity" } }
     for i in 0..t.inputs {
-        if input[i] > maximum(t.values[i].width) { fail Problem { why: "witness out of range" } }
+        if input[i] > t.values[i].maximum_value() { fail Problem { why: "witness out of range" } }
     }
     let cursor = 0u64
     for _i in 0..(t.inputs+1) {
-        let outcome = t.visit(input,cursor)?
+        let outcome = t.visit(input,cursor,frozen)?
         if outcome is .Continue(next) { cursor = next } else { return .Some(outcome) }
     }
     .None
 }
 
-priv fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64) -> Outcome fails { Problem } {
+priv fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64, frozen: bool) -> Outcome fails { Problem } {
     let vs = input.clone()
     let ok = Vec.filled(t.inputs,true)
     for i in t.inputs..t.values.len() {
@@ -61,7 +62,7 @@ priv fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64) -> Outcome fails { P
             .Literal(n) => (n,true)
             .Extend(x) => (vs[x],true)
             .Not(x) => (1u64-vs[x],true)
-            .Binary { op, x, y } => compute(op,vs[x],vs[y],t.values[x].width)?
+            .Binary { op, x, y } => compute(op,vs[x],vs[y],if t.values[x].signed { 63u64 } else { t.values[x].width })?
         }
         vs.push(v)
         ok.push(valid)
@@ -75,7 +76,9 @@ priv fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64) -> Outcome fails { P
             .Branch { condition, other } => if vs[condition] == 0 { at = other }
             .Return(value) => return .Normal(vs[value])
             .Continue(next) => return .Continue(vs[next])
-            .Trap { kind: .RequiresViolation, caller: .None, .. } => return .Excluded
+            // Only contract mode lets an entry precondition exclude an
+            // input. OnDomain requires a normal return everywhere D holds.
+            .Trap { kind: .RequiresViolation, caller: .None, .. } if !frozen => return .Excluded
             .Trap { kind, site, caller } => return .Fault { kind: .Some(kind), site, caller }
         }
     }
@@ -84,33 +87,35 @@ priv fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64) -> Outcome fails { P
 
 priv struct Probes { choices: Vec<Vec<u64>>, total: u64, remaining: u64 }
 
-priv fn probes(t: Trace, limit: u64, numeral_only: bool) -> Probes {
+priv fn probes(t: Trace, limit: u64, admission: bool) -> Probes {
     let visits = if t.scan is .Some { t.inputs+1 } else { 1u64 }
     let cap = 2000000u64 / ((t.values.len()+1)*visits)
     let remaining = if limit > cap { cap } else { limit }
+    let small = admission && !t.compact()
     let choices: Vec<Vec<u64>> = []
     let total = 1u64
     for i in 0..t.inputs {
-        let hi = maximum(t.values[i].width)
+        let hi = t.values[i].maximum_value()
         let xs: Vec<u64> = [0]
         if hi > 0 { xs.push(1) }
         if hi > 1 {
             xs.push(2)
             xs.push(3)
-            if !numeral_only {
+            if !admission {
                 for n in [hi-1,hi,hi/2,hi/2+1,hi/2+3] { xs.push(n) }
             }
             for v in t.values {
                 if xs.len() >= 64 { break }
-                if v.expr is .Literal(n) && n <= hi && (!numeral_only || n <= 64) {
+                if v.expr is .Literal(n) && n <= hi && (!small || n <= 64) {
                     if !xs.contains(n) { xs.push(n) }
                     if n > 0 && !xs.contains(n-1) { xs.push(n-1) }
-                    if n < hi && (!numeral_only || n < 64) && !xs.contains(n+1) { xs.push(n+1) }
+                    if n < hi && (!small || n < 64) && !xs.contains(n+1) { xs.push(n+1) }
                 }
             }
-            // Machine maxima exceed the current numeral limit. Include
-            // the highest encodable coordinate after literal neighbors.
-            if numeral_only && !xs.contains(64) { xs.push(64) }
+            // Prefer a small witness or a literal neighbor to a word
+            // maximum. Only the machine prefix can encode larger values.
+            if admission && !xs.contains(64) { xs.push(64) }
+            if admission && !small && xs.len() < 64 && !xs.contains(hi) { xs.push(hi) }
         }
         total *= xs.len()
         if total > remaining { total = remaining }

@@ -11,6 +11,7 @@
 /blood-oath
 /build/
 *.oath
+!/examples/frozen/*.oath
 *.ocp
 *.ocs
 *.ocv

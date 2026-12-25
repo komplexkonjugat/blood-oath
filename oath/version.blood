@@ -4,7 +4,7 @@ namespace oath
 
 pub const VERSION: str = "0.2.3"
 pub const BLOOD_REVISION: str = "0d07ddcf89721ce27cff19f8a346029fc0f28937"
-pub const MODEL: str = "oath-bir-v3"
+pub const MODEL: str = "oath-bir-v4"
 pub const CHECKER: str = oath.math.CHECKER
 
 @derive(std.Json)
@@ -21,6 +21,7 @@ priv struct Version {
     evidence_format: str = FORMAT
     arithmetic_base: str = BASE_SHA256
     iteration_base: str = SCAN_SHA256
+    machine_base: str = MACHINE_SHA256
     bir_version: u8 = compiler.WIRE_VERSION
 }
 

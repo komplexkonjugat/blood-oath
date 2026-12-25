@@ -6,7 +6,7 @@ test "graph CLI checks independent diamonds and replays exact statements without
     let temp = std.r#test.TempDir.with_prefix("oath-graph")?
     let dir = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
-    for (name,count) in [("unsigned",6u64),("mergesort",8),("index",22),("examples",23),("combined",27)] {
+    for (name,count) in [("unsigned",6u64),("mergesort",8),("index",22),("examples",23),("combined",27),("compute",14)] {
         let path = std.sys.Fs.resolve("math/$name.proof")?
         let bench = report(exe,dir,["proof","bench",path.clone(),"--dag"],0)?
         let graph = bench.get("graph")?
@@ -17,6 +17,7 @@ test "graph CLI checks independent diamonds and replays exact statements without
         assert graph.get("root")?.len() == 64 && bench.get("subject")?.len() == 64
         assert graph.get("fuel")? == bench.get("benchmark")?.get("replay_fuel")?
         assert graph.get("fuel")? == bench.get("benchmark")?.get("check_fuel")?
+        if name == "compute" { assert graph.get("largest_table")?.as_u64() == .Some(1823) }
         for (command,suffix) in [("export","ogs"),("certify","ogp")] {
             let r = report(exe,dir,["proof",command.clone(),"--dag",path.clone(),"--out","$name.$suffix"],0)?
             assert r.get("subject")? == bench.get("subject")? && r.get("graph")? == graph

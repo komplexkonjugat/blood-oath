@@ -230,7 +230,7 @@ def graphTests (r : Runner) : IO Unit := do
 
 def graphCorpus (r : Runner) (dir : System.FilePath) : IO Unit := do
   for (name,count,cost) in [("unsigned",6,118376),("mergesort",8,219544),("index",22,895940),
-      ("examples",23,905541),("combined",27,1003600)] do
+      ("examples",23,905541),("combined",27,1003600),("compute",14,1079494),("double",4,333995)] do
     let s := dir / s!"{name}.ogs"
     let p := dir / s!"{name}.ogp"
     let bytes ← Frame.graphFiles s p
@@ -239,6 +239,16 @@ def graphCorpus (r : Runner) (dir : System.FilePath) : IO Unit := do
     let ns := (g.map Graph.nodes).sum
     require s!"{name}: module count" (g.length == count)
     if name == "combined" then require name (ns == 33502 && (g.map (·.spec.length)).sum == 365)
+    if name == "compute" then
+      require name (ns == 18574 && (g.map (·.spec.length)).sum == 169)
+      let bad := g.set 13 {g[13]! with proofs := g[13]!.proofs.set 1 [Node.con .zero]}
+      pair r "wrong million witness" (encodeGraph bad) false false "13.squares_million"
+    if name == "double" then
+      require name (ns == 14785 && g.map (·.spec.length) == [202,2,4,2] &&
+        g.map Segment.deps == [[],[0],[1],[1,2]])
+      for (part,idx,role) in [(2,2,"2.sum_ok"),(3,0,"3.entry_"),(3,1,"3.live_")] do
+        let bad := g.set part {g[part]! with proofs := g[part]!.proofs.set idx [Node.con .zero]}
+        pair r s!"damaged frozen {role}" (encodeGraph bad) false false role
     let remaining := Segments.remainingGraph .start (Graph.layout g) Graph.maxFuel
     require s!"{name}: fuel" (remaining == some (Graph.maxFuel-cost) &&
       checkGraph cost g && !checkGraph (cost-1) g)

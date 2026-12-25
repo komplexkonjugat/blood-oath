@@ -1,11 +1,12 @@
 # Blood Oath design
 
-[Blood Oath](README.md) checks both mathematical `.proof` specifications and contracts derived from linked Blood programs with `oath.core`. This document distinguishes the [current implementation](docs/BRIDGE.md) from the long-term design for dependent types in Blood programs and verified compilation.
+[Blood Oath](README.md) checks mathematical `.proof` modules and linked Blood programs with `oath.core`. This document distinguishes the [current implementation](docs/BRIDGE.md) from the long-term design for dependent types in Blood programs and verified compilation.
 
 | Commands | Consumer supplies | Current guarantee |
 |---|---|---|
 | `proof check`, `proof certify`, `proof replay` | Mathematical definitions and statements, from source or an exported specification on replay | `oath.core` checks every declaration in an ordered module or, with `--dag`, a graph of modules. Universally quantified inputs have no machine-size bound. |
 | `prove`, `replay` | A Blood package, selected function and ordinary contracts | The consumer reconstructs an ordered module from source clauses and linked BIR. `oath.core` checks every declaration. Blood's evaluator must also agree on a concrete normal return. |
+| `prove`, `replay` with `--frozen` | A Blood function, [manifest and specification](docs/FROZEN.md), and an independently approved Claim digest | The consumer reconstructs the specification and linked obligations. `oath.core` checks the whole graph. Success requires normal return with the specified value on the approved domain and a concrete admission witness. |
 
 The [Lean project](lean/README.md) certifies the calculus and a separate checking algorithm. The source-to-BIR translation and compiled native code remain outside that proof.
 
@@ -55,9 +56,9 @@ When an agent revises a function, the verification report should separate change
 
 An agent or automated prover can submit a proof certificate containing evidence for the obligations. A deterministic checker must validate it without repeating proof search or calling an AI model. A counterexample must replay against the same program and contract.
 
-Each linked result [identifies](oath/link.blood) the selected program, contract and referenced definitions, compiler image and library, verification model and assumptions. `--version --json` exposes the two pinned OCS digests, checker and evidence format. OCS contains the claims and transparent definitions; OCP carries the opaque proofs. A concrete violation uses a separate negative-only OCV file.
+Each linked result [identifies](oath/link.blood) the selected program, contract and referenced definitions, compiler image and library, verification model and assumptions. `--version --json` exposes the three pinned OCS digests and checker. OCS contains the claims and transparent definitions; OCP carries the opaque proofs. OGS and OGP group these records into graphs. A concrete violation uses a separate negative-only OCV file.
 
-Those inputs key a content-addressed proof cache. An unrelated edit can leave reusable evidence intact. A changed callee, imported predicate or arithmetic model invalidates dependent results. [Fresh, cached and explicitly replayed proofs](oath/main.blood) all pass through [the same check](oath/replay.blood). The verifier compares the entire reconstructed OCS and checks the proof stream from scratch. No checked prefix or positive Boolean verdict can be supplied by a producer.
+Those inputs key a content-addressed proof cache. An unrelated edit can leave reusable evidence intact. A changed callee, imported predicate or arithmetic model invalidates dependent results. [Fresh, cached and explicitly replayed proofs](oath/main.blood) all pass through the same checks for their mode. The verifier compares the [whole contract OCS](oath/replay.blood) or [frozen prefix and root](oath/frozen_replay.blood) and checks every proof from scratch. No checked prefix or positive Boolean verdict can be supplied by a producer.
 
 ## Dependent core
 
@@ -137,12 +138,29 @@ witness. [The test](proof/import_tests.blood) checks both replacements
 and rejects both attempted numeral reductions. Opacity alone gives no
 computational irrelevance or justification for erasure.
 
-A future approved program **Claim** needs its own identity for the
-domain, result specification and their computational dependencies.
-Those dependencies must transitively use only approved transparent
-definitions and fixed primitives. Proofs may use opaque theorems.
-Today graph replay checks the consumer-selected mathematics; it grants
-no approval for a program domain or for replacing an implementation.
+In [frozen mode](docs/FROZEN.md#what-identifies-the-result) the consumer
+therefore approves a separate **Claim** digest. It covers the interface,
+interpretation, model, observation requirements and the transitive closure
+of the domain and result definitions. The [closure check](oath/claim.blood)
+visits types and bodies and requires transparent definitions all the way
+to the fixed primitives. Proofs may use checked opaque theorems.
+
+The **Implementation** digest binds the selected entry and its reachable
+code to the compiler, store and execution configuration. The root labels
+bind both identities. Changing a proof, a private lemma set or a positive
+admission witness can change **Evidence** without changing either Claim
+or Implementation. An independently supplied `--expect-claim` prevents
+a producer from gaining approval by regenerating a valid certificate for
+a smaller domain. Raw graph replay alone establishes only the selected
+mathematics.
+
+**Large arithmetic.** [Compact naturals](docs/PROOFS.md#large-naturals)
+use transparent doubling and successor. A proof producer can compute a
+product with machine arithmetic, but the result needs a term built from
+digit lemmas. Similarly, [Euclidean uniqueness](math/euclidean.proof)
+identifies an exact quotient symbolically from a product equality. This
+lets the checker verify a [million-term sum](math/compute.proof) without
+any new reduction rule or machine-integer primitive.
 
 ### Universe levels
 
@@ -188,19 +206,38 @@ fn broken() -> u8
 
 `broken()` computes `0`, then hits `ensures_violation`. A checker that considered only successful returns could accept it because there are none. Replaying `broken()` demonstrates the violation.
 
+### Frozen specifications
+
+A stock Blood function can be correct on an externally defined domain
+even when it has no `requires` clauses. The consumer reconstructs
+`OnDomain(D(x), fn(r) => r == S(x), run(x))` for all mathematical
+inputs. `run` includes representation checks and every reachable
+arithmetic and contract guard. [OnDomain](math/machine.proof) requires
+normal return with exactly that value for every input satisfying `D`.
+The separate `Admitted` theorem and evaluator check still rule out an
+empty domain. No behavior is prescribed outside it.
+
+Using a function `S` makes a single wrong result decisive. A
+[pointwise proof](kernel/RULES.md#frozen-counterexamples) establishes that
+the input belongs to the domain and the expected value equals `S(x)`.
+The evaluator must then reproduce a distinct normal result. Two
+implementations disagreeing without this evidence cannot identify the
+incorrect one. For a trap, the domain proof alone supplies the mathematical
+premise; the verifier separately confirms the trap.
+
 ### Verdicts
 
 - **Proved:** the checker accepts evidence for all obligations under the listed assumptions.
-- **Refuted:** a replay demonstrates a violation. For a body failure, the input must satisfy all preconditions. For a trap inside a precondition, the replay must show how evaluation reached that clause.
+- **Refuted:** a replay demonstrates a violation. For a body failure, the input must satisfy all entry preconditions. For a trap inside a precondition, the replay must show how evaluation reached that clause. Frozen refutations additionally require the pointwise evidence above.
 - **Unknown:** the verifier has neither an accepted proof nor a replayable violation. Report missing evidence, unsupported operations, or exhausted budgets explicitly.
 
-A false precondition excludes an input. An error evaluating that precondition cannot silently exclude it. Contradictory preconditions block `Proved`. A rejected certificate alone says nothing about whether the implementation is correct. `Refuted` requires evaluator agreement on the precise trap, function and site. A false inferred fact or a witness that exhausts the 100,000-step evaluator budget remains inconclusive.
+In contract mode a false entry precondition excludes an input. An error evaluating that precondition cannot silently exclude it. In frozen mode a failed entry requirement on an in-domain input violates the obligation to return normally. A rejected certificate alone says nothing about whether the implementation is correct. Trap refutations require evaluator agreement on the precise trap, function and site. A false inferred fact or a witness that exhausts the 100,000-step evaluator budget remains inconclusive.
 
 ## Trust boundaries
 
 The proof author and proof search tools are outside the trusted base. Users still need to review the contracts and the specifications they reference. Both checks rely on correct execution of the checker itself, including the compiler, runtime and standard library it uses.
 
-**Formal certification.** [Lean](lean/README.md) proves preservation, consistency under ordered extension and sound acceptance for its module and graph checkers. Opaque witnesses establish semantic validity while staying unavailable to conversion. Lean's kernel also checks literal tables for ten standalone modules, including both midpoints and the scan, and the six-module `unsigned` graph. An independent Rust kernel checks the exported theorem closures. The formal results do not establish that Blood's arena implementation, the bytes-to-terms mapping or either compiled executable implements those proofs correctly.
+**Formal certification.** [Lean](lean/README.md) proves preservation, consistency under ordered extension and sound acceptance for its module and graph checkers. Opaque witnesses establish semantic validity while staying unavailable to conversion. Lean's kernel also checks literal tables for ten standalone modules, including both midpoints and the scan, and the `unsigned` and frozen `double` graphs. An independent Rust kernel checks the exported theorem closures. The formal results do not establish that Blood's arena implementation, the bytes-to-terms mapping or either compiled executable implements those proofs correctly.
 
 **Mathematical replay.** For an independently supplied `.ocs`, review the
 [fixed signature](kernel/core/signature.blood), [typing](kernel/core/check.blood),
@@ -214,7 +251,7 @@ parsing and elaboration map the intended statement to its core representation.
 An error there could direct a correct proof to the wrong question. Standalone
 replay bypasses the mathematical frontend and the Blood compiler's BIR model.
 
-**Linked verification.** The consumer must confirm that a certificate matches the function body, contract, compiler, model and assumptions, then check every generated obligation. The resulting claim concerns the extracted BIR. It relies on faithful lowering, source clause alignment, the guarded unsigned natural-number model, correct treatment of arrays and ownership, a sound checker and a build that acts on its result.
+**Linked verification.** The consumer must confirm that a certificate matches the function body, approved specification or contract, compiler, model and assumptions, then check every generated obligation. The resulting claim concerns the extracted BIR. It relies on faithful lowering, source clause alignment, the guarded representation of unsigned words and nonnegative `i64`, correct treatment of arrays and ownership, a sound checker and a build that acts on its result.
 
 This includes trusting the proof obligation generator to cover every reachable path. If it skips a branch that traps, every proof it requests could still be valid. The verifier is not a sandbox for running hostile Blood packages or build scripts.
 

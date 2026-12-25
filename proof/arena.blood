@@ -17,6 +17,8 @@ struct Elab {
     globals: Vec<str> = []
     operators: Map<u32, str> = Map.new<u32, str>()
     slots: Map<str, u32> = Map.new<str, u32>()
+    digits: Option<u32> = .None
+    machine_owner: Option<str> = .None
     owner: str = ""
     current: str = ""
     at: Position = Position {}
@@ -214,7 +216,7 @@ priv fn Export.visit(mut out: Export, g: oath.core.Terms, id: u32, depth: u64) -
 
 /// Share the same syntax compactor with other untrusted term producers.
 /// The returned terms still need a fresh kernel check.
-fn compact(g: oath.core.Terms, id: u32, remaining: u64 = oath.core.MAX_SOURCE)
+pub fn compact(g: oath.core.Terms, id: u32, remaining: u64 = oath.core.MAX_SOURCE)
     -> oath.core.Terms fails { oath.core.Refusal }
 {
     let out = Export { limit: std.num.min(remaining,oath.core.MAX_SOURCE) }

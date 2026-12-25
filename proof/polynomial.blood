@@ -1,0 +1,130 @@
+/// Untrusted, goal-directed normalization of small polynomial identities.
+/// A normal form is a right-associated sum of sorted products. Coefficients
+/// are repeated summands. Large binary literals stay atomic; use num_mul
+/// and num_add for closed arithmetic instead of expanding a coefficient.
+namespace oath.proof
+
+priv struct Polynomial {
+    plus: u32
+    times: u32
+    zero: u32
+    one: u32
+    atoms: Vec<u32> = []
+}
+@derive(Copy)
+priv struct Normal { term: u32, proof: u32 }
+
+priv fn Polynomial.rank(mut p: Polynomial, mut e: Elab, x: u32) -> u64 fails { oath.core.Refusal } {
+    for i in 0..p.atoms.len() {
+        if e.matches(x,p.atoms[i],0,0,0)? { return i }
+    }
+    p.atoms.push(x)
+    p.atoms.len()-1
+}
+
+priv fn operands(e: Elab, id: u32, op: u32) -> Option<(u32,u32)> {
+    let .App { callee: left, argument: b } = e.k.at(id) else { return .None }
+    let .App { callee: f, argument: a } = e.k.at(left) else { return .None }
+    if e.k.at(f) == e.k.at(op) { .Some((a,b)) } else { .None }
+}
+
+priv fn apply2(mut e: Elab, op: u32, a: u32, b: u32) -> u32 fails { oath.core.Refusal } {
+    let f = e.call(op,a)?
+    e.call(f,b)?
+}
+
+priv fn Polynomial.merge(mut p: Polynomial, mut e: Elab, op: u32, x: u32, y: u32, depth: u64)
+    -> Normal fails { Diagnostic, oath.core.Refusal }
+{
+    e.k.tick(depth)?
+    let add = op == p.plus
+    let unit = if add { p.zero } else { p.one }
+    if e.matches(x,unit,0,0,0)? {
+        let name = if add { "addition.zero_add" } else { "product.one_mul" }
+        return Normal { term: y, proof: e.lemma(name,[y])? }
+    }
+    if e.matches(y,unit,0,0,0)? {
+        let name = if add { "addition.add_zero" } else { "product.mul_one" }
+        return Normal { term: x, proof: e.lemma(name,[x])? }
+    }
+    let tag = if add { "add" } else { "mul" }
+    if operands(e,x,op) is .Some((a,b)) {
+        let h = p.merge(mut e,op,b,y,depth+1)?
+        let g = p.merge(mut e,op,a,h.term,depth+1)?
+        let proof = e.lemma("polynomial.collect_$tag",[a,b,y,h.term,g.term,h.proof,g.proof])?
+        return Normal { term: g.term, proof }
+    }
+    let tail = operands(e,y,op)
+    let first = if tail is .Some((b,_)) { b } else { y }
+    if p.rank(mut e,x)? <= p.rank(mut e,first)? {
+        let term = apply2(mut e,op,x,y)?
+        return Normal { term, proof: e.same_nat(term)? }
+    }
+    if tail is .Some((b,c)) {
+        let h = p.merge(mut e,op,x,c,depth+1)?
+        let proof = e.lemma("polynomial.insert_$tag",[x,b,c,h.term,h.proof])?
+        return Normal { term: apply2(mut e,op,b,h.term)?, proof }
+    }
+    let name = if add { "addition.add_comm" } else { "product.mul_comm" }
+    Normal { term: apply2(mut e,op,y,x)?, proof: e.lemma(name,[x,y])? }
+}
+
+priv fn Polynomial.distribute(mut p: Polynomial, mut e: Elab, x: u32, y: u32, depth: u64)
+    -> Normal fails { Diagnostic, oath.core.Refusal }
+{
+    e.k.tick(depth)?
+    if x == p.zero { return Normal { term: p.zero, proof: e.lemma("product.zero_mul",[y])? } }
+    if y == p.zero { return Normal { term: p.zero, proof: e.lemma("product.mul_zero",[x])? } }
+    if operands(e,x,p.plus) is .Some((a,b)) {
+        let h = p.distribute(mut e,a,y,depth+1)?
+        let g = p.distribute(mut e,b,y,depth+1)?
+        let s = p.merge(mut e,p.plus,h.term,g.term,depth+1)?
+        let args: Vec<u32> = [a,b,y,h.term,g.term,s.term,h.proof,g.proof,s.proof]
+        return Normal { term: s.term, proof: e.lemma("polynomial.distribute",args)? }
+    }
+    if operands(e,y,p.plus) is .Some {
+        let h = p.distribute(mut e,y,x,depth+1)?
+        return Normal { term: h.term, proof: e.lemma("polynomial.reverse_mul",[x,y,h.term,h.proof])? }
+    }
+    p.merge(mut e,p.times,x,y,depth+1)?
+}
+
+priv fn Polynomial.reduce(mut p: Polynomial, mut e: Elab, id: u32, depth: u64)
+    -> Normal fails { Diagnostic, oath.core.Refusal }
+{
+    e.k.tick(depth)?
+    if e.k.at(id) is .Const(.Zero) { return Normal { term: p.zero, proof: e.same_nat(p.zero)? } }
+    if e.matches(id,p.one,0,0,0)? { return Normal { term: p.one, proof: e.same_nat(p.one)? } }
+    let op = p.plus
+    let children = operands(e,id,op)
+    if children is .None {
+        if e.k.at(id) is .App { callee, argument } && e.k.at(callee) is .Const(.Succ) {
+            children = .Some((p.one,argument))
+        } else {
+            op = p.times
+            children = operands(e,id,op)
+        }
+    }
+    let .Some((a,b)) = children else { return Normal { term: id, proof: e.same_nat(id)? } }
+    let h = p.reduce(mut e,a,depth+1)?
+    let g = p.reduce(mut e,b,depth+1)?
+    let r = if op == p.plus { p.merge(mut e,op,h.term,g.term,depth+1)? }
+        else { p.distribute(mut e,h.term,g.term,depth+1)? }
+    let args: Vec<u32> = [op,a,b,h.term,g.term,r.term,h.proof,g.proof,r.proof]
+    Normal { term: r.term, proof: e.lemma("polynomial.combine",args)? }
+}
+
+fn Elab.polynomial(mut e: Elab, at: Position, goal: Option<u32>) -> Typed fails { Diagnostic, oath.core.Refusal } {
+    let ty = goal ?? fail problem(at,"goal","`by_poly` needs an expected equality")
+    let xs = e.family(at,ty,.Id,3)?
+    let z = e.k.emit(.Const(.Zero))?
+    let p = Polynomial {
+        plus: e.lemma("addition.add",[])?, times: e.lemma("product.mul",[])?,
+        zero: z, one: e.builtin(.Succ,[z])?
+    }
+    let l = p.reduce(mut e,xs[1],0)?
+    let r = p.reduce(mut e,xs[2],0)?
+    if !e.matches(l.term,r.term,0,0,0)? { fail e.issue(at,"arithmetic","polynomials differ",goal,.None) }
+    let term = e.lemma("polynomial.agree",[xs[1],xs[2],l.term,l.proof,r.proof])?
+    Typed { term, ty: e.k.infer(term,0)? }
+}

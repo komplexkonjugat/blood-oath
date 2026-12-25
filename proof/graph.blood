@@ -33,6 +33,16 @@ fn identity(tag: str, context: [u8], frame: [u8]) -> [u8; 32] {
     h.finish()
 }
 
+fn module_id(ids: Vec<[u8; 32]>, part: oath.core.Segment) -> [u8; 32] fails { oath.core.BadFrame } {
+    let context: Vec<u8> = []
+    for d in part.deps {
+        if d >= ids.len() { fail oath.core.BadFrame { why: "expected earlier dependency" } }
+        context.push_bytes(ids[d])
+    }
+    let local = part.spec.encode()?
+    identity("oath.module.v1",context.view_of(),local.view_of())
+}
+
 priv fn topology(mut scopes: Vec<oath.core.Scope>, deps: Vec<u64>, count: u64) fails { oath.core.BadFrame } {
     let s = oath.core.import_scope(scopes,deps) ?? fail oath.core.BadFrame { why: "invalid graph dependencies or depth" }
     if scopes.len()+1 == count {

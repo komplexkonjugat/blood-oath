@@ -70,10 +70,11 @@ def main (args : List String) : IO Unit := do
   | [] => check #["Oath","Oath.Examples"] names
   | ["--artifacts"] =>
     let pairs ← roots "KernelReplay.lean"
-    unless pairs.size >= 27 && ["paths_derivable","flags_derivable","halves_derivable","unsigned_derivable",
+    unless pairs.size >= 30 && ["paths_derivable","flags_derivable","halves_derivable","unsigned_derivable",
             "execution_derivable","bridge_derivable","midpoint_derivable",
             "midpoint_u32_derivable","iteration_derivable","scan_derivable","unsigned_graph_run",
-            "unsigned_graph_derivable","unsigned_graph_refused"].all pairs.contains do
+            "unsigned_graph_derivable","unsigned_graph_refused","double_graph_run",
+            "double_graph_checked","double_graph_derivable"].all pairs.contains do
       throw (IO.userError "incomplete artifact theorem selection")
     check #["Oath","Oath.Examples","KernelReplay"] (names ++ pairs)
   | _ => throw (IO.userError "usage: lean --run External.lean [--artifacts]")

@@ -12,9 +12,9 @@ blood-oath proof bench math/sorting.proof --json
 Each command checks a complete ordered collection of definitions and theorems.
 Proofs concern the pure functions defined in these files. The mathematical
 checker makes no claim about a similarly named Blood function or its compiled
-code. The [linked verifier](BRIDGE.md) derives statements from Blood code
-and uses the same calculus and OCS/OCP evidence format. You can also
-[attach derivations](#attaching-a-proof-to-a-blood-function) to those statements.
+code. The [linked verifier](BRIDGE.md) uses the same calculus. You can
+[attach derivations](#attaching-a-proof-to-a-blood-function) for an ordinary
+contract or supply a [frozen specification](FROZEN.md) and a proof graph.
 
 ## A first theorem
 
@@ -124,8 +124,9 @@ diagnostics in the default mode qualify hidden names with `global.`.
 Reusing an active local name is an error. `infix + = add` binds an
 operator to a previous declaration, with precedence `*`, then `+`/`-`,
 then `==`, then `->`.
-Numbers up to 64 abbreviate iterated `Succ`; the mathematical type has no
-such upper bound.
+Numbers up to 64 abbreviate iterated `Succ`. This is the literal limit
+in standalone files. Modular sources can use [binary notation](#large-naturals)
+for larger numbers. The mathematical type `Nat` is unbounded.
 
 Each import closure has limits of 32 files, 256 KiB of UTF-8 input and
 32,768 tokens. Expression nesting and local contexts are limited to 48.
@@ -181,8 +182,9 @@ definitions. It skips balanced theorem bodies in **every** file; you can
 also write `;` in their place. Raw replay needs the independently selected
 `.ogs` and the matching `.ogp`. Both routes check the entire graph from
 scratch. The default `.ocs`/`.ocp` mode and `--dag` are explicit choices;
-there is no retry in another mode. Linked `prove --proof` attachments
-still use the exact ordered suffix described below.
+there is no retry in another mode. Ordinary contract attachments use the
+exact ordered suffix described below. Frozen attachments can import
+[private modules](FROZEN.md#writing-an-attachment).
 
 In the JSON report, `subject` is the digest of the complete `.ogs`,
 `graph.root` is the root module ID, and theorem names start with the
@@ -192,7 +194,77 @@ file names. The example checks **365 declarations in 27 modules** with
 See the [wire format](../kernel/RULES.md#graph-framing) and
 [independent replay costs](../lean/README.md#graph-replay).
 
+### Large naturals
+
+Run this example with `--dag`:
+
+```sh
+blood-oath proof bench math/compute.proof --dag --json
+blood-oath proof export math/compute.proof --dag --out build/compute.ogs
+blood-oath proof certify math/compute.proof --dag --out build/compute.ogp
+blood-oath proof replay build/compute.ogs build/compute.ogp --dag
+```
+
+The [computation](../math/compute.proof) proves that the sum of the first
+million squares is `333333833333500000`. Expanding a million recursive
+calls would exhaust the checker. Instead, [squares.proof](../math/squares.proof)
+defines the sum by recursion and proves `6*squares(n) == n*(n+1)*(2*n+1)`
+by induction. [Machine bounds](../math/machine_bounds.proof) evaluates
+each factor and product at the endpoint and proves the numerator is
+strictly below `capacity(63)`. Cancellation identifies the answer.
+
+To try the arithmetic notation, save this as `math/large.proof` and run
+`blood-oath proof check math/large.proof --dag`:
+
+```text
+import digits
+import polynomial
+
+theorem next -> 1000000+1 == 1000001 { num_add(1000000,1) }
+theorem product_at_max -> 1000000*1000001 == 1000001000000 {
+    num_mul(1000000,1000001)
+}
+theorem fits -> Lt(1000001000000,pow2(63)) { num_bound(1000001000000,63) }
+theorem step(n: Nat) -> n*(n+1)+2*Succ(n) == Succ(n)*(Succ(n)+1) {
+    by_poly
+}
+```
+
+The [literal elaborator](../proof/numerals.blood) resolves the exact
+module identity of [bits.proof](../math/bits.proof) in the import closure.
+Renaming a different pair of definitions to `bit0` and `bit1` cannot
+select it. For decimal literals from 65 through `18446744073709551615`,
+start at zero and read the bits most significant first. Each digit applies
+`bit0(x) = x+x` or `bit1(x) = Succ(bit0(x))`. The linked machine library
+provides the same notation through its own pinned prefix.
+
+| Proof expression | Statement produced |
+|---|---|
+| `num_add(a,b)` | `a+b == c`, where `c` is the literal sum |
+| `num_mul(a,b)` | `a*b == c`, where `c` is the literal product |
+| `num_lt(a,b)`, `num_le(a,b)` | `Lt(a,b)`, `Le(a,b)` |
+| `num_bound(a,k)` | `Lt(a,pow2(k))` for `k ≤ 64` |
+| `by_poly` | The expected equality of small natural-number polynomials |
+
+The `num_` forms take two literals and build applications of the
+[digit lemmas](../math/digits.proof). A false comparison or a result
+outside the literal range is refused. The [polynomial normalizer](../proof/polynomial.blood)
+distributes products, sorts factors and summands and uses repeated summands
+for small coefficients. Large binary literals stay atomic. Use the digit
+lemmas for closed arithmetic, then `rw` to substitute the results.
+All these producers emit ordinary proof terms subject to the same bounds
+and fresh checking as a handwritten derivation.
+
+For a large division, prove `d*q+r == n`, `Lt(0,d)` and `Lt(r,d)` and
+apply [divmod_unique](../math/euclidean.proof). It gives both
+`quotient(n,d) == q` and `remainder(n,d) == r`. For a known exact
+multiple, `div_exact` and `rem_exact` use just positivity and `d*q == n`.
+This keeps the quotient and remainder symbolic throughout checking.
+
 ## Attaching a proof to a Blood function
+
+This section covers ordinary contracts. For a proof against a separately
+approved function and domain, see [frozen attachments](FROZEN.md#writing-an-attachment).
 
 For a named function, `--dump-obligations` prints the statements before
 proof search. The output is a `.proof` template with a `?` for each body.
@@ -271,6 +343,8 @@ The [attachment elaborator](../proof/module.blood) starts with the
 definitions. Standalone `proof check` lacks this environment. A scan
 template shows `visit` in a comment and asks for `progress`. A published
 midpoint template asks for `all_widths`.
+When the [machine prefix](../math/machine.proof) is selected, the
+attachment also supports compact literals and arithmetic proof expressions.
 
 Keep every theorem in order with the exact name and statement. Binder
 names can change. Matching compares de Bruijn syntax after sharing identical

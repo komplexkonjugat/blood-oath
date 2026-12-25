@@ -11,19 +11,19 @@
 > [!WARNING]
 > **Blood Oath is an early experimental verifier.** It is not security audited, supports only a narrow pure fragment of Blood today, and proves properties at the level of Blood's intermediate representation (BIR). Source lowering, BIR translation, and native code generation remain [outside the formal proof](docs/PROGRESS.md#still-trusted).
 
-Blood Oath extends [Blood](https://github.com/anomalyco/blood) to prove that functions satisfy their `requires` and `ensures` contracts on **every permitted input**, or return a concrete counterexample and the exact expression that trapped when they don't.
+Blood Oath extends [Blood](https://github.com/anomalyco/blood) to prove that functions satisfy their `requires` and `ensures` contracts on **every permitted input**. You can also [specify the desired result separately](docs/FROZEN.md) and check ordinary Blood code with no annotations.
 
 - **Small Blood proof kernel:** The [dependent-type kernel](kernel/RULES.md) checks ordered modules and graphs of imports in seven production files (862 lines, 704 excluding blanks and comments), with zero package dependencies, zero capabilities, and no user axioms.
-- **Fast, portable proof certificates:** Proof artifacts (`.ocp`) are ~15 KB for linked functions and replay from an empty environment in ~1.5 ms with no external solver and no Lean installation required at runtime.
-- **Exact counterexamples:** When a function or contract is wrong, Blood's evaluator confirms the failing input, trap kind, and source location before reporting `REFUTED`.
-- **Independent Lean 4 certification:** A standalone [Lean 4 development](lean/README.md) proves consistency and soundness of the formalized module and graph checkers. `nanoda` independently checked 114 theorem roots and their dependencies (4,819 declarations).
+- **Fast, portable proof certificates:** The midpoint proofs (`.ocp`) are ~15 KB and replay against their statements in ~1.5 ms. Verification requires no external solver or Lean installation.
+- **Concrete counterexamples:** Blood's evaluator confirms the failing input, trap kind and source location. For a wrong return value, the verifier checks a proof of the expected answer and reports the observed one.
+- **Independent Lean 4 certification:** A standalone [Lean 4 development](lean/README.md) proves consistency and soundness of the formalized module and graph checkers. `nanoda` independently checked 117 theorem roots and their dependencies (4,872 declarations).
 
 We are building Blood Oath so humans and coding agents can write fast systems code in Blood and back it with small, independently checkable proofs rather than trusting the implementation or whoever wrote the proof.
 
 | Directory | Contents |
 |---|---|
 | [`kernel/core/`](kernel/core/) | The Blood proof kernel, module framing, and checked imports |
-| [`oath/`](oath/) | Linked BIR bridge, contract reconstruction, counterexample confirmation, and `blood-oath` CLI |
+| [`oath/`](oath/) | Linked BIR bridge, contracts, frozen specifications, counterexample confirmation, and `blood-oath` CLI |
 | [`proof/`](proof/) & [`math/`](math/) | Dependent `.proof` language, elaborator, graph framing, and pure mathematical library |
 | [`examples/`](examples/) | Linked Blood functions, including two [`remaining` proofs](docs/PROOFS.md#attaching-a-proof-to-a-blood-function) |
 | [`lean/`](lean/README.md) | Independent Lean 4 metatheory, standalone replay executable, and `nanoda` audit |
@@ -165,6 +165,7 @@ The [build script](integration/build.blood) verifies the pinned Blood 0.0.22 sou
 - **[`singleton`](docs/goals/singleton.txt):** Single-element ranges where returning `lo` is exact (255 admitted pairs).
 - **[`first`](docs/goals/first.txt):** A [bounded scan loop](examples/first.blood) over a local 8-element Boolean array with a proof of progress, termination, and first-true index.
 - **[`remaining`](examples/remaining.blood):** Under `x + y ≤ 60`, both byte subtractions in `(60 - x) - y` are safe and the result plus `x` and `y` is exactly 60. A [second version](examples/restricted.blood) also requires `x ≥ 5`.
+- **[`double`](examples/frozen/double.blood):** A stock `i64` function adds its argument to itself. An [external specification](examples/frozen/spec.proof) requires the product `2*x` for every `x` from 0 through 1,000,000.
 - **[`naive`](examples/midpoint.blood#L12-L17):** Evaluator-confirmed refutation pinpointing `integer_overflow` on `(2, 254)`.
 
 To write your own proof, start with the obligations for one named function:
@@ -174,6 +175,22 @@ blood-oath prove examples/remaining.blood demo.remaining --dump-obligations
 ```
 
 This prints a `.proof` template with holes. It makes no verification claim. The [attachment guide](docs/PROOFS.md#attaching-a-proof-to-a-blood-function) shows how to fill the holes, pass `--proof FILE.proof` and replay both examples with search disabled. The verifier derives the statements from the [written contract and linked execution](docs/BRIDGE.md#domain-safety-and-result).
+
+### Freeze a specification independently of the code
+
+Review the [manifest](examples/frozen/double.oath) and [definitions](examples/frozen/spec.proof) before adopting the digest below. `claim` computes a candidate. The consumer supplies the approved digest separately so a proof of a smaller domain cannot authorize a change.
+
+```sh
+blood-oath claim examples/frozen/double.oath --json
+approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
+blood-oath prove examples/frozen/double.blood demo.double \
+  --frozen examples/frozen/double.oath --expect-claim "$approved" \
+  --proof examples/frozen/double.proof --budget 0 --out build/double.ogp
+blood-oath replay examples/frozen/double.blood demo.double build/double.ogp \
+  --frozen examples/frozen/double.oath --expect-claim "$approved"
+```
+
+The verifier checks all four modules, including the [private lemmas](examples/frozen/bounds.proof), and confirms a normal return at 5. The [walkthrough](docs/FROZEN.md) also changes the implementation to `x + 1` and proves the mismatch at 5: **expected 10, observed 6**.
 
 ### Pure mathematics (`math/`)
 
@@ -185,6 +202,7 @@ The same `oath.core` kernel checks standalone [dependent `.proof` modules](docs/
 - **Stable sorting and binary search ([`sorting.proof`](math/sorting.proof), [`search.proof`](math/search.proof)):** Insertion and merge sort over arbitrary finite lists preserving duplicate order, plus lower/upper bounds proved to make at most `ceil(log₂(n + 1))` pivot comparisons.
 - **Exact stable index ([`index.proof`](math/index.proof)):** Combines sort and binary search to prove `lookup(T, build_index(T, records, key), target) == filter(T, fn(x) => same(key(x), target), records)` for arbitrary finite record lists.
 - **[Checked imports](docs/PROOFS.md#modular-imports):** [`combined.proof`](math/combined.proof) imports the index examples and the execution library. Its 27 modules contain 33,502 nodes. Each file keeps the 32,768-node limit and its own names, including `mergesort.Run` and `run.Run`.
+- **[Large naturals](docs/PROOFS.md#large-naturals):** [`compute.proof`](math/compute.proof) proves that the sum of the first million squares is `333333833333500000`, using induction, binary digit lemmas and exact division.
 - **Negative controls:** 14 constructive refutations and 13 false-claim checks tested with fresh, matching digests.
 
 ```sh
@@ -194,6 +212,7 @@ blood-oath proof replay math/index.proof build/index.ocp
 blood-oath proof bench math/combined.proof --dag
 blood-oath proof certify math/combined.proof --dag --out build/combined.ogp
 blood-oath proof replay math/combined.proof build/combined.ogp --dag
+blood-oath proof check math/compute.proof --dag
 ```
 
 For offline graph replay, export the specification as `.ogs`. The consumer selects the ordered dependencies, statements, and transparent definitions. The `.ogp` carries the theorem proofs. [Replay](kernel/RULES.md#checked-imports) checks every reachable module once, including shared dependencies.
@@ -202,7 +221,7 @@ For offline graph replay, export the specification as `.ogs`. The consumer selec
 
 The [Lean 4.37.1 development](lean/README.md) uses only the standard library. It proves confluence, typed preservation, consistency under valid transparent and opaque extensions, and soundness (`checkModule_sound`, `checkGraph_sound`). The [relocation proofs](lean/README.md#checked-imports-and-relocation) cover dependencies numbered in different orders by different modules.
 
-The compiled Lean checker replays all 21 standalone and [five modular pairs](lean/README.md#graph-replay). Lean's kernel also checks ten literal modules, the six-module `unsigned` graph, and a small reversed diamond. The independent `nanoda` check permits only `propext`, `Classical.choice`, and `Quot.sound`.
+The compiled Lean checker replays all 21 standalone and [seven modular pairs](lean/README.md#graph-replay). Lean's kernel also checks ten literal modules, the `unsigned` and frozen `double` graphs, and a small reversed diamond. The independent `nanoda` check permits only `propext`, `Classical.choice`, and `Quot.sound`.
 
 ### Measured replay costs
 
@@ -237,24 +256,25 @@ For packaging and offline replay instructions, see [docs/OFFLINE.md](docs/OFFLIN
 
 ## Guarantees and trust boundary
 
-If the trusted base holds, you can rely on a `PROVED` result **without reading the proof or trusting its author**; you only need to review the contract and its referenced definitions. Every positive route (including `--budget 0` cache hits) reconstructs the statements and runs a fresh `oath.core` check from the [fixed signature](kernel/core/signature.blood).
+If the trusted base holds, you can rely on a `PROVED` result **without reading the proof or trusting its author**. Review the contract or frozen specification and its referenced definitions. Every positive route (including `--budget 0` cache hits) reconstructs the required statements and runs a fresh `oath.core` check from the [fixed signature](kernel/core/signature.blood).
 
 | Verdict | Exit | Meaning |
 |---|---:|---|
 | **Proved** | `0` | `oath.core` accepted the proof and Blood's evaluator confirmed a normal return. |
-| **Refuted** | `1` | Blood's evaluator reproduced a contract or arithmetic trap at the reported site. |
+| **Refuted** | `1` | Blood's evaluator reproduced a trap or a wrong result. Frozen refutations include a proof of domain membership and, for a mismatch, the expected value. |
 | **Unknown** | `2` | Neither proof nor refutation was established (unsupported fragment, budget limit, or bad proof). |
 
 **Current scope and what remains trusted:**
-- **Supported linked fragment:** Pure scalar programs over `()`, `bool`, `u8`–`u64` (up to 64 input bits), branches, acyclic direct calls, guarded arithmetic, unsigned widening, explicit unsigned wrapping add/sub, and [one bounded loop](docs/BRIDGE.md#one-bounded-loop) over an immutable local Boolean array. Recursion, multiplication, signed integers, and general loops return `UNKNOWN`.
+- **Supported linked fragment:** Pure scalar programs over `()`, `bool`, `u8`–`u64` (up to 64 input bits), branches, acyclic direct calls, guarded arithmetic including multiplication, unsigned widening, and [one bounded loop](docs/BRIDGE.md#one-bounded-loop) over an immutable local Boolean array. Contract mode also supports explicit unsigned wrapping add/sub. Recursion and general loops return `UNKNOWN`.
+- **Frozen mode:** Scalar word interfaces include nonnegative `i64`. The verifier checks representability and normal return with the specified result on the approved domain. Division and remainder require constant divisors. Wrapping, negative signed values and unsafe casts are outside the fragment.
 - **Entry contracts:** [Supported clauses](docs/BRIDGE.md#written-clauses) include ordered `requires` and `ensures`, comparisons, Boolean short-circuiting and checked arithmetic. Ordinary calls inside clauses are unsupported. Proof search and witness selection are bounded. A proof can establish exact admission and exclusion even when their counts are unavailable.
-- **Proved in Lean:** Calculus metatheory, consistency, soundness of the formalized checkers, scoped relocation, and kernel-reduced acceptance of ten standalone modules and the `unsigned` graph.
-- **Tested:** Agreement between the Blood and Lean checkers (1,618 differential cases), forged-certificate and subject-mutation rejection, and native execution vs. evaluator checks (589,824 exhaustive `u8` midpoint executions + native runs).
-- **Still trusted:** Lean's kernel, the Blood implementation of `oath.core`, certificate decoding, Blood source lowering, contract matching, BIR-to-logic translation, Blood's evaluator/runtime, and LLVM/native codegen. See the complete [trust report](docs/PROGRESS.md#still-trusted).
+- **Proved in Lean:** Calculus metatheory, consistency, soundness of the formalized checkers, scoped relocation, and kernel-reduced acceptance of ten standalone modules and the `unsigned` and `double` graphs.
+- **Tested:** Agreement between the Blood and Lean checkers (1,626 differential cases), forged-certificate and subject-mutation rejection, and native execution vs. evaluator checks (589,824 exhaustive `u8` midpoint executions + native runs).
+- **Still trusted:** Lean's kernel, the Blood implementation of `oath.core`, certificate decoding, specification elaboration and identity, Blood source lowering, contract matching, BIR-to-logic translation, Blood's evaluator/runtime, and LLVM/native codegen. See [trust boundaries](DESIGN.md#trust-boundaries).
 
 ## Roadmap and open questions
 
-1. **Reusable program specifications:** Identify an approved domain and result independently of a particular implementation and its proof libraries ([graph and Claim identity](DESIGN.md#scaling-proof-checking)).
+1. **Verified substitution:** Check a loop and an optimized implementation against the same [frozen Claim](DESIGN.md#scaling-proof-checking) and carry that guarantee into a caller.
 2. **Independent BIR semantic validation:** Close the BIR translation trust gap by formally validating that generated proof obligations faithfully match linked BIR operational semantics.
 3. **Proof-directed optimization:** Use checked proofs to justify eliminating redundant runtime bounds and overflow checks in BIR.
 4. **Richer programs, ownership, and effects:** Extend loops to slices and mutable data (targeting Blood's [UTF-8 validator](#why-oath)), and formalize Blood's typed services and linear resources ([DESIGN.md](DESIGN.md#computation-ownership-and-effects)).

@@ -10,7 +10,9 @@ pub struct GraphCandidate {
 }
 
 priv struct Library {
+    machine: bool = false
     scopes: Vec<oath.core.Scope> = []
+    ids: Vec<[u8; 32]> = []
     operators: Vec<Map<str,u32>> = []
     out: GraphCandidate = GraphCandidate {}
 }
@@ -24,6 +26,7 @@ priv fn Library.open_imports(lib: Library, imports: Vec<Imports>, order: Vec<u64
     for i in order {
         if i == lib.scopes.len() { break }
         starts[i] = e.globals.len()
+        if std.enc.hex_str(lib.ids[i]) == BITS_ID { e.digits = .Some(starts[i].to_u32()) }
         let slots: Vec<u32> = []
         for d in lib.scopes[i].order {
             for j in 0..lib.out.graph[d].spec.entries.len() { slots.push((starts[d]+j).to_u32()) }
@@ -42,11 +45,16 @@ priv fn Library.open_imports(lib: Library, imports: Vec<Imports>, order: Vec<u64
         for d in lib.out.graph[i].spec.entries {
             e.install(d) ?? fail problem(at,"limit","cannot load imported declarations")
         }
+        if lib.machine && i == 0 { e.machine(imports[i].name)? }
     }
     e.k.relocation = .None
 }
 
-pub fn elaborate_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: bool = false)
+/// `machine` replaces the first (empty) source with a consumer-selected
+/// module. The graph still carries that module and all of its evidence.
+/// The caller checks its digest, and the kernel checks all its declarations.
+pub fn elaborate_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: bool = false,
+                       machine: Option<oath.core.Segment> = .None)
     -> GraphCandidate fails { Diagnostic }
 {
     let origin = Position {}
@@ -58,7 +66,7 @@ pub fn elaborate_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: 
     let edges = oath.core.GRAPH_EDGES
     let declarations = oath.core.GRAPH_DECLARATIONS
     let nodes = oath.core.GRAPH_NODES
-    let lib = Library {}
+    let lib = Library { machine: machine is .Some }
     for i in 0..imports.len() {
         let entry = imports[i]
         if entry.name.len == 0 || entry.name.len > 64 || texts[i].len > bytes || entry.deps.len() > edges {
@@ -75,6 +83,30 @@ pub fn elaborate_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: 
             for j in 0..imports.len() {
                 if s.order[j] != j { fail problem(origin,"import","expected root DFS postorder") }
             }
+        }
+        if i == 0 && machine is .Some(part) {
+            if entry.name != "machine" || texts[i] != "" || part.deps.len() != 0 {
+                fail problem(origin,"import","expected a closed machine module")
+            }
+            let size = part.spec.size() ?? fail problem(origin,"limit","invalid machine module")
+            let ops = Map.new<str,u32>()
+            for j in 0..part.spec.entries.len() {
+                let name = part.spec.entries[j].name
+                if name == "add" { ops.insert("+",j.to_u32()) }
+                if name == "mul" { ops.insert("*",j.to_u32()) }
+            }
+            if part.proofs.len() > part.spec.entries.len() { fail problem(origin,"limit","too many machine proofs") }
+            for proof in part.proofs {
+                if proof.nodes.len() > oath.core.MAX_MODULE_NODES-size { fail problem(origin,"limit","machine proofs too large") }
+                size += proof.nodes.len()
+            }
+            nodes -= size
+            declarations -= part.spec.entries.len()
+            lib.ids.push(module_id(lib.ids,part) ?? fail problem(origin,"limit","cannot encode machine module"))
+            lib.operators.push(move ops)
+            lib.scopes.push(move s)
+            lib.out.graph.push(part.clone())
+            continue
         }
         let fuel = std.num.min(oath.core.MODULE_FUEL,oath.core.GRAPH_FUEL-lib.out.elaboration.fuel)
         let e = Elab { k: oath.core.Kernel { sig: oath.core.signature(), fuel } }
@@ -99,6 +131,8 @@ pub fn elaborate_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: 
         lib.out.elaboration.peak_nodes = std.num.max(lib.out.elaboration.peak_nodes,c.elaboration.peak_nodes)
         lib.out.locations.append_move(move c.locations)
         lib.out.graph.push(oath.core.Segment { deps: entry.deps.clone(), spec: move c.statements, proofs: move c.proofs })
+        let id = module_id(lib.ids,lib.out.graph[i]) ?? fail problem(origin,"limit","cannot encode module")
+        lib.ids.push(id)
         lib.operators.push(move p.tree.operators)
         lib.scopes.push(move s)
     }

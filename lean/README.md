@@ -45,7 +45,7 @@ lean --run Verify.lean --external /path/to/blood-oath/proofs /path/to/blood-oath
 Omit the executable path to run without Blood. Omit `--external` to skip
 the second Lean kernel. The [driver](Verify.lean)
 starts each standalone replay with an empty inherited environment and an
-unusable program search path. It checks 21 standalone and five graph
+unusable program search path. It checks 21 standalone and seven graph
 pairs, repeats them at zero fuel and refuses requests over the budget.
 Only the optional last argument starts a separate Blood checker
 for each differential test. The [workflow](../.github/workflows/lean.yml)
@@ -54,10 +54,10 @@ the mathematical pairs to the [standalone](../integration/proofs.sha256)
 and [graph](../integration/graphs.sha256) pins and checks the
 compiler-specific `proofs/LINKED.sha256` manifest.
 
-The full local run compared **1,618** pairs (1,256 standalone, 362 graph),
+The full local run compared **1,626** pairs (1,256 standalone, 370 graph),
 including 13 false mathematical claims with matching digests and repaired
 evidence for damaged imports. The audit covered **1,662** declarations
-in the imported Oath modules, with **87** named formal results and **27**
+in the imported Oath modules, with **87** named formal results and **30**
 additional reports for kernel replay. The only dependencies reported as
 axioms were `propext`, `Classical.choice` and `Quot.sound` in Lean.
 The Oath modules themselves contain no axiom declaration.
@@ -205,13 +205,23 @@ proves that 1,881,624 of 2,000,000 ticks remain. The full graph also
 passes the admissibility check. Replacing the first shared addition
 proof by `Zero` preserves admissibility and fails `checkGraph`.
 
+The [frozen `double` graph](../docs/FROZEN.md) checks four modules:
+the flattened machine library (202 declarations), the two specification
+definitions, four private lemmas and the two bound root theorems. The
+first 125 declarations and their proofs agree with `bridge` after
+relocation. The rest are checked in segments through declaration 210.
+`double_graph_run` leaves 1,666,005 of 2,000,000 ticks. With the
+admissibility check, `double_graph_derivable` establishes derivability
+of these actual tables. Blood separately checks their binding to the
+selected function, specification and admission input.
+
 ## Independent kernel check
 
 The Linux release of Lean 4.37.1 includes `leanexport` and the Rust
 checker [nanoda](https://github.com/ammkrn/nanoda_lib) 0.4.31. CI pins
 both binaries by SHA-256 inside the pinned toolchain. `--external` runs
 [External.lean](External.lean) after a clean build. It exports the 87
-theorems named in `Audit.lean` and, with a proof directory, the 27 from
+theorems named in `Audit.lean` and, with a proof directory, the 30 from
 `KernelReplay.lean`. The export includes their types, proof bodies and
 transitive dependencies, including those from Lean's library. The checker
 does not start with the project's imported environment.
@@ -219,7 +229,7 @@ does not start with the project's imported environment.
 The driver requires nanoda to find every named theorem. It first removes
 `Classical.choice` from the allowlist and checks for rejection, then permits
 exactly the three axioms above and requires successful checking. The full
-run checked 4,819 declarations; without the corpus, 4,656. This cross-check
+run checked 4,872 declarations; without the corpus, 4,656. This cross-check
 still depends on the exporter identifying the right terms and on the
 checking binaries. It adds no dependencies to the standalone replayer.
 
@@ -289,9 +299,11 @@ for examples where the checkers exhaust fuel at different sizes.
 
 ### Graph replay
 
-The five packaged pairs run through both compiled checkers. These are
-deterministic counts from `blood-oath proof bench math/NAME.proof --dag --json`
-and [graphCorpus](Checks/Graph.lean). Conversion is included in Blood fuel.
+The six mathematical graphs and one linked graph run through both
+compiled checkers. These are deterministic counts from `blood-oath proof
+bench math/NAME.proof --dag --json`, the [linked report](../docs/FROZEN.md#prove-and-replay)
+for `double`, and [graphCorpus](Checks/Graph.lean). Conversion is included
+in Blood fuel.
 
 | Root | Modules | Declarations | Nodes | Blood fuel | Conversion | Peak Blood nodes | Lean fuel |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -300,11 +312,17 @@ and [graphCorpus](Checks/Graph.lean). Conversion is included in Blood fuel.
 | `index` | 22 | 282 | 28,595 | 861,564 | 778,892 | 11,615 | 895,940 |
 | `examples` | 23 | 291 | 28,959 | 870,736 | 787,198 | 11,615 | 905,541 |
 | `combined` | 27 | 365 | 33,502 | 961,066 | 867,436 | 11,615 | 1,003,600 |
+| `compute` | 14 | 169 | 18,574 | 852,466 | 637,682 | 5,951 | 1,079,494 |
+| `double` | 4 | 210 | 14,785 | 301,762 | 258,592 | 4,686 | 333,995 |
 
 For each pair the tests check exact Lean fuel, fail one tick below it and
 reject an ill-typed imported proof with all integrity fields recomputed.
-Only `unsigned` among these five has a literal graph reduction in
-`KernelReplay.lean`. The separate reversed diamond is a synthetic example.
+The tests also replace `squares_million`, the private bound `sum_ok` and
+the two linked `double` proofs with `Zero`, recomputing every integrity
+field. Both checkers reject each mutation at the affected declaration.
+`unsigned` and `double` also have literal graph reductions in
+`KernelReplay.lean`. The [million-input computation](../math/compute.proof)
+uses compiled replay. The separate reversed diamond is a synthetic example.
 
 Lean checks the 65,536-node limit for the serialized terms live at each
 declaration: start with 180 signature nodes, add each statement and body,
@@ -324,4 +342,7 @@ leaves conversion completeness, identical resource refusals, Blood arena
 operations and implementation equivalence open. A refusal alone gives no
 refutation. Source replay additionally relies on Blood lowering, contract
 matching and the BIR translator. Lean does not reconstruct a source subject,
-interpret Blood execution or verify native code.
+approve a frozen Claim, interpret Blood execution or verify native code.
+Replaying the graph extracted from an OCV2 record checks the mathematical
+pointwise statements. The observation and its connection to the linked
+function require [Blood's counterexample replay](../kernel/RULES.md#frozen-counterexamples).

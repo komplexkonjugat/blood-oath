@@ -1,0 +1,182 @@
+/// OCV2 is a negative-only envelope. A checksum, a claimed observation and
+/// even a valid graph are insufficient: the consumer also reconstructs the
+/// pointwise goals and reproduces the observation on its own linked module.
+namespace oath
+
+const COUNTEREXAMPLE: str = "OCV2"
+priv const HEADER_LIMIT: u64 = 1024
+
+@derive(Eq)
+struct Point {
+    input: Vec<u64>
+    // None requests an actual trap. It never means "infer a result".
+    expected: Option<u64> = .None
+}
+
+priv fn coordinate(s: str) -> u64 fails { Problem } {
+    let bad = Problem { why: "expected a decimal natural number in --counterexample" }
+    if s.len == 0 || s.len > 20 { fail bad }
+    for i in 0..s.len { if !std.text.is_ascii_digit(s.byte(i)) { fail bad } }
+    s.parse_u64() ?? fail bad
+}
+
+fn point(text: str) -> Point fails { Problem } {
+    let bad = Problem { why: "expected --counterexample INPUT[,INPUT...]:EXPECTED or :trap" }
+    if text.len > 192 { fail bad }
+    let pair = std.text.split_once(text,":") ?? fail bad
+    let xs = std.text.split(pair.before,",")
+    if xs.len() > 8 { fail bad }
+    let input: Vec<u64> = []
+    for s in xs { input.push(coordinate(s)?) }
+    let expected: Option<u64> = if pair.after == "trap" { .None } else { .Some(coordinate(pair.after)?) }
+    Point { input, expected }
+}
+
+@derive(Copy, Eq, bind.Pack)
+struct TypedInput { word: Word, value: u64 }
+
+@derive(Eq, bind.Pack)
+enum Observation {
+    Mismatch { expected: u64, observed: u64 }
+    Trap { kind: str, function: u32, origin: Option<u32> }
+}
+
+@derive(Eq, bind.Pack)
+struct CounterHeader {
+    claim: str
+    implementation: str
+    input: Vec<TypedInput>
+    result: Word
+    observation: Observation
+}
+
+fn CounterHeader.point(h: CounterHeader) -> Point {
+    let expected: Option<u64> = match h.observation {
+        .Mismatch { expected, .. } => .Some(expected)
+        .Trap { .. } => .None
+    }
+    Point { input: [x.value for x in h.input], expected }
+}
+
+/// A trap needs only the domain theorem. Encode the entire 256-bit binding
+/// in each label, even for this one-role case, within the 64-byte limit.
+fn counter_roots(a: Approved, x: Point, key: str) -> Roots fails { Problem } {
+    let m = a.manifest
+    m.arguments(x.input)?
+    let raw = std.enc.hex_decode_vec(key) ?? fail Problem { why: "invalid binding" }
+    let label = std.enc.base32_str(raw.view_of(),.StandardNoPad)
+    let g = a.tree()
+    let args: Vec<u32> = []
+    for n in x.input { args.push(g.num(n)) }
+    let domain = g.call("spec.${m.domain}",args)
+    let holds = g.call("Holds",[domain])
+    let roots = Roots {}
+    roots.add(g,"domain",label,holds)?
+    if x.expected is .Some(value) {
+        if !word(m.result)?.contains(value) { fail Problem { why: "expected value outside the represented result range" } }
+        let answer = g.call("spec.${m.function}",args)
+        let nat = g.prim(.Nat)
+        let numeral = g.num(value)
+        let eq = g.builtin(.Id,[nat,answer,numeral])
+        roots.add(g,"expected",label,eq)?
+    }
+    roots
+}
+
+/// Called only after checking the exact domain and (for a disagreement)
+/// expected-value theorems. Derive every field afresh, including the trap
+/// site, from the linked program and the evaluator-confirmed observation.
+fn confirm_counter(p: Program, t: Trace, x: Point, claim: str, impl: str) -> (CounterHeader,Violation) fails { Problem } {
+    let input: Vec<TypedInput> = []
+    for i in 0..t.inputs {
+        let v = t.values[i]
+        input.push(TypedInput { word: Word { width: v.width, signed: v.signed }, value: x.input[i] })
+    }
+    let result = Word { width: t.result_width, signed: t.result_signed }
+    let (observation,v) = if x.expected is .Some(expected) {
+        let observed = normal_value(p,t,x.input,"counterexample")?
+        if !result.contains(observed) { fail Problem { why: "result outside the represented range" } }
+        if expected == observed { fail Problem { why: "the checked value agrees with the implementation" } }
+        let at = locate(p,Site { function: 0, origin: .None })
+        let v = Violation { input: bindings(p,t,x.input), kind: "mismatch", trap: "", at,
+                            expected: .Some(expected), observed: .Some(observed) }
+        (Observation.Mismatch { expected, observed },move v)
+    } else {
+        let (v,at) = confirm_trap(p,t,x.input,true)?
+        (Observation.Trap { kind: v.trap.clone(), function: at.function, origin: at.origin },move v)
+    }
+    v.result = .Some(result)
+    let h = CounterHeader { claim: claim.clone(), implementation: impl.clone(), input, result, observation }
+    (move h,move v)
+}
+
+/// ASCII OCV2 || L(header) || L(OGS1) || L(OGP1) || SHA256(all preceding bytes).
+/// Each length is a canonical unsigned varint. The entire envelope, including
+/// its checksum, fits in the existing combined graph byte budget.
+fn counter_bytes(h: CounterHeader, e: Artifact) -> Vec<u8> fails { Problem } {
+    let header = blood.codec.pack(h)
+    if header.len() > HEADER_LIMIT { fail Problem { why: "oversized OCV2 header" } }
+    let out = std.bytes.of_str(COUNTEREXAMPLE)
+    for part in [header.view_of(),e.frames.statements.view_of(),e.frames.evidence.view_of()] {
+        bind.Pack.pack(part.len,mut out.items)
+        if out.len()+part.len+32 > oath.proof.GRAPH_BYTES { fail Problem { why: "oversized OCV2 envelope" } }
+        out.push_bytes(part)
+    }
+    let digest = std.crypto.sha256(out.view_of())
+    out.push_bytes(digest)
+    out
+}
+
+priv fn counter_part(bytes: [u8], mut r: bind.Reader, limit: u64) -> u64 fails { std.Malformed } {
+    let n = bind.unsigned(bytes,mut r,limit)?
+    if n > bytes.len-r.at { fail std.Malformed { at: r.at } }
+    let start = r.at
+    r.at += n
+    start
+}
+
+fn decode_counter(bytes: [u8]) -> (CounterHeader,Artifact) fails { Problem } {
+    if bytes.len < 39 || bytes.len > oath.proof.GRAPH_BYTES || !std.bytes.eq(bytes[0..4],COUNTEREXAMPLE) {
+        fail Problem { why: "expected a bounded OCV2 counterexample" }
+    }
+    let end = bytes.len-32
+    let data = bytes[0..end]
+    if !std.bytes.eq(std.crypto.sha256(data),bytes[end..bytes.len]) {
+        fail Problem { why: "OCV2 checksum mismatch" }
+    }
+    try {
+        let r = bind.reader_with_budget(4,HEADER_LIMIT,0)
+        let start = counter_part(data,mut r,HEADER_LIMIT)?
+        let header = data[start..r.at]
+        let hr = bind.reader_with_budget(0,HEADER_LIMIT,0)
+        let h: CounterHeader = bind.Pack.unpack(header,mut hr)?
+        bind.finished(header,hr)?
+        if h.input.len() == 0 || h.input.len() > 8 || h.claim.len != 64 || h.implementation.len != 64 {
+            fail Problem { why: "invalid OCV2 header" }
+        }
+        let a = counter_part(data,mut r,oath.proof.GRAPH_BYTES)?
+        let statements = data[a..r.at]
+        let b = counter_part(data,mut r,oath.proof.GRAPH_BYTES-statements.len)?
+        bind.finished(data,r)?
+        let frames = oath.proof.GraphFrames {
+            statements: std.slice.to_vec(statements), evidence: std.slice.to_vec(data[b..r.at])
+        }
+        (move h, Artifact { frames })
+    } catch {
+        std.Malformed { .. } => fail Problem { why: "malformed OCV2 record" }
+        _ => ?
+    }
+}
+
+fn read_counter(path: str) -> (CounterHeader,Artifact) needs { std.sys.Fs } fails { Problem } {
+    let bytes = std.sys.Fs.read_regular_bounded(path,oath.proof.GRAPH_BYTES)
+        ?? fail Problem { why: "cannot read bounded OCV2 evidence at $path" }
+    decode_counter(bytes.view_of())?
+}
+
+fn store_counter(source: str, manifest: str, path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Problem } {
+    if !path.ends_with(".ocv") { fail Problem { why: "expected an .ocv counterexample path" } }
+    validate_output(source,path)?
+    validate_output(manifest,path)?
+    std.sys.Fs.write_atomic(path,bytes.view_of()) ?? fail Problem { why: "cannot write OCV2 evidence at $path" }
+}

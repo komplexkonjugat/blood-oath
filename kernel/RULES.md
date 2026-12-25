@@ -18,7 +18,7 @@ or a [module graph](#checked-imports) in OGS. Source replay uses declarations
 and transparent definitions, skipping theorem bodies. Raw replay establishes
 precisely the statements in the selected specification.
 
-For a Blood function, the consumer [links](../oath/link.blood) the selected
+For a Blood contract, the consumer [links](../oath/link.blood) the selected
 source closure again, decodes its BIR, and [rebuilds](../oath/bridge.blood)
 the required suffix. The prefix is pinned by the SHA-256 of its full OCS,
 including the definitions. Two declaration labels bind the complete subject
@@ -27,7 +27,7 @@ for byte and checks every definition and proof, including the prefix.
 The [source and BIR translation](../oath/trace.blood) is a separate trust
 assumption: the core checks terms and does not interpret BIR.
 See the [linked goals](../docs/BRIDGE.md) for the precise subject fields,
-the scalar and iteration prefix digests, and the complete generated terms.
+the three prefix digests, and examples of the generated terms.
 
 For each assignment in range, the [run](../math/run.proof) must return
 normally exactly when the specified domain holds, and be excluded exactly
@@ -37,11 +37,31 @@ do neither. [Correct](../math/bridge.proof) also constrains the actual
 returned value on admitted inputs. A separate `Admitted` theorem and
 agreement with Blood's evaluator on that witness guard against vacuity.
 
-The bridge represents unsigned words by bounded naturals. Checked and
-inferred addition, subtraction, division and remainder impose the same
-path-specific guards. Unsigned wrapping addition and subtraction use
-`wrap_add` and `wrap_sub`; wrapping multiplication and signed arithmetic
-are unsupported. The bridge checks both successors, the order and sites
+For a [frozen specification](../docs/FROZEN.md), the consumer separately
+approves the typed domain and result function. It rejects every opaque
+dependency of these definitions, including dependencies in their types.
+The [frozen entry](../oath/frozen.blood) quantifies over naturals with
+input representation checks inside the run. `OnDomain(d,P,t)` requires
+normal return and `P(value(t))` wherever `d` holds. Here `P(r)` is
+`r == S(x)`. There is no obligation outside the domain. `Admitted` and
+evaluator agreement on a concrete normal return are still required.
+
+The verifier pins the 202-declaration [machine](../math/machine.proof)
+prefix by the digest of its complete OCS. It reconstructs the specification
+modules from consumer sources and requires the root to import the
+specification first. This fixes the global addresses used by the root
+statements. Private modules may follow the specification in the root's
+import order. [Linked replay](../oath/frozen_replay.blood) compares every
+prefix module's dependencies and declaration tables, plus the exact
+reconstructed root statements and labels. It checks all proofs, including
+those in the prefix and private modules, with `check_graph` from scratch.
+
+The bridge represents unsigned words by bounded naturals. Frozen mode
+also admits `i64` in `0..2^63-1` and requires constant divisors.
+Checked and inferred addition, subtraction, multiplication, division and
+remainder impose the same [path-specific guards](../docs/BRIDGE.md#control-flow-and-arithmetic).
+Only contract mode permits unsigned wrapping addition and subtraction
+using `wrap_add` and `wrap_sub`. The bridge checks both successors, the order and sites
 of contract failures and coverage at returns. It trusts Blood's lowering
 of the source expressions. Acyclic jumps to lower block numbers are
 allowed. Active recursive calls and all cycles outside the scan rule
@@ -63,8 +83,8 @@ out is a fault. This is ordinary natural-number induction in the core.
 There are at most 64 input bits, 1,024 registers and slots per frame,
 32 active calls, 2,048 block visits and 65,536 scalar expressions.
 Reaching 128 pending alternatives at block entry exhausts the path budget.
-Unsigned literals greater than 64 are excluded from positive translation.
-The diagnostic evaluator can still check concrete failures on larger literals.
+Literals above 64 use [binary notation](../docs/PROOFS.md#large-naturals)
+in the machine prefix. The fixed signature and conversion rules are unchanged.
 
 `OCV1` is a [counterexample-only format](../oath/evidence.blood): four
 ASCII bytes, a 32-byte subject, a packed `Violation` with unsigned arguments
@@ -73,6 +93,36 @@ requires the exact trap kind, function and site in Blood's evaluator,
 including caller blame for failed preconditions. Evaluator gaps and the
 100,000-step limit leave either kind of witness unconfirmed. Refusing
 a proof never establishes a counterexample.
+
+### Frozen counterexamples
+
+The [OCV2 codec](../oath/counterexample.blood) accepts a single negative
+record, at most 4,194,304 bytes including framing. `L(x)` is the canonical
+unsigned varint length in bytes followed by exactly `x`:
+
+```text
+body = ASCII("OCV2") || L(header) || L(OGS1) || L(OGP1)
+file = body || SHA256(body)
+```
+
+`header` is at most 1,024 bytes. Its `bind.Pack` fields in order are
+the Claim and Implementation digests (64 hexadecimal characters each),
+the vector of one to eight typed inputs, the result word type, and an
+observation. A word type contains its bit width and signedness. An input
+contains the type followed by its natural value. A mismatch records the
+expected and observed values; a trap records its kind, function index
+and optional BIR origin. No trailing bytes are accepted. The embedded
+[graph](#graph-framing) retains all its own checks and limits.
+
+The consumer reconstructs `domain : Holds(D(x))` at the recorded input.
+A mismatch also requires `expected : S(x) == v`. Each root label appends
+the full Claim/Implementation binding in unpadded Base32. Only after
+checking the graph does the consumer compare the model's observation
+with Blood's evaluator and the entire reproduced header with the supplied
+one. A normal result must differ from the checked `v`. A trap must match
+in kind, function and origin. An entry precondition failure on a proved
+in-domain input violates `OnDomain`. An out-of-domain trap, an inferred
+guard failure or a value outside the representation proves no violation.
 
 ## Closed dependent terms
 
@@ -356,9 +406,9 @@ changes its evidence while preserving the specification. **Opacity only
 restricts conversion.** A theorem of type `Nat` can have witness `0` or
 `1`. A transparent function returning that theorem can reduce to the
 opaque slot; neither numeral is exposed. The graph digest identifies all
-the chosen syntax, including auxiliary declarations. It cannot authorize
-a frozen program domain or function independently of that graph. See
-[graph and Claim identity](../DESIGN.md#scaling-proof-checking).
+the chosen syntax, including auxiliary declarations. The consumer uses
+a [separate Claim digest](../docs/FROZEN.md#what-identifies-the-result)
+to authorize the domain and function independently of those auxiliaries.
 
 #### Graph limits
 

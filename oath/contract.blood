@@ -22,11 +22,12 @@ priv fn literal(mut g: Tree, s: str) -> ExpressionValue fails { Problem } {
     let i = 0u64
     while i < s.len && std.text.is_ascii_digit(s.byte(i)) { i += 1 }
     let n = s[0..i].parse_u64() ?? fail Problem { why: "unsupported contract literal" }
-    if n > 64 { fail Problem { why: "unsigned constant exceeds 64" } }
+    if n > 64 && !g.slots.contains("bit0") { fail Problem { why: "missing compact literal library" } }
     let w = match s[i..s.len] {
         "" => 0u64, "u8" => 8, "u16" => 16, "u32" => 32, "u64" => 64
         _ => fail Problem { why: "expected a decimal unsigned contract literal" }
     }
+    if w != 0 && n > maximum(w) { fail Problem { why: "out-of-range contract literal" } }
     ExpressionValue { width: w, value: g.num(n), defined: truth, literal: .Some(n) }
 }
 
@@ -64,6 +65,9 @@ priv fn binary(mut g: Tree, ws: Widths, op: std.meta.BinOp, a: ExpressionValue, 
     if w < 8 && !(op is .Eq | .Ne) {
         fail Problem { why: "expected equality on unit or Boolean values" }
     }
+    if (a.literal is .Some(x) && x > maximum(w)) || (b.literal is .Some(y) && y > maximum(w)) {
+        fail Problem { why: "out-of-range contract operand" }
+    }
     let x = a.value
     let y = b.value
     let defined = conjunction(mut g,a.defined,b.defined)
@@ -77,6 +81,7 @@ priv fn binary(mut g: Tree, ws: Widths, op: std.meta.BinOp, a: ExpressionValue, 
             if op is .Ne { g.call("neg",[eq]) } else { eq }
         }
         .Add => g.call("add",[x,y])
+        .Mul if g.slots.contains("mul") => g.call("mul",[x,y])
         .Sub => g.call("sub",[x,y])
         .Div => if b.literal == .Some(2) { g.call("right_size",[x]) } else { g.call("quotient",[x,y]) }
         .Rem => g.call("remainder",[x,y])
@@ -84,7 +89,7 @@ priv fn binary(mut g: Tree, ws: Widths, op: std.meta.BinOp, a: ExpressionValue, 
     }
     // Contract arithmetic is checked even in a wrapping function.
     let guard = match op {
-        .Add => {
+        .Add | .Mul => {
             let size = ws.term(mut g,w)
             let bound = g.call("capacity",[size])
             g.call("le",[value,bound])

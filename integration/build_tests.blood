@@ -67,11 +67,16 @@ test "distribution proof and replay require the bundled standard library" provid
     assert std.sys.Fs.read_text("$root/math/index.proof")? == std.sys.Fs.read_text("math/index.proof")?
     assert std.sys.Fs.read_text("$root/proofs/SHA256SUMS")?.contains("  proofs/index.ocp\n")
     let linked = std.sys.Fs.read_text("$root/proofs/LINKED.sha256")?
+    for ext in ["ogs","ogp"] { assert linked.contains("  proofs/double.$ext\n") }
+    let accepted = std.sys.Fs.read_text("$root/double.json")?
+    assert std.json.Value.parse(accepted)?.get("claim")?.as_str() == .Some(DOUBLE_CLAIM)
+    for file in ["bounds","double"] { std.sys.Fs.remove("$root/examples/frozen/$file.proof")? }
     // Replay reconstructs the base from the pinned prefix inside each
     // distributed pair. No access to the producer's library is needed.
-    for file in ["bridge","bridge-scan"] {
+    for file in ["bridge","bridge-scan","bridge-machine"] {
         for ext in ["ocs","ocp"] { std.sys.Fs.remove("$root/bin/$file.$ext")? }
     }
+    assert double_report(root,true)? == accepted
     for t in LINKED {
         for ext in ["ocs","ocp"] { assert linked.contains("  proofs/$t.$ext\n") }
         let replay = bundled_command(root, ["replay","examples","example.$t","proofs/$t.ocp","--json"])?

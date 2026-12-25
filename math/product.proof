@@ -1,0 +1,77 @@
+import unsigned
+import bits
+
+def mul(a: Nat, b: Nat) -> Nat {
+    induction a { Zero => 0 Succ(_,p) => b + p }
+}
+infix * = mul
+
+theorem zero_mul(b: Nat) -> 0*b == 0 { refl }
+theorem mul_zero(a: Nat) -> a * 0 == 0 {
+    induction a { Zero => refl Succ(_,ih) => ih }
+}
+theorem one_mul(a: Nat) -> 1 * a == a { add_zero(a) }
+theorem mul_succ_left(a: Nat, b: Nat) -> Succ(a)*b == b + a*b { refl }
+
+theorem add_swap(a: Nat, b: Nat, c: Nat) -> a+(b+c) == b+(a+c) {
+    trans(symm(add_assoc(a,b,c)),cong(fn(x: Nat) => x+c,add_comm(a,b)),add_assoc(b,a,c))
+}
+theorem add_four(a: Nat, b: Nat, c: Nat, d: Nat) -> (a+b)+(c+d) == (a+c)+(b+d) {
+    rw(add_assoc(a,b,c+d),add_assoc(a,c,b+d),cong(add(a),add_swap(b,c,d)))
+}
+theorem mul_succ(a: Nat, b: Nat) -> a*Succ(b) == a+a*b {
+    induction a {
+        Zero => refl
+        Succ(k,ih) => cong(Succ,trans(cong(add(b),ih),add_swap(b,k,k*b)))
+    }
+}
+theorem mul_comm(a: Nat, b: Nat) -> a*b == b*a {
+    induction a {
+        Zero => symm(mul_zero(b))
+        Succ(k,ih) => trans(cong(add(b),ih),symm(mul_succ(b,k)))
+    }
+}
+theorem mul_one(a: Nat) -> a*1 == a { trans(mul_comm(a,1),one_mul(a)) }
+theorem add_mul(a: Nat, b: Nat, c: Nat) -> (a+b)*c == a*c+b*c {
+    induction a {
+        Zero => refl
+        Succ(k,ih) => trans(cong(add(c),ih),symm(add_assoc(c,k*c,b*c)))
+    }
+}
+theorem mul_add(a: Nat, b: Nat, c: Nat) -> a*(b+c) == a*b+a*c {
+    rw(mul_comm(a,b+c),add_mul(b,c,a),mul_comm(b,a),mul_comm(c,a),refl)
+}
+theorem mul_assoc(a: Nat, b: Nat, c: Nat) -> (a*b)*c == a*(b*c) {
+    induction a {
+        Zero => refl
+        Succ(k,ih) => trans(add_mul(b,k*b,c),cong(add(b*c),ih))
+    }
+}
+theorem mul_swap(a: Nat, b: Nat, c: Nat) -> a*(b*c) == b*(a*c) {
+    trans(symm(mul_assoc(a,b,c)),cong(fn(x: Nat) => x*c,mul_comm(a,b)),mul_assoc(b,a,c))
+}
+theorem times_mono(a: Nat, b: Nat, c: Nat, h: Le(b,c)) -> Le(a*b,a*c) {
+    induction a {
+        Zero => refl
+        Succ(k,ih) => plus_mono(b,k*b,c,k*c,h,ih)
+    }
+}
+theorem mul_mono(a: Nat, b: Nat, c: Nat, d: Nat, ac: Le(a,c), bd: Le(b,d)) -> Le(a*b,c*d) {
+    let mid: Le(a*d,c*d) = rw(mul_comm(a,d),mul_comm(c,d),times_mono(d,a,c,ac));
+    le_trans(a*b,a*d,c*d,times_mono(a,b,d,bd),mid)
+}
+theorem times_strict(d: Nat, x: Nat, y: Nat, nz: Lt(0,d), h: Lt(x,y)) -> Lt(d*x,d*y) {
+    let step = plus_mono(1,d*x,d,d*x,nz,le_refl(d*x));
+    le_trans(Succ(d*x),d+d*x,d*y,step,rewrite(mul_succ(d,x),fn(a) => Le(a,d*y),times_mono(d,Succ(x),y,h)))
+}
+theorem times_cancel_le(d: Nat, x: Nat, y: Nat, nz: Lt(0,d), h: Le(d*x,d*y)) -> Le(x,y) {
+    cases le(x,y) {
+        True(t) => t
+        False(f) => void(Le(x,y),impossible(d*y,d*x,times_strict(d,y,x,nz,not_le(x,y,f)),h))
+    }
+}
+theorem times_cancel(d: Nat, x: Nat, y: Nat, nz: Lt(0,d), h: d*x == d*y) -> x == y {
+    let xy: Le(d*x,d*y) = rw(h,le_refl(d*y));
+    let yx: Le(d*y,d*x) = rw(h,le_refl(d*y));
+    le_antisym(x,y,times_cancel_le(d,x,y,nz,xy),times_cancel_le(d,y,x,nz,yx))
+}

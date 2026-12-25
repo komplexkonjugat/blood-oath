@@ -21,7 +21,7 @@ fn Trace.start_scan(mut t: Trace, p: Program, mut f: Frame, ty: u32) fails { Pro
     let n = t.inputs
     let bad = Problem { why: "expected an immutable Boolean array in argument order and a zero u64 cursor" }
     let .Array { elem, len } = m.types[ty.to_u64()] else { fail bad }
-    if n == 0 || n > 8 || len.to_u64() != n || width(m,elem)? != 1 || t.result_width != 64 ||
+    if n == 0 || n > 8 || len.to_u64() != n || width(m,elem)? != 1 || t.result_width != 64 || t.result_signed ||
        t.values.any(|v| v.width != 1) || p.sources[0].checks.any(|c| !c.promise) ||
        b.insts.len() != n+4 { fail bad }
     let .Jump { target } = b.term else { fail bad }
@@ -58,7 +58,7 @@ fn Trace.indexed(mut t: Trace, f: Frame, place: compiler.BirPlace, site: Site) -
     if place.root != s.array || place.projections.len() != 1 { fail bad }
     let .Index { index, elem_ty, bounds } = place.projections[0] else { fail bad }
     let i = read(f.regs,index)?
-    if elem_ty != s.elem || t.values[i].width != 64 || bounds is .IndexMax { .. } { fail bad }
+    if elem_ty != s.elem || t.values[i].width != 64 || t.values[i].signed || bounds is .IndexMax { .. } { fail bad }
     let trap: Option<compiler.BirTrapKind> = if bounds is .Checked { .Some(.BoundsCheck) } else { .None }
     t.events.push(.Guard { result: t.values.len(), site, trap })
     Scalar { width: 1, expr: .Read(i) }

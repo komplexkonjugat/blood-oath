@@ -5,6 +5,8 @@ const BASE_SHA256: str = "71d0f7e6618b2c68e53ec300418fbc31ea8a3625184208c64830cc
 const BASE_SIZE: u64 = 125
 const SCAN_SHA256: str = "613e28947be352f768c29c728a5c022299f3f38fb87a6fe18a2875f12978839a"
 const SCAN_SIZE: u64 = 146
+const MACHINE_SHA256: str = "b4aae79a14126aacb79384417efaf79e2f90089a75e91ce09fb76200903c1c13"
+const MACHINE_SIZE: u64 = 202
 const MAX_SEARCH: u64 = 200000
 const VIOLATION: str = "OCV1"
 
@@ -29,7 +31,30 @@ fn proof_tables(m: oath.core.Module, bytes: [u8]) -> Vec<oath.core.Terms> fails 
     try { oath.core.decode_proofs(m,bytes)? } catch { oath.core.BadFrame { why } => fail Problem { why } }
 }
 
-fn Trace.base_size(t: Trace) -> u64 { if t.scan is .Some { SCAN_SIZE } else { BASE_SIZE } }
+fn Trace.compact(t: Trace) -> bool {
+    // Admission also probes the successor of a literal. At the boundary
+    // `x > 64` the literal stays unary but the first witness needs bit1.
+    let neighbor = t.scan is .None && t.values[0..t.inputs].any(|v| v.width >= 8)
+    t.values.any(|v| (v.expr is .Literal(n) && (n > 64 || (neighbor && n == 64))) ||
+                     v.expr is .Binary { op: .IntMulChecked | .IntMulNoWrap, .. })
+}
+
+// Exact contract admission ranges over the entire input word. A signed
+// entry must opt into the nonnegative interpretation via a frozen claim.
+fn Trace.contract_mode(t: Trace) fails { Problem } {
+    if t.result_signed || t.values.any(|v| v.signed) {
+        fail Problem { why: "nonnegative i64 verification requires a frozen specification" }
+    }
+    if t.scan is .Some && t.compact() { fail Problem { why: "compact arithmetic in scans is unsupported" } }
+}
+
+fn Trace.base_size(t: Trace) -> u64 {
+    if t.scan is .Some { SCAN_SIZE } else if t.compact() { MACHINE_SIZE } else { BASE_SIZE }
+}
+
+fn Trace.pin(t: Trace) -> str {
+    if t.scan is .Some { SCAN_SHA256 } else if t.compact() { MACHINE_SHA256 } else { BASE_SHA256 }
+}
 
 fn require_pin(base: oath.core.Module, size: u64, digest: str) fails { Problem } {
     let bytes = statements(base)?
@@ -39,7 +64,7 @@ fn require_pin(base: oath.core.Module, size: u64, digest: str) fails { Problem }
 }
 
 fn require_base(base: oath.core.Module, t: Trace) fails { Problem } {
-    require_pin(base,t.base_size(),if t.scan is .Some { SCAN_SHA256 } else { BASE_SHA256 })?
+    require_pin(base,t.base_size(),t.pin())?
 }
 
 fn parse_spec(bytes: [u8]) -> oath.core.Module fails { Problem } {
@@ -83,10 +108,11 @@ fn decode(subject: blood.Hash, bytes: [u8]) -> Claim fails { Problem } {
 }
 
 fn Trace.library(t: Trace, p: Program) -> str {
-    if t.scan is .Some { "${p.base}-scan" } else { p.base.clone() }
+    if t.scan is .Some { "${p.base}-scan" } else if t.compact() { "${p.base}-machine" } else { p.base.clone() }
 }
 
 fn obligations(p: Program, t: Trace) -> Goals needs { std.sys.Fs } fails { Problem } {
+    t.contract_mode()?
     let bytes = load("${t.library(p)}.ocs")?
     reconstruct(p,t,move parse_spec(bytes.view_of())?)?
 }
@@ -95,7 +121,8 @@ fn obligations(p: Program, t: Trace) -> Goals needs { std.sys.Fs } fails { Probl
 /// Only proofs for the remaining theorem slots may come from the file.
 fn attached(goal: Goals, t: Trace, text: str, template: bool) -> Vec<oath.core.Terms> fails { Problem } {
     let start = t.base_size() + (if t.scan is .Some { 1u64 } else { 0u64 })
-    try { oath.proof.attachment(goal.spec,start,text,template)? } catch {
+    let notation = if t.compact() { oath.proof.Notation.Machine } else { oath.proof.Notation.Standalone }
+    try { oath.proof.attachment(goal.spec,start,text,template,notation)? } catch {
         oath.proof.Diagnostic { at, message, expected, inferred, .. } => {
             let detail = if expected == "" && inferred == "" { "" } else { " (expected $expected, inferred $inferred)" }
             fail Problem { why: "attachment ${at.line}:${at.column}: $message$detail" }
@@ -105,6 +132,7 @@ fn attached(goal: Goals, t: Trace, text: str, template: bool) -> Vec<oath.core.T
 
 fn generate(p: Program, limit: u64, attachment: Option<str> = .None) -> Evidence needs { std.sys.Fs } fails { Problem } {
     let t = trace(p)?
+    t.contract_mode()?
     if attachment is .None {
         if limit < t.events.len() || limit > MAX_SEARCH { fail Problem { why: "proof search budget exhausted" } }
         if examples(t,limit)? is .Some(input) {

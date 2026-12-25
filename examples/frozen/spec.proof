@@ -1,0 +1,4 @@
+import machine
+
+def D(x: Nat) -> Bool { le(x,1000000) }
+def S(x: Nat) -> Nat { 2*x }

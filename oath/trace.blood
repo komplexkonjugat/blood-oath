@@ -19,7 +19,7 @@ enum Expression {
 }
 
 @derive(Copy)
-struct Scalar { width: u64, expr: Expression }
+struct Scalar { width: u64, signed: bool = false, expr: Expression }
 
 @derive(Copy)
 enum Event {
@@ -34,6 +34,7 @@ struct Trace {
     inputs: u64
     bits: u64 = 0
     result_width: u64
+    result_signed: bool = false
     values: Vec<Scalar> = []
     unit: Option<u64> = .None
     events: Vec<Event> = []
@@ -55,6 +56,16 @@ priv struct Frame {
 
 fn maximum(w: u64) -> u64 { if w == 64 { std.u64.MAX } else { (1u64 << w) - 1 } }
 
+fn Scalar.maximum_value(v: Scalar) -> u64 { maximum(if v.signed { 63u64 } else { v.width }) }
+
+priv fn is_signed(m: compiler.BirModule, ty: u32) -> bool {
+    ty.to_u64() < m.types.len() && m.types[ty.to_u64()] is .Scalar { scalar: .I64 }
+}
+
+priv fn Scalar.has_type(v: Scalar, m: compiler.BirModule, ty: u32) -> bool fails { Problem } {
+    v.width == width(m,ty)? && v.signed == is_signed(m,ty)
+}
+
 priv fn width(m: compiler.BirModule, ty: u32) -> u64 fails { Problem } {
     if ty.to_u64() >= m.types.len() { fail Problem { why: "invalid type index" } }
     match m.types[ty.to_u64()] {
@@ -63,8 +74,8 @@ priv fn width(m: compiler.BirModule, ty: u32) -> u64 fails { Problem } {
         .Scalar { scalar: .U8 } => 8
         .Scalar { scalar: .U16 } => 16
         .Scalar { scalar: .U32 } => 32
-        .Scalar { scalar: .U64 } => 64
-        _ => fail Problem { why: "unsupported BIR type; expected (), bool or unsigned u8/u16/u32/u64" }
+        .Scalar { scalar: .U64 | .I64 } => 64
+        _ => fail Problem { why: "unsupported BIR type; expected (), bool, u8/u16/u32/u64 or i64" }
     }
 }
 
@@ -92,7 +103,7 @@ priv fn enter(m: compiler.BirModule, t: Trace, index: u32, args: Vec<u64>, calle
     for i in 0..args.len() {
         let id = f.params[i].slot.to_u64()
         if id >= slots.len() || slots[id] is .Some || f.slots[id].ty != f.params[i].ty ||
-           t.values[args[i]].width != width(m,f.params[i].ty)? { fail Problem { why: "call argument type mismatch" } }
+           !t.values[args[i]].has_type(m,f.params[i].ty)? { fail Problem { why: "call argument type mismatch" } }
         slots[id] = .Some(args[i])
     }
     Frame { function: index, slots, regs: Vec.filled(f.reg_types.len(), Option<u64>.None), caller, dst }
@@ -122,30 +133,35 @@ priv fn arguments(frame: Frame, args: Vec<compiler.BirCallArg>) -> Vec<u64> fail
 
 /// Every inferred fact has the same proof obligation as a checked
 /// operation. The evaluator reports a gap, not an ordinary trap, on failure.
-priv fn Trace.operation(mut t: Trace, size: u64, op: compiler.BirBinOp, x: u64, y: u64, site: Site)
+priv fn Trace.operation(mut t: Trace, m: compiler.BirModule, ty: u32, op: compiler.BirBinOp, x: u64, y: u64, site: Site)
     -> Scalar fails { Problem }
 {
-    if t.values[x].width != size || t.values[y].width != size || (size < 8 && !(op is .Eq | .Ne)) {
+    let size = width(m,ty)?
+    let signed = is_signed(m,ty)
+    if !t.values[x].has_type(m,ty)? || !t.values[y].has_type(m,ty)? || (size < 8 && !(op is .Eq | .Ne)) {
         fail Problem { why: "inconsistent binary operand type" }
     }
     let expr = Expression.Binary { op, x, y }
     let trap: Option<compiler.BirTrapKind> = match op {
         .Eq | .Ne | .Lt | .Le | .Gt | .Ge => return Scalar { width: 1, expr }
-        .IntAddWrap | .IntSubWrap => return Scalar { width: size, expr }
-        .IntAddChecked | .IntSubChecked => .Some(.IntegerOverflow)
+        .IntAddWrap | .IntSubWrap if !signed => return Scalar { width: size, expr }
+        // Negative differences are outside the representation. Two
+        // nonnegative i64 operands cannot cause signed subtraction overflow.
+        .IntSubChecked if signed => .None
+        .IntAddChecked | .IntSubChecked | .IntMulChecked => .Some(.IntegerOverflow)
         .IntDivChecked | .IntRemChecked => .Some(.DivisionByZero)
-        .IntAddNoWrap | .IntSubNoWrap | .IntDivNonZero | .IntRemNonZero => .None
-        .IntMulChecked | .IntMulNoWrap | .IntMulWrap => fail Problem { why: "unsigned multiplication is unsupported" }
+        .IntAddNoWrap | .IntSubNoWrap | .IntMulNoWrap | .IntDivNonZero | .IntRemNonZero => .None
+        .IntAddWrap | .IntSubWrap | .IntMulWrap => fail Problem { why: "unsupported wrapping arithmetic" }
         _ => fail Problem { why: "unsupported BIR binary operation" }
     }
     t.events.push(.Guard { result: t.values.len(), site, trap })
-    Scalar { width: size, expr }
+    Scalar { width: size, signed, expr }
 }
 
 priv fn Frame.assign(mut frame: Frame, m: compiler.BirModule, t: Trace, dst: u32, id: u64) fails { Problem } {
     let ty = m.functions[frame.function.to_u64()].function.reg_types.get_cloned(dst.to_u64())
         ?? fail Problem { why: "invalid destination register" }
-    if width(m,ty)? != t.values[id].width { fail Problem { why: "instruction result type mismatch" } }
+    if !t.values[id].has_type(m,ty)? { fail Problem { why: "instruction result type mismatch" } }
     frame.regs[dst.to_u64()] = .Some(id)
 }
 
@@ -159,10 +175,12 @@ fn Trace.instruction(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst
                 .Unit => Scalar { width: 0, expr: .Literal(0) }
                 .Bool { value: b } => Scalar { width: 1, expr: .Literal(if b { 1u64 } else { 0u64 }) }
                 .Scalar { scalar, bits } => {
-                    if !(scalar is .U8 | .U16 | .U32 | .U64) || bits > maximum(compiler.bit_width(scalar)) {
-                        fail Problem { why: "invalid unsigned literal" }
+                    let signed = scalar is .I64
+                    if signed && bits > maximum(63) { fail Problem { why: "negative i64 literal" } }
+                    if !(scalar is .U8 | .U16 | .U32 | .U64 | .I64) || bits > maximum(compiler.bit_width(scalar)) {
+                        fail Problem { why: "invalid scalar literal" }
                     }
-                    Scalar { width: compiler.bit_width(scalar), expr: .Literal(bits) }
+                    Scalar { width: compiler.bit_width(scalar), signed, expr: .Literal(bits) }
                 }
             }
             (dst,v)
@@ -179,7 +197,7 @@ fn Trace.instruction(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst
         .StorePlace { place, src } => {
             let id = slot(place)?.to_u64()
             let v = read(frame.regs,src)?
-            if id >= frame.slots.len() || width(m,m.functions[frame.function.to_u64()].function.slots[id].ty)? != t.values[v].width {
+            if id >= frame.slots.len() || !t.values[v].has_type(m,m.functions[frame.function.to_u64()].function.slots[id].ty)? {
                 fail Problem { why: "invalid store" }
             }
             frame.slots[id] = .Some(v)
@@ -209,16 +227,26 @@ fn Trace.instruction(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst
             (dst,Scalar { width: 1, expr: .Not(x) })
         }
         .Binary { dst, op, lhs, rhs, operand_ty } => {
-            (dst,t.operation(width(m,operand_ty)?,op,read(frame.regs,lhs)?,read(frame.regs,rhs)?,site)?)
+            (dst,t.operation(m,operand_ty,op,read(frame.regs,lhs)?,read(frame.regs,rhs)?,site)?)
         }
         .Cast { dst, src, src_ty, dst_ty, kind: .IntExtendUnsigned } => {
             let x = read(frame.regs, src)?
             let a = width(m,src_ty)?
             let b = width(m,dst_ty)?
-            if t.values[x].width != a || a < 8 || a >= b {
+            if !t.values[x].has_type(m,src_ty)? || t.values[x].signed || a < 8 || a >= b {
                 fail Problem { why: "unsupported unsigned extension" }
             }
-            (dst,Scalar { width: b, expr: .Extend(x) })
+            (dst,Scalar { width: b, signed: is_signed(m,dst_ty), expr: .Extend(x) })
+        }
+        .Cast { dst, src, src_ty, dst_ty, kind: .Bitcast } => {
+            let x = read(frame.regs,src)?
+            // An i64 already has a proof of nonnegativity. The reverse
+            // direction would need a separate upper-bound obligation.
+            if !t.values[x].has_type(m,src_ty)? || !t.values[x].signed ||
+               width(m,dst_ty)? != 64 || is_signed(m,dst_ty) {
+                fail Problem { why: "unresolved sign change" }
+            }
+            (dst,Scalar { width: 64, expr: .Extend(x) })
         }
         _ => fail Problem { why: "unsupported BIR instruction: ${compiler.bir_op_name(inst.op)}" }
     }
@@ -243,12 +271,13 @@ fn trace(p: Program) -> Trace fails { Problem } {
         }
     }
     let entry = m.functions[0].function
-    let t = Trace { inputs: entry.params.len(), result_width: width(m,entry.return_type)? }
+    let t = Trace { inputs: entry.params.len(), result_width: width(m,entry.return_type)?,
+                    result_signed: is_signed(m,entry.return_type) }
     for param in entry.params {
         let w = width(m,param.ty)?
         t.bits += w
         if t.bits > 64 { fail Problem { why: "more than 64 input bits" } }
-        t.values.push(Scalar { width: w, expr: .Input })
+        t.values.push(Scalar { width: w, signed: is_signed(m,param.ty), expr: .Input })
     }
     let frame = enter(m,t,0,[i for i in 0..t.inputs],.None,0)?
     if array is .Some(ty) { t.start_scan(p,mut frame,ty)? }
@@ -296,7 +325,9 @@ fn trace(p: Program) -> Trace fails { Problem } {
             .Jump { target } => {
                 if t.scan is .Some(s) && target == s.header {
                     if frame.checked != 0 { fail Problem { why: "contract check on a loop continuation" } }
-                    t.events.push(.Continue(read(frame.slots,s.cursor)?))
+                    let next = read(frame.slots,s.cursor)?
+                    if t.values[next].signed { fail Problem { why: "signed scan cursor" } }
+                    t.events.push(.Continue(next))
                 } else { frame.block = target; continue }
             }
             .Branch { cond, then_bb, else_bb, .. } => {
@@ -320,7 +351,7 @@ fn trace(p: Program) -> Trace fails { Problem } {
             .Return { value, .. } => {
                 if frame.checked != source.checks.len() { fail Problem { why: "return bypasses a contract check" } }
                 let v = read(frame.regs,value)?
-                if t.values[v].width != width(m,f.return_type)? { fail Problem { why: "return type mismatch" } }
+                if !t.values[v].has_type(m,f.return_type)? { fail Problem { why: "return type mismatch" } }
                 if (try stack.pop()) is .Ok(parent) {
                     parent.assign(m,t,frame.dst,v)?
                     frame = move parent

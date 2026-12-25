@@ -1,0 +1,261 @@
+namespace oath
+
+const DOMAIN_FIVE: str = "import spec\ntheorem domain -> Holds(D(5)) { num_le(5,1000000) }\n"
+
+fn point_options() -> Options {
+    let opt = double_options()
+    opt.counter = .Some("5:10")
+    opt.attachment = .Some("examples/frozen/five.proof")
+    opt
+}
+
+test "counterexample flags select one explicit point in frozen mode only" {
+    assert point("5:55")? == (Point { input: [5], expected: .Some(55) })
+    assert point("2,0,9:trap")? == (Point { input: [2,0,9] })
+    assert point("18446744073709551615:0")?.input == [std.u64.MAX]
+    for bad in ["","5",":trap","5:","5:trap:1"," 5:0","0:-1","1,+2:3","1,2,:3","1,,3:4",
+                "0x0:2","18446744073709551616:0","1:18446744073709551616","1,2,3,4,5,6,7,8,9:1"] {
+        assert (try point(bad)) is .Err
+    }
+    assert options(["prove",".","f","--counterexample","1:2"]) is .None
+    assert options(["replay",".","f","v.ocv","--frozen","s.oath","--counterexample","1:2"]) is .None
+    assert options(["prove",".","f","--frozen","s.oath","--counterexample","1:2","--counterexample","1:2"]) is .None
+    assert options(["prove",".","f","--frozen","s.oath","--counterexample","1:trap","--dump-obligations"]) is .Some
+}
+
+test "OCV2 frame bounds, canonical lengths, strict header and trailing-byte checks precede graph decoding" {
+    let w = Word { width: 64, signed: true }
+    let h = CounterHeader { claim: DOUBLE_CLAIM, implementation: DOUBLE_CLAIM, input: [TypedInput { word: w, value: 5 }],
+                            result: w, observation: .Mismatch { expected: 10, observed: 6 } }
+    let e = Artifact { frames: oath.proof.GraphFrames { evidence: [0] } }
+    let bytes = counter_bytes(h,e)?
+    let (header,artifact) = decode_counter(bytes.view_of())?
+    assert header == h && counter_bytes(header,artifact)? == bytes
+    assert (try artifact.decode()) is .Err
+    for n in 0..bytes.len() { assert (try decode_counter(bytes.view_of()[0..n])) is .Err }
+    for i in [0u64,3,5,bytes.len()-33,bytes.len()-1] {
+        let corrupt = bytes.clone()
+        corrupt[i] ^= 1
+        assert (try decode_counter(corrupt.view_of())) is .Err
+    }
+    let extra = bytes.clone()
+    extra.truncate(bytes.len()-32)
+    extra.push(0)
+    let attacks: Vec<Vec<u8>> = [extra,[79,67,86,50,128,0,0],[79,67,86,50,129,8,0],[79,67,86,50,3,255,255,127]]
+    for attack in attacks {
+        let v = attack.clone()
+        let sum = std.crypto.sha256(v.view_of())
+        v.push_bytes(sum)
+        assert (try decode_counter(v.view_of())) is .Err
+    }
+    h.input = []
+    assert (try decode_counter(counter_bytes(h,e)?.view_of())) is .Err
+    e.frames.evidence = Vec.filled(oath.proof.GRAPH_BYTES,0u8)
+    assert (try counter_bytes(h,e)) is .Err
+    assert (try decode_counter(Vec.filled(oath.proof.GRAPH_BYTES+1,0u8).view_of())) is .Err
+}
+
+@timeout(secs: 180)
+test "repaired counterexamples must bind both typed observations and recheck every pointwise proof" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-ocv")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let opt = point_options()
+    opt.cache = .Some(dir.clone())
+    let p = compile("namespace demo\npub fn double(x: i64) -> i64 { x + 1 }",opt.target)?
+    let first = frozen_report(p,opt)?
+    assert first.code() == 1 && first.proof is .None && first.evidence_format == "OCV2"
+    assert first.counterexample is .Some(Violation { kind: "mismatch", expected: .Some(10), observed: .Some(6) })
+    let path = first.evidence
+    let (h,pair) = read_counter(path)?
+    assert h.implementation == implementation(p) && h.claim == DOUBLE_CLAIM && h.point() == point("5:10")?
+    let original = pair.decode()?
+    let last = original.len()-1
+    let _ = checked_graph(original)?
+    opt.attachment = .None
+    opt.counter = .None
+    let explicit = opt.clone()
+    explicit.evidence = .Some(path.clone())
+    explicit.cache = .None
+    p.base = "$dir/absent"
+    assert frozen_report(p,explicit)?.evidence_id == first.evidence_id
+    assert frozen_report(p,opt)?.cached
+    for i in 0..11 {
+        let edited = h.clone()
+        match i {
+            0 => edited.claim = h.implementation.clone()
+            1 => edited.implementation = h.claim.clone()
+            2 => edited.input[0].word.width = 32
+            3 => edited.input[0].word.signed = false
+            4 => edited.input[0].value = 6
+            5 => edited.result.width = 32
+            6 => edited.result.signed = false
+            7 => edited.observation = .Mismatch { expected: 11, observed: 6 }
+            8 => edited.observation = .Mismatch { expected: 10, observed: 7 }
+            9 => edited.observation = .Trap { kind: "integer_overflow", function: 0, origin: .None }
+            _ => edited.input[0].value = 1u64 << 63
+        }
+        std.sys.Fs.write_atomic(path,counter_bytes(edited,pair)?.view_of())?
+        for request in [opt.clone(),explicit.clone()] {
+            let .Err(error) = try frozen_report(p,request) else { assert false; return }
+            assert error.why.contains("typed observation") || error.why.contains("reconstructed goals") ||
+                   error.why.contains("outside the represented")
+        }
+    }
+    for i in 0..2 {
+        let graph = original.clone()
+        graph[last].proofs[i] = oath.core.Terms { nodes: [.Const(.Zero)] }
+        for rewrite in [false,true] {
+            if rewrite {
+                graph[last].spec.entries[i].statement = oath.core.Terms { nodes: [.Const(.Nat)] }
+                let _ = checked_graph(graph)?
+            }
+            let e = Artifact { frames: oath.proof.encode_graph(graph)? }
+            std.sys.Fs.write_atomic(path,counter_bytes(h,e)?.view_of())?
+            for request in [opt.clone(),explicit.clone()] {
+                let .Err(error) = try frozen_report(p,request) else { assert false; return }
+                assert error.why.contains(if rewrite { "reconstructed goals" } else { "core rejected graph declaration" })
+            }
+        }
+    }
+}
+
+test "a frozen trap needs a checked domain theorem, an actual fault and the exact evaluator site" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-trap")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let opt = point_options()
+    opt.counter = .Some("5:trap")
+    opt.attachment = .Some("$dir/trap.proof")
+    opt.cache = .Some(dir.clone())
+    std.sys.Fs.write_atomic("$dir/trap.proof",DOMAIN_FIVE)?
+    let start = "namespace demo\npub fn double(x: i64) -> i64"
+    let p = compile("$start { x + 9223372036854775807 }",opt.target)?
+    let first = frozen_report(p,opt)?
+    assert first.code() == 1 && first.evidence_format == "OCV2"
+    assert first.counterexample is .Some(Violation { kind: "trap", trap: "integer_overflow", expected: .None, observed: .None })
+    let path = first.evidence
+    let (h,pair) = read_counter(path)?
+    assert h.observation is .Trap { kind: "integer_overflow", function: 0, origin: .Some }
+    let hit = opt.clone()
+    hit.counter = .None
+    hit.attachment = .None
+    let explicit = hit.clone()
+    explicit.cache = .None
+    explicit.evidence = .Some(path.clone())
+    assert frozen_report(p,hit)?.cached && frozen_report(p,explicit)?.evidence_id == first.evidence_id
+    for i in 0..4 {
+        let changed = h.clone()
+        if i == 0 { changed.observation = .Trap { kind: "integer_overflow", function: 0, origin: .None } }
+        if i == 1 { changed.observation = .Trap { kind: "division_by_zero", function: 0, origin: .Some(0) } }
+        // This input really does trap. It is outside the approved domain.
+        if i == 2 { changed.input[0].value = 1u64 << 62 }
+        if i == 3 { changed.observation = .Mismatch { expected: 10, observed: 0 } }
+        std.sys.Fs.write_atomic(path,counter_bytes(changed,pair)?.view_of())?
+        assert (try frozen_report(p,hit)) is .Err && (try frozen_report(p,explicit)) is .Err
+    }
+    let large = 1u64 << 62
+    let (overflow,_) = confirm_trap(p,trace(p)?,[large],true)?
+    assert overflow.trap == "integer_overflow"
+    opt.counter = .Some("$large:trap")
+    std.sys.Fs.write_atomic("$dir/trap.proof",DOMAIN_FIVE.replace("5","$large"))?
+    let .Err(outside) = try frozen_report(p,opt) else { assert false; return }
+    assert outside.why.contains("false comparison")
+
+    // Even correctly checksummed evidence with a re-encoded statement
+    // at this exact point cannot discharge the false domain theorem.
+    let a = specification(DOUBLE_PATH,machine_library(p.base)?)?
+    let graph = pair.decode()?
+    let last = graph.len()-1
+    graph[last].spec = counter_roots(a,point("$large:trap")?,first.subject)?.spec
+    let forged = Artifact { frames: oath.proof.encode_graph(graph)? }
+    h.input[0].value = large
+    std.sys.Fs.write_atomic(path,counter_bytes(h,forged)?.view_of())?
+    for request in [hit.clone(),explicit.clone()] {
+        let .Err(err) = try frozen_report(p,request) else { assert false; return }
+        assert err.why.contains("core rejected graph declaration")
+    }
+
+    // A runtime precondition cannot narrow D. It is still an exclusion
+    // when observing an ordinary contract, including in the OCV1 path.
+    opt.counter = .Some("5:trap")
+    std.sys.Fs.write_atomic("$dir/trap.proof",DOMAIN_FIVE)?
+    let q = compile("$start requires x < 5 { x }",opt.target)?
+    assert trace(q)?.observe([5])? is .Excluded
+    assert frozen_report(q,opt)?.counterexample is .Some(Violation { trap: "requires_violation" })
+    let inner = "fn smaller(n: i64) -> i64 requires n < 5 { n }\n"
+    let call = compile("$start { smaller(x) }\n$inner",opt.target)?
+    assert frozen_report(call,opt)?.counterexample is .Some(Violation { trap: "requires_violation", requires_at: .Some })
+}
+
+test "representation failures, false inferred guards and two unproved outputs are inconclusive" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-gap")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let opt = point_options()
+    let trap = opt.clone()
+    trap.counter = .Some("5:trap")
+    trap.attachment = .Some("$dir/domain.proof")
+    std.sys.Fs.write_atomic("$dir/domain.proof",DOMAIN_FIVE)?
+    let start = "namespace demo\npub fn double(x: i64) -> i64"
+    let sub = compile("$start { x - 6 }",opt.target)?
+    assert (try frozen_report(sub,trap)) is .Err && (try frozen_report(sub,opt)) is .Err
+    let add = compile("$start { x + 9223372036854775807 }",opt.target)?
+    for b in mut add.module.functions[0].function.blocks {
+        for inst in mut b.insts {
+            if inst.op is .Binary { dst, lhs, rhs, operand_ty, .. } {
+                inst.op = .Binary { dst, op: .IntAddNoWrap, lhs, rhs, operand_ty }
+            }
+        }
+    }
+    repack(mut add)?
+    let .Err(gap) = try frozen_report(add,trap) else { assert false; return }
+    assert gap.why.contains("guard is false")
+    assert (try frozen_report(add,opt)) is .Err
+    let correct = compile("$start { x + x }",opt.target)?
+    let .Err(equal) = try frozen_report(correct,opt) else { assert false; return }
+    assert equal.why.contains("agrees with the implementation")
+    assert (try frozen_report(correct,trap)) is .Err
+    let p = compile("$start { x + 1 }",opt.target)?
+    let q = compile("$start { x + 2 }",opt.target)?
+    assert normal_value(p,trace(p)?,[5],"test")? == 6 && normal_value(q,trace(q)?,[5],"test")? == 7
+    opt.counter = .Some("5:7")
+    opt.attachment = .None
+    assert (try frozen_report(p,opt)) is .Err
+    opt.attachment = trap.attachment.clone()
+    assert (try frozen_report(p,opt)) is .Err
+    opt.attachment = .Some("$dir/lie.proof")
+    std.sys.Fs.write_atomic("$dir/lie.proof","${DOMAIN_FIVE}theorem expected -> S(5) == 7 { refl }")?
+    assert (try frozen_report(p,opt)) is .Err
+    for text in ["5:9223372036854775808","9223372036854775808:trap","5,0:7"] {
+        opt.counter = .Some(text.clone())
+        opt.attachment = .None
+        opt.obligations = true
+        assert (try frozen_report(p,opt)) is .Err
+    }
+}
+
+@timeout(secs: 180)
+test "frozen disagreements and traps cannot use evaluator budget exhaustion as evidence" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-timeout")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    std.sys.Fs.write_atomic("$dir/domain.proof",DOMAIN_FIVE)?
+    let source = "namespace demo\nfn run0(x: bool) -> bool { let v = x; "
+    for _i in 0..100 { source = "${source}v = !v; " }
+    source = "${source}v }\n"
+    for i in 1..10 {
+        let prev = i-1
+        source = "${source}fn run$i(x: bool) -> bool { run$prev(run$prev(x)) }\n"
+    }
+    for body in ["x","x + 9223372036854775807"] {
+        let opt = point_options()
+        if body != "x" {
+            opt.counter = .Some("5:trap")
+            opt.attachment = .Some("$dir/domain.proof")
+        }
+        let p = compile("${source}pub fn double(x: i64) -> i64 { if run9(x == 5) { $body } else { 0 } }",opt.target)?
+        let .Err(err) = try frozen_report(p,opt) else { assert false; return }
+        assert err.why == "Blood exceeded 100000 steps replaying the counterexample"
+    }
+}
