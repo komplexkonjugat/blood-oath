@@ -363,6 +363,8 @@ mark.unknown::before {
   border-left: 2px solid var(--rule);
   color: var(--text);
   font: 0.9em / 1.58 OpenMono, ui-monospace, Menlo, Consolas, monospace;
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
 }
 
 .box.refuted {
