@@ -4,7 +4,7 @@
 
 | Commands | Consumer supplies | Current guarantee |
 |---|---|---|
-| `proof check`, `proof certify`, `proof replay` | Mathematical definitions and statements, from source or an exported specification on replay | `oath.core` checks every declaration of a pure dependent module. Universally quantified inputs have no machine-size bound. |
+| `proof check`, `proof certify`, `proof replay` | Mathematical definitions and statements, from source or an exported specification on replay | `oath.core` checks every declaration in an ordered module or, with `--dag`, a graph of modules. Universally quantified inputs have no machine-size bound. |
 | `prove`, `replay` | A Blood package, selected function and ordinary contracts | The consumer reconstructs an ordered module from source clauses and linked BIR. `oath.core` checks every declaration. Blood's evaluator must also agree on a concrete normal return. |
 
 The [Lean project](lean/README.md) certifies the calculus and a separate checking algorithm. The source-to-BIR translation and compiled native code remain outside that proof.
@@ -89,11 +89,12 @@ may mention an earlier theorem, but conversion cannot inspect that theorem's
 body. A semicolon in a replay specification requires a proof in the matching
 slot; it cannot introduce an assumption. There is no axiom allowlist.
 
-Every `oath.core.check_module` starts over with the fixed signature and an
-empty prefix. Interning structurally equal syntax during export saves space.
-It confers no typing information: two uses of the same de Bruijn variable
-under different binders can have different types. The kernel checks each
-use in context. Conversion reduces weak heads and descends as required.
+Both `oath.core.check_module` and `oath.core.check_graph` start over with
+the fixed signature and an empty prefix. Interning structurally equal syntax
+during export saves space. It confers no typing information: two uses of
+the same de Bruijn variable under different binders can have different
+types. The kernel checks each use in context. Conversion reduces weak
+heads and descends as required.
 Deterministic work limits can refuse a valid proof. A failed check is
 insufficient evidence for a claim or its negation.
 
@@ -109,13 +110,39 @@ conversion the same operation contracts consecutive lambdas. The
 display of goals reduces lambdas while keeping global names readable.
 No context, substitution or conversion result survives into replay.
 
-The next scaling problem is the [aggregate node limit](docs/BENCHMARKS.md#failure-boundaries).
-Today each exported module includes the entire import closure. A future
-milestone could split the closure into checked modules. The consumer would
-still select the claims and dependencies, and each replay would check the
-whole required closure from the fixed signature. A supplied prefix or a
-digest alone cannot establish that its proofs are valid. Factoring repeated
-Boolean proof terms in the optional producer is another separate experiment.
+The standalone format counts the entire import closure toward its limit
+of 32,768 nodes. [Modular replay](docs/PROOFS.md#modular-imports) keeps the same
+limit per file. For example, `unsigned` imports `capacity` and `halves`,
+which both import `order`. Each branch can be elaborated independently.
+The [graph checker](kernel/core/graph.blood) checks `order` once and
+translates each branch's global references into a common environment.
+Only the declared dependencies and earlier local declarations are
+visible. Two modules can number shared dependencies in opposite orders.
+The [relocation proof](lean/Oath/Relocation.lean) permits these permutations.
+
+The consumer selects the ordered dependency graph, statements and
+transparent definitions in [OGS1](kernel/RULES.md#graph-framing). OGP1
+supplies one proof stream per module. The combined library uses 33,502
+nodes across 27 modules. Splitting declarations across files leaves the
+size limit on an individual table unchanged. Repeated conversion can
+still exhaust checking fuel and retained definitions share one arena.
+
+**Graph identity and Claim identity.** An OGS1 digest identifies the
+whole graph, including auxiliary declarations. Adding a private lemma
+changes that digest. Replacing a valid opaque witness preserves it.
+This matters even for data: if one module proves `witness : Nat` and a
+second defines `S(n) = witness`, either `0` or `1` can inhabit the first
+slot. Conversion can unfold `S(5)` to `witness` but cannot inspect the
+witness. [The test](proof/import_tests.blood) checks both replacements
+and rejects both attempted numeral reductions. Opacity alone gives no
+computational irrelevance or justification for erasure.
+
+A future approved program **Claim** needs its own identity for the
+domain, result specification and their computational dependencies.
+Those dependencies must transitively use only approved transparent
+definitions and fixed primitives. Proofs may use opaque theorems.
+Today graph replay checks the consumer-selected mathematics; it grants
+no approval for a program domain or for replacing an implementation.
 
 ### Universe levels
 
@@ -173,12 +200,14 @@ A false precondition excludes an input. An error evaluating that precondition ca
 
 The proof author and proof search tools are outside the trusted base. Users still need to review the contracts and the specifications they reference. Both checks rely on correct execution of the checker itself, including the compiler, runtime and standard library it uses.
 
-**Formal certification.** [Lean](lean/README.md) proves preservation, consistency under ordered extension and sound acceptance for its functional checker. Opaque witnesses establish semantic validity while staying unavailable to conversion. For ten decoded modules, including both midpoints and the scan, Lean's kernel also reduces the checks on literal tables. An independent Rust kernel checks the exported theorem closures. The formal results do not establish that Blood's arena implementation, the bytes-to-terms mapping or either compiled executable implements those proofs correctly.
+**Formal certification.** [Lean](lean/README.md) proves preservation, consistency under ordered extension and sound acceptance for its module and graph checkers. Opaque witnesses establish semantic validity while staying unavailable to conversion. Lean's kernel also checks literal tables for ten standalone modules, including both midpoints and the scan, and the six-module `unsigned` graph. An independent Rust kernel checks the exported theorem closures. The formal results do not establish that Blood's arena implementation, the bytes-to-terms mapping or either compiled executable implements those proofs correctly.
 
 **Mathematical replay.** For an independently supplied `.ocs`, review the
 [fixed signature](kernel/core/signature.blood), [typing](kernel/core/check.blood),
 [conversion](kernel/core/convert.blood), [prefix management](kernel/core/module.blood)
-and [binary decoding](kernel/core/certificate.blood). The evidence producer
+and [binary decoding](kernel/core/certificate.blood). For an `.ogs`, also
+review [graph decoding](proof/graph.blood) and the [dependency and slot
+rules](kernel/RULES.md#checked-imports). The evidence producer
 can be wrong or malicious. A digest or cache entry never grants a judgment.
 When relying on a statement written in `.proof`, also check how imports,
 parsing and elaboration map the intended statement to its core representation.
@@ -240,6 +269,7 @@ The same calculus supports both a fixed-width midpoint and proofs about families
 - [x] Check a length-indexed `append` independently of the tool that generated its proof. Reject an incorrect length claim.
 - [x] Demonstrate that replay needs no agent or proof search and that unrestricted Blood recursion cannot enter type checking as logical computation.
 - [x] Check [stable sorting, binary search and indexed lookup](docs/PROOFS.md#following-the-sorting-proof) over arbitrary finite lists.
+- [x] Combine independently numbered libraries using [checked imports](kernel/RULES.md#checked-imports) with shared dependencies and scoped global references.
 - [x] Certify the calculus and positive checking algorithm in Lean and test independent replay of every packaged pair.
 
 ### Midpoint verification

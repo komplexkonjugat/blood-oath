@@ -33,7 +33,7 @@ jobs:
           echo /usr/lib/llvm-21/bin >> "$GITHUB_PATH"
       - name: Build, replay, lint, test both engines and benchmark
         run: blood run integration/verify.blood
-      - name: Verify the archive and both proof manifests
+      - name: Verify the archive and all three proof manifests
         run: |
           cd build
           sha256sum -c blood-oath-*.tar.gz.sha256

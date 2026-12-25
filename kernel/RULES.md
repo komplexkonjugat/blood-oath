@@ -2,9 +2,10 @@
 
 `oath_kernel` contains only `oath.core` and has no package dependencies or
 host capabilities. **The consumer supplies the goal.** `check` checks one
-closed term against a type. `check_module` repeats the same declaration
-rule in order, starting with the fixed signature and an empty prefix.
-All positive CLI verdicts require this module check, including cache hits.
+closed term against a type. `check_module` and `check_graph` repeat the
+same declaration rule in order, starting with the fixed signature and an
+empty prefix. All positive CLI verdicts require fresh checking, including
+cache hits.
 Decision diagram search lives in a separate package outside the verifier's
 dependencies. Its [optional compiler](../prover/README.md) emits candidate
 core terms. A diagram verdict, an old `OATH1` file or a checksum cannot
@@ -12,9 +13,10 @@ establish a judgment.
 
 ## What the consumer checks
 
-For mathematics, the consumer supplies a proof source or an OCS file.
-Source replay uses declarations and transparent definitions, skipping
-theorem bodies. A standalone replay establishes precisely those statements.
+For mathematics, the consumer supplies a proof source, a standalone OCS
+or a [module graph](#checked-imports) in OGS. Source replay uses declarations
+and transparent definitions, skipping theorem bodies. Raw replay establishes
+precisely the statements in the selected specification.
 
 For a Blood function, the consumer [links](../oath/link.blood) the selected
 source closure again, decodes its BIR, and [rebuilds](../oath/bridge.blood)
@@ -279,10 +281,118 @@ The encoder, decoder and checker charge proof tables against the space
 remaining **after** statements and definitions. At most 11 bytes per node
 (one tag and two five-byte `u32`s) gives conservative maxima of 396,294
 bytes for OCS and 361,542 for OCP, including framing. These bounds even
-allow out-of-range references, which the checker will reject. The signature
-plus a fully transparent prefix leaves over 24,576 arena nodes for scratch.
-One substitution into a shared term can nevertheless expand past that
-space. The arena limit then refuses conversion regardless of fuel.
+allow out-of-range references, which the checker will reject. In a standalone
+module, the signature plus a fully transparent prefix leaves over 24,576
+arena nodes for scratch. One substitution into a shared term can nevertheless
+expand past that space. The arena limit then refuses conversion regardless
+of fuel.
+
+### Checked imports
+
+[`check_graph`](core/graph.blood) takes a nonempty sequence of modules,
+each with an ordered list of direct dependencies and its own proof stream.
+The last module is the root. Visit direct dependencies from left to right,
+skip already visited modules and emit each module after its dependencies
+(depth-first postorder). This traversal from the root must reproduce the
+entire input sequence. Every edge must point strictly backwards. Duplicate
+edges from one module, duplicate modules, empty modules, cycles, unreachable
+modules and other topological orders are refused. Within the core a module
+is identified structurally by its ordered dependencies and local
+specification. Names must be unique within each module.
+
+Each module numbers globals from zero in **its own** postorder. Imported
+declarations come first, then local declarations in source order. The
+checker computes that postorder by concatenating its direct dependencies'
+postorders, keeping the first occurrence of each module, then appending
+the module itself. Let `start(M)` count the declarations before `M` in
+the root's postorder. A reference to declaration `j` of `M` relocates to
+`start(M) + j`. No relocation map comes from either file.
+
+For example, `B` and `C` import `A`, `D` imports `[B,C]`, `E` imports
+`[C,B]`, and the root imports `[D,E]`. With one declaration each before
+`E`, the physical order starts `A,B,C,D,E`. The imports of `E` are
+`A,C,B`, so their local indices `0,1,2` map to `0,2,1`. Its first local
+declaration maps to `4`. No index in `E` can select `D` at `3`.
+
+[Loading](core/check.blood) checks every `Global` in every statement,
+definition and proof, including unused nodes. The index must have a
+translation and the translated slot must already have been checked.
+This second test excludes the current and later local declarations.
+Local de Bruijn indices and table-relative child edges keep their meaning.
+The checker visits each module once, extending a single environment.
+Each module must supply exactly its own theorem witnesses.
+
+#### Graph framing
+
+The [graph codec](../proof/graph.blood) runs outside `oath.core`. Let
+`U(n)` be minimal unsigned LEB128, `L(x) = U(byte_length(x)) || x`, and
+`H(tag, context, frame) = SHA256(L(tag) || L(context) || L(frame))`.
+Tags are ASCII. All IDs and bare digests occupy 32 raw bytes. `deps` is
+the concatenation of the `k` direct dependency IDs in order.
+
+```text
+module_id = H("oath.module.v1", deps, OCS1)
+proof_id  = H("oath.proof.v1", module_id, OCP1)
+
+OGS1 = "OGS" || 0x01 || U(n)
+       || n records (module_id || U(k) || deps || L(OCS1))
+       || root_module_id
+OGP1 = "OGP" || 0x01 || SHA256(OGS1) || U(n)
+       || n records (module_id || L(OCP1) || proof_id)
+```
+
+The consumer reconstructs or pins the complete OGS, including its root.
+The decoder requires unique recomputed module IDs, earlier dependencies,
+the final module's ID as root and one matching OGP record per module in
+the same order. It verifies the graph digest, each proof ID, the local
+OCP checksum and its local OCS digest. Both files and every nested frame
+must end exactly. A local OCS/OCP pair uses the unchanged standalone
+encoding; interpreting its globals can require the surrounding graph.
+
+Changing a label, statement, transparent value or dependency order changes
+the module identity and hence the identities of its dependents. Paths
+and opaque witnesses are absent from OGS. Replacing an opaque proof
+changes its evidence while preserving the specification. **Opacity only
+restricts conversion.** A theorem of type `Nat` can have witness `0` or
+`1`. A transparent function returning that theorem can reduce to the
+opaque slot; neither numeral is exposed. The graph digest identifies all
+the chosen syntax, including auxiliary declarations. It cannot authorize
+a frozen program domain or function independently of that graph. See
+[graph and Claim identity](../DESIGN.md#scaling-proof-checking).
+
+#### Graph limits
+
+| Resource | Per module | Whole graph |
+|---|---:|---:|
+| Modules, direct dependency edges, longest path including root | — | 32, 128, 16 |
+| Encoded bytes | 512 KiB per OCS or OCP | 4 MiB for OGS and OGP together |
+| Declarations | 512 | 4,096 |
+| Serialized nodes, including evidence | 32,768 | 262,144 |
+| Checking fuel | 2,000,000 | 16,000,000 |
+| Live Blood arena nodes | 65,536 | 65,536 shared |
+
+The 8,192-node table bound and traversal depth `< 128` still apply.
+The decoder bounds lengths before reading tables and passes the remaining
+declaration and node budgets to each local decoder. The checker recomputes
+the syntax counts.
+
+The byte limits protect the readers even on malformed inputs. The syntax
+limits imply a smaller maximum: allow 11 bytes per node, 72 overhead bytes
+per declaration including its proof table length, 179 per module for
+headers, lengths and IDs, 32 per edge and 74 for the two outer headers and
+root. This gives at most 3,188,394 bytes combined. The [boundary tests](../lean/Checks/Graph.lean)
+use padding to reach 512 KiB per frame and 4 MiB per pair. At the limit
+the decoder sees trailing bytes; one byte over, the size check refuses
+the input first.
+
+Each module receives `min(2,000,000, remaining fuel)`;
+only unused allowance returns to the graph balance. Repeated unfolding
+of a shared transparent definition still costs fuel. `conversion_fuel`
+counts all non-synthesis ticks, including substitution, head reduction
+and equality checks. The arena includes the signature, all retained
+types and transparent bodies, the current proof and checking scratch.
+Dropping scratch or an opaque body frees space without restoring fuel.
+The arena limit counts term nodes, not total process memory.
 
 ## Independent certification
 
@@ -291,11 +401,14 @@ and consistency for the empty environment and each valid extension. An
 opaque slot has a checked witness for the consistency proof and remains
 stuck in conversion. [`checkModule_sound`](../lean/Oath/Module.lean)
 establishes that acceptance of bounded tables implies the ordered
-derivation above. It gives no completeness result on refusal.
+derivation above. [`checkGraph_sound`](../lean/Oath/Graph.lean) establishes
+admissibility, local table validity and an ordinary derivation of the
+relocated declarations from the empty prefix. Neither theorem establishes
+completeness on refusal.
 
-The compiled Lean checker reads the same OCS and OCP independently.
+The compiled Lean checker reads both pairs of formats independently.
 [Kernel replay](../lean/KernelReplay.lean) also proves acceptance and
-derivability of ten concrete decoded modules by ordinary Lean kernel
-reduction. Byte decoding, the binding between those terms and the files,
-the Blood implementation, exact work accounting and BIR translation
-remain separate obligations.
+derivability of ten concrete standalone modules and the six-module
+`unsigned` graph by ordinary Lean kernel reduction. Byte decoding, the
+binding between those terms and the files, the Blood implementation,
+exact work accounting and BIR translation remain separate obligations.
