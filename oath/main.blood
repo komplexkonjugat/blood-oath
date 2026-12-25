@@ -195,7 +195,11 @@ priv fn verify_target(tool: Compiler, mut batch: Checkout, input: Capture, opt: 
             fail Problem { why: "the selected definition is not the @oath function in ${target.file}" }
         }
         report.identify(p)
-        if opt.emit_bir { validate_output(opt.file,bir_path(opt)?)? }
+        if opt.emit_bir {
+            let dest = bir_path(opt)?
+            validate_output(opt.file,dest)?
+            if opt.frozen is .Some(path) { validate_output(path,dest)? }
+        }
         if opt.frozen is .Some(path) {
             if run_frozen(p,path,opt,mut report)? is .Some(verdict) { finish(p,opt,move verdict,mut report)? }
             return report

@@ -99,6 +99,15 @@ test "a separately approved frozen claim governs source, explicit and zero-budge
     let _ = invoke("blood",dir,["check","."],0)?
     let claim = report(exe,dir,["claim","double.oath"],0)?
     assert claim.get("claim")?.as_str() == .Some(APPROVED_DOUBLE)
+    // A manifest has no required suffix. Reject a colliding companion
+    // before replacing either of the two graph files.
+    let manifest = std.sys.Fs.read_text("$dir/double.oath")?
+    std.sys.Fs.write_atomic("$dir/clash.bir",manifest)?
+    let clash = report(exe,dir,["prove","double.blood","demo.double","--proof","double.proof",
+        "--frozen","clash.bir","--expect-claim",APPROVED_DOUBLE,"--out","clash.ogp","--emit-bir"],2)?
+    assert (clash.get("reason")?.as_str() ?? "").contains("overwrite")
+    assert std.sys.Fs.read_text("$dir/clash.bir")? == manifest
+    assert !std.sys.Fs.exists("$dir/clash.ogs")? && !std.sys.Fs.exists("$dir/clash.ogp")?
     let goals = linked(exe,dir,["prove","double.blood","demo.double","--dump-obligations"],0)?
     assert goals.get("verdict")?.as_str() == .Some("OBLIGATIONS")
     let text = goals.get("goals")?.as_str() ?? ""
@@ -123,6 +132,12 @@ test "a separately approved frozen claim governs source, explicit and zero-budge
         }
     }
     assert linked(exe,dir,hit.clone(),0)?.get("cached")?.as_bool() == .Some(true)
+    let copy = hit.clone()
+    copy.append_move(["--out","cached.ogp","--emit-bir"])
+    let exported = linked(exe,dir,move copy,0)?
+    assert exported.get("cached")?.as_bool() == .Some(true)
+    let bytes = std.sys.Fs.read("$dir/cached.bir")?
+    assert exported.get("bir")?.as_str() == .Some(std.enc.hex_str(std.hash.blake3_derive_key("oath.bir.v1",bytes.view_of())))
     for proof in ["holes.proof","absent.proof"] {
         let bad = linked(exe,dir,["prove","double.blood","demo.double","--cache","cache","--proof",proof.clone()],2)?
         assert bad.get("cached")?.as_bool() == .Some(false) && bad.get("verdict")?.as_str() == .Some("UNKNOWN")
