@@ -108,6 +108,27 @@ theorem derivesAfter {E : Env} {v : Valid E} (h : remaining v m ps f = some k) :
   rw [result d]
   exact d
 
+/-- Split a single theorem at the boundary between table expansion and
+    checking. Both expansions must agree exactly with the supplied terms.
+    Charge the declaration tick and run the unchanged `declare`. -/
+theorem theoremStep {E : Env} (v : Valid E) {d : Declaration} (defn : d.definition = none)
+    (s : table E.length d.statement = some A) (p : table E.length proof = some t)
+    (ok : ((declare E v A t).run f).map Prod.snd = some z) :
+    remaining v [d] [proof] (f+1) = some z := by
+  obtain ⟨⟨_,_⟩,h,rfl⟩ := Option.map_eq_some_iff.mp ok
+  simp only [remaining,checkDecls,StateT.run_bind,
+    show StateT.run tick (f+1) = some ((),f) from rfl,Option.bind_eq_bind,Option.bind_some]
+  split <;> rename_i eq
+  · rw [s] at eq; contradiction
+  rw [s] at eq; cases eq
+  split <;> rename_i flag
+  · rw [defn] at flag; contradiction
+  split <;> rename_i body
+  · rw [p] at body; contradiction
+  rw [p] at body; cases body
+  simp only [StateT.run_bind,Option.bind_eq_bind,h,Option.bind_some]
+  rfl
+
 /-- Check aggregate bounds on the whole input, including label uniqueness
     across segment boundaries. -/
 theorem closeModule {m : Module} {ps : List Terms} {f k : Nat}

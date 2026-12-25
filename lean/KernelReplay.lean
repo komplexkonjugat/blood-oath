@@ -7,17 +7,22 @@ import Lean
    is by kernel reduction on those literals, independent of the CLI. -/
 open Oath
 deriving instance Lean.ToExpr for Oath.Prim
+deriving instance Lean.ToExpr for Oath.Term
 deriving instance Lean.ToExpr for Oath.Node
 deriving instance Lean.ToExpr for Oath.Declaration
 deriving instance Lean.ToExpr for Oath.Segment
 
-elab "oathTables% " file:str : term => do
+abbrev Tables := Oath.Module × List Terms
+
+private def readTables (name : String) : Lean.Elab.Term.TermElabM Tables := do
   let some root ← IO.getEnv "OATH_PROOFS" | throwError "set OATH_PROOFS to the release proofs directory"
-  let name := file.getString
   let s ← Frame.readFile (System.FilePath.mk root / s!"{name}.ocs")
   let p ← Frame.readFile (System.FilePath.mk root / s!"{name}.ocp")
   let .ok data := Frame.decode s p | throwError "invalid {name} frames"
-  return Lean.toExpr data
+  return data
+
+elab "oathTables% " file:str : term => do
+  return Lean.toExpr (← readTables file.getString)
 
 elab "oathGraph% " file:str : term => do
   let some root ← IO.getEnv "OATH_PROOFS" | throwError "set OATH_PROOFS to the release proofs directory"
@@ -63,17 +68,38 @@ set_option maxHeartbeats 150000000
 set_option Elab.async false
 open Oath.Segments
 
-abbrev Tables := Oath.Module × List Terms
 def halves : Tables := oathTables% "halves"
 def unsigned : Tables := oathTables% "unsigned"
 def execution : Tables := oathTables% "execution"
 def bridge : Tables := oathTables% "bridge"
 def midpoint : Tables := oathTables% "midpoint"
 def midpoint_u32 : Tables := oathTables% "midpoint_u32"
+def remainingTables : Tables := oathTables% "remaining"
 def iteration : Tables := oathTables% "iteration"
 def scan : Tables := oathTables% "first"
 
 def witnesses (d : Tables) (n : Nat) := ((d.1.take n).filter (·.definition.isNone)).length
+
+-- Avoid retaining the expansions of large shared tables throughout
+-- kernel reduction of `declare`. Reification is just a hint: theoremStep
+-- checks BOTH expansions against the original tables, including the proof.
+elab "oathTheorem% " file:str slot:num : term => do
+  let d ← readTables file.getString
+  let i := slot.getNat
+  let some decl := d.1[i]? | throwError "no declaration at {i}"
+  let some proof := d.2[witnesses d i]? | throwError "no witness for {i}"
+  let some A := table i decl.statement | throwError "invalid statement at {i}"
+  let some t := table i proof | throwError "invalid proof at {i}"
+  -- Bound the tree walk before ToExpr, even for an exponential input DAG.
+  let mut todo := [A,t]
+  for _ in [:8192] do
+    let node::rest := todo | break
+    todo := match node with
+      | .pi x y | .lam x y | .app x y => x::y::rest
+      | _ => rest
+  unless todo.isEmpty do throwError "oversized theorem reification at {i}"
+  return Lean.toExpr (A,t)
+
 abbrev Through (d : Tables) (n gas : Nat) :=
   remaining .start (d.1.take n) (d.2.take (witnesses d n)) 2000000 = some gas
 
@@ -115,6 +141,14 @@ theorem slot128 : Through midpoint 128 1840284 := afterSlot slot126
 theorem common32 : Through midpoint_u32 126 1845117 := slot126
 theorem wide128 : Through midpoint_u32 128 1837164 := afterSlot common32
 
+theorem remaining125 : Through remainingTables 125 1852963 := slot125
+def remainingEntry : Term × Term := oathTheorem% "remaining" 125
+theorem remaining126 : Through remainingTables 126 1820006 :=
+  nextStep remaining125 (by decide) (by decide)
+    (theoremStep _ (A := remainingEntry.1) (t := remainingEntry.2) (f := 1852962)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel))
+theorem remaining127 : Through remainingTables 127 1784292 := afterSlot remaining126
+
 theorem order45 : Through halves 45 1965110 := slot45
 theorem halves50 : Through halves 50 1957321 := afterSlot order45
 theorem run105 : Through execution 105 1872673 := slot105
@@ -141,6 +175,8 @@ theorem midpoint_checked : checkModule 2000000 midpoint.1 midpoint.2 = true :=
   closeModule slot128 (by decide +kernel)
 theorem midpoint_u32_checked : checkModule 2000000 midpoint_u32.1 midpoint_u32.2 = true :=
   closeModule wide128 (by decide +kernel)
+theorem remaining_checked : checkModule 2000000 remainingTables.1 remainingTables.2 = true :=
+  closeModule remaining127 (by decide +kernel)
 theorem iteration_checked : checkModule 2000000 iteration.1 iteration.2 = true :=
   closeModule scan146 (by decide +kernel)
 theorem scan_checked : checkModule 2000000 scan.1 scan.2 = true :=
@@ -158,6 +194,8 @@ theorem midpoint_derivable : ModuleDerivable midpoint.1 midpoint.2 :=
   checkModule_sound _ _ _ midpoint_checked
 theorem midpoint_u32_derivable : ModuleDerivable midpoint_u32.1 midpoint_u32.2 :=
   checkModule_sound _ _ _ midpoint_u32_checked
+theorem remaining_derivable : ModuleDerivable remainingTables.1 remainingTables.2 :=
+  checkModule_sound _ _ _ remaining_checked
 theorem iteration_derivable : ModuleDerivable iteration.1 iteration.2 :=
   checkModule_sound _ _ _ iteration_checked
 theorem scan_derivable : ModuleDerivable scan.1 scan.2 :=
@@ -270,6 +308,8 @@ theorem double_graph_derivable : GraphDerivable frozenDouble :=
 #print axioms midpoint_derivable
 #print axioms midpoint_u32_checked
 #print axioms midpoint_u32_derivable
+#print axioms remaining_checked
+#print axioms remaining_derivable
 #print axioms iteration_checked
 #print axioms iteration_derivable
 #print axioms scan_checked
@@ -290,6 +330,7 @@ run_cmd
               ``unsigned_checked, ``unsigned_derivable, ``execution_checked, ``execution_derivable,
               ``bridge_checked, ``bridge_derivable, ``midpoint_checked, ``midpoint_derivable,
               ``midpoint_u32_checked, ``midpoint_u32_derivable,
+              ``remaining_checked, ``remaining_derivable,
               ``iteration_checked, ``iteration_derivable, ``scan_checked, ``scan_derivable,
               ``unsigned_edges, ``unsigned_graph_run, ``unsigned_graph_checked,
               ``unsigned_graph_derivable, ``unsigned_graph_refused,
