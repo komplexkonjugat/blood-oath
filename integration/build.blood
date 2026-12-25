@@ -146,8 +146,34 @@ priv fn proof_sums(root: str, names: [str], dag: bool = false) -> str needs { st
 
 priv fn linked_sums(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let contract = proof_sums(root,LINKED)?
+    let remaining = proof_sums(root,["remaining"])?
     let frozen = proof_sums(root,["double"],true)?
-    "$contract$frozen"
+    let sums = "$contract$remaining$frozen"
+    for name in ["remaining","double","midpoint_u32"] {
+        let path = "proofs/$name.bir"
+        let bytes = std.sys.Fs.read_regular_bounded("$root/$path",524288)?
+        let hash = std.enc.hex_str(std.crypto.sha256(bytes.view_of()))
+        sums = "$sums$hash  $path\n"
+    }
+    sums
+}
+
+// Instantiate the two image-dependent roles of the published attachment.
+fn remaining_report(root: str, replay: bool) -> str needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
+    let src = "examples/remaining.blood"
+    let path = "proofs/remaining.ocp"
+    if replay { return checked(bundled_command(root,["replay",src,"demo.remaining",path,"--json"])?)? }
+    let dump = checked(bundled_command(root,["prove",src.clone(),"demo.remaining","--dump-obligations","--json"])?)?
+    let key = try { std.json.Value.parse(dump)?.get("subject")?.as_str() }
+        catch { _ => fail Error { message: "invalid remaining obligations" } }
+    let subject = key ?? fail Error { message: "missing remaining subject" }
+    if subject.len != 64 { fail Error { message: "invalid remaining subject" } }
+    let text = std.sys.Fs.read_text("examples/remaining.proof") ?? fail Error { message: "cannot read remaining attachment" }
+    let proof = "examples/remaining.proof"
+    std.sys.Fs.write_atomic("$root/$proof",text.replace("entry_KEY","entry_${subject[0..32]}")
+        .replace("live_KEY","live_${subject[32..64]}"))?
+    checked(bundled_command(root,["prove",src,"demo.remaining","--proof",proof,"--budget","0",
+                                  "--out",path,"--emit-bir","--json"])?)?
 }
 
 // Keep this consumer pin independent of the manifest and proof producer.
@@ -155,7 +181,7 @@ fn double_report(root: str, replay: bool) -> str needs { std.sys.Fs, std.sys.Pro
     let src = "examples/frozen/double.blood"
     let path = "proofs/double.ogp"
     let args: Vec<str> = if replay { ["replay",src,"demo.double",path] } else {
-        ["prove",src,"demo.double","--proof","examples/frozen/double.proof","--budget","0","--out",path]
+        ["prove",src,"demo.double","--proof","examples/frozen/double.proof","--budget","0","--out",path,"--emit-bir"]
     }
     args.append_move(["--frozen","examples/frozen/double.oath","--expect-claim",DOUBLE_CLAIM,"--json"])
     checked(bundled_command(root,move args)?)?
@@ -232,7 +258,7 @@ fn create_archive(stage: str, path: str) needs { std.sys.Process } fails { Error
 fn bundle(stage: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
     let root = "$stage/blood-oath"
     std.sys.Fs.make_dir_all("$root/examples/frozen")?
-    for file in ["package.blood", "midpoint.blood", "midpoint_tests.blood", "first.blood",
+    for file in ["package.blood", "midpoint.blood", "midpoint_tests.blood", "first.blood", "remaining.blood",
                  "frozen/double.blood", "frozen/double.oath", "frozen/spec.proof",
                  "frozen/bounds.proof", "frozen/double.proof", "frozen/five.proof"] {
         std.sys.Fs.write("$root/examples/$file", std.sys.Fs.read("examples/$file")?)?
@@ -240,7 +266,9 @@ fn bundle(stage: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error
     package_math(root)?
     let name = ""
     for t in LINKED {
-        let prove = bundled_command(root, ["prove", "examples", "example.$t", "--out", "proofs/$t.ocp", "--json"])?
+        let args: Vec<str> = ["prove", "examples", "example.$t", "--out", "proofs/$t.ocp", "--json"]
+        if t == "midpoint_u32" { args.push("--emit-bir") }
+        let prove = bundled_command(root, move args)?
         let report = checked(prove)?
         let archive = archive_name(report,t)?
         if name != "" && name != archive { fail Error { message: "inconsistent verifier reports" } }
@@ -249,6 +277,8 @@ fn bundle(stage: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error
     }
     let double = double_report(root,false)?
     std.sys.Fs.write_atomic("$root/double.json",double)?
+    let remaining = remaining_report(root,false)?
+    std.sys.Fs.write_atomic("$root/remaining.json",remaining)?
     // Linked subjects bind this exact compiler image and library. Keep their
     // checksums separate from the machine-independent mathematical pairs.
     let linked = linked_sums(root)?
@@ -266,6 +296,10 @@ fn bundle(stage: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error
     let archived = std.sys.Fs.read_regular_bounded("$unpacked/double.json",65536)?
     if !std.bytes.eq(archived.view_of(),double) || double_report(unpacked,true)? != double {
         fail Error { message: "the unpacked verifier disagrees with the frozen double proof report" }
+    }
+    let archived_remaining = std.sys.Fs.read_regular_bounded("$unpacked/remaining.json",65536)?
+    if !std.bytes.eq(archived_remaining.view_of(),remaining) || remaining_report(unpacked,true)? != remaining {
+        fail Error { message: "the unpacked verifier disagrees with the remaining proof report" }
     }
     for t in LINKED {
         let replay = bundled_command(unpacked, ["replay", "examples", "example.$t", "proofs/$t.ocp", "--json"])?

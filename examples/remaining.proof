@@ -58,7 +58,10 @@ theorem entry_KEY(x: Nat, y: Nat, fits_x: Fits(8,x), fits_y: Fits(8,y)) ->
                 take_yes(d,P,exact,returned(r),fault,success,
                 done(d,P,r,h,both_intro(both(le(part,cap),le(total,cap)),exact,bounds,success))))))),
             fn(h) => rejected(d,P,h)))))
-    (60,wider(6,add(8,8),60,refl,refl))
+    (60,
+        // Avoid normalizing the full comparison with capacity(6).
+        let half: Fits(5,30) = wide_sum(4,5,15,15,refl,refl,refl);
+        wide_sum(5,add(8,8),30,30,half,half,refl))
 }
 
 theorem live_KEY ->

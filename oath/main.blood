@@ -1,6 +1,6 @@
 namespace oath
 
-priv const USAGE: str = "Blood Oath verification:\n  blood-oath prove PATH FUNCTION --dump-obligations [--json]\n  blood-oath prove PATH FUNCTION [--proof FILE.proof] [--out FILE.ocp] [--cache DIR] [--budget N] [--dump] [--json]\n  blood-oath prove [PATH] [--cache DIR] [--budget N] [--dump] [--json]\n  blood-oath replay PATH FUNCTION EVIDENCE [--dump] [--json]\n  blood-oath claim FILE.oath [--json]\nFor a frozen claim add --frozen FILE.oath --expect-claim DIGEST to named prove or replay.\nUse an independently approved digest. The claim command only computes a candidate.\nFor a frozen refutation add --counterexample INPUT[,INPUT...]:EXPECTED or :trap to prove.\nSupply --proof FILE.proof for the pointwise goals, or inspect them with --dump-obligations.\nPATH is a Blood file, package or workspace (default: current directory).\nOmit FUNCTION to select every @oath function. --budget bounds proof search (0 to 200000).\n--dump-obligations prints a proof template without verification. --proof bypasses search and cache reads.\nContract proofs use .ocs/.ocp, frozen proofs .ogs/.ogp, counterexamples .ocv. --dump prints the checked linked goals.\nExit: 0 proved or template printed, 1 refuted, 2 unknown or invalid usage.\n"
+priv const USAGE: str = "Blood Oath verification:\n  blood-oath prove PATH FUNCTION --dump-obligations [--json]\n  blood-oath prove PATH FUNCTION [--proof FILE.proof] [--out FILE.ocp [--emit-bir]] [--cache DIR] [--budget N] [--dump] [--json]\n  blood-oath prove [PATH] [--cache DIR] [--budget N] [--dump] [--json]\n  blood-oath replay PATH FUNCTION EVIDENCE [--dump] [--json]\n  blood-oath claim FILE.oath [--json]\nFor a frozen claim add --frozen FILE.oath --expect-claim DIGEST to named prove or replay.\nUse an independently approved digest. The claim command only computes a candidate.\nFor a frozen refutation add --counterexample INPUT[,INPUT...]:EXPECTED or :trap to prove.\nSupply --proof FILE.proof for the pointwise goals, or inspect them with --dump-obligations.\nPATH is a Blood file, package or workspace (default: current directory).\nOmit FUNCTION to select every @oath function. --budget bounds proof search (0 to 200000).\n--dump-obligations prints a proof template without verification. --proof bypasses search and cache reads.\nContract proofs use .ocs/.ocp, frozen proofs .ogs/.ogp, counterexamples .ocv. --dump prints the checked linked goals.\n--emit-bir writes the linked .bir envelope beside a proved .ocp or .ogp.\nExit: 0 proved or template printed, 1 refuted, 2 unknown or invalid usage.\n"
 
 struct Options {
     file: str
@@ -17,6 +17,7 @@ struct Options {
     budget: u64 = MAX_SEARCH
     json: bool = false
     dump: bool = false
+    emit_bir: bool = false
 }
 
 fn options(args: Vec<str>) -> Option<Options> {
@@ -45,6 +46,7 @@ fn options(args: Vec<str>) -> Option<Options> {
         i += 1
         if flag == "--json" && !opt.json { opt.json = true; continue }
         if flag == "--dump" && !opt.dump { opt.dump = true; continue }
+        if flag == "--emit-bir" && !opt.emit_bir { opt.emit_bir = true; continue }
         if flag == "--dump-obligations" && !opt.marked && !opt.obligations && opt.evidence is .None {
             opt.obligations = true
             continue
@@ -69,6 +71,10 @@ fn options(args: Vec<str>) -> Option<Options> {
         } else { return .None }
     }
     if (opt.expected is .Some || opt.counter is .Some) && opt.frozen is .None { return .None }
+    if opt.emit_bir {
+        let out = opt.output ?? return .None
+        if opt.counter is .Some || !out.ends_with(if opt.frozen is .Some { ".ogp" } else { ".ocp" }) { return .None }
+    }
     if opt.obligations && (opt.dump || opt.output is .Some || opt.attachment is .Some ||
                            opt.cache is .Some || has_budget) { return .None }
     .Some(move opt)
@@ -162,6 +168,23 @@ fn run(p: Program, opt: Options, mut report: Report) -> Verdict needs { std.sys.
     verdict
 }
 
+priv fn bir_path(opt: Options) -> str fails { Problem } {
+    let out = opt.output ?? fail Problem { why: "missing output path" }
+    "${out[0..out.len-4]}.bir"
+}
+
+// decode_version retains a copy of the exact envelope hashed in link_program.
+// Never serialize the symbolic translation as a substitute for these bytes.
+priv fn finish(p: Program, opt: Options, move verdict: Verdict, mut report: Report) needs { std.sys.Fs } fails { Problem } {
+    if opt.emit_bir && verdict is .Proved {
+        let path = bir_path(opt)?
+        let bytes = p.module.bytes.slice_u8(0,p.module.bytes.len())
+        if blood.digest("oath.bir.v1",bytes) != p.bir { fail Problem { why: "linked BIR digest mismatch" } }
+        std.sys.Fs.write_atomic(path,bytes) ?? fail Problem { why: "cannot write BIR at $path" }
+    }
+    report.accept(move verdict)
+}
+
 priv fn verify_target(tool: Compiler, mut batch: Checkout, input: Capture, opt: Options, target: Target) -> Report
     needs { std.sys.Fs }
 {
@@ -172,8 +195,9 @@ priv fn verify_target(tool: Compiler, mut batch: Checkout, input: Capture, opt: 
             fail Problem { why: "the selected definition is not the @oath function in ${target.file}" }
         }
         report.identify(p)
+        if opt.emit_bir { validate_output(opt.file,bir_path(opt)?)? }
         if opt.frozen is .Some(path) {
-            if run_frozen(p,path,opt,mut report)? is .Some(verdict) { report.accept(move verdict) }
+            if run_frozen(p,path,opt,mut report)? is .Some(verdict) { finish(p,opt,move verdict,mut report)? }
             return report
         }
         if opt.obligations {
@@ -187,7 +211,7 @@ priv fn verify_target(tool: Compiler, mut batch: Checkout, input: Capture, opt: 
                 return report
             }
         }
-        report.accept(move verdict)
+        finish(p,opt,move verdict,mut report)?
     } catch {
         Problem { why } => report.reason = why
     }

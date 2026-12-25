@@ -129,7 +129,7 @@ private def forgeries : List (String × List String) := [
 private def corpus (r : Runner) (dir : System.FilePath) : IO Unit := do
   for name in ["paths","foundations","sorting","search","index","access","ties","probes",
       "examples","counter_sorts","counter_search","counter_index","flags","halves",
-      "unsigned","execution","bridge","midpoint","midpoint_u32","iteration","first"] do
+      "unsigned","execution","bridge","midpoint","midpoint_u32","remaining","iteration","first"] do
     let s ← Frame.readFile (dir / s!"{name}.ocs")
     let p ← Frame.readFile (dir / s!"{name}.ocp")
     r.check name true (s,p)
@@ -152,6 +152,12 @@ private def corpus (r : Runner) (dir : System.FilePath) : IO Unit := do
     if name == "midpoint" || name == "midpoint_u32" then
       require name (m.length == 128 && ps.length == 83 && m[125]?.any (·.name == "all_widths"))
       for i in [0,79,80,81,82] do
+        r.raw s!"{name}: invalid proof {i}" false m (ps.set i [.con .zero]) false
+          "term does not inhabit the declared type"
+      r.raw s!"{name}: missing witness" false m ps.dropLast
+    if name == "remaining" then
+      require name (m.length == 127 && ps.length == 82)
+      for i in [80,81] do
         r.raw s!"{name}: invalid proof {i}" false m (ps.set i [.con .zero]) false
           "term does not inhabit the declared type"
       r.raw s!"{name}: missing witness" false m ps.dropLast

@@ -39,6 +39,18 @@ test "external derivations prove two compound domains and replay with no search"
         let cold = report(exe,dir,["replay",file.clone(),name.clone(),"$stem.ocp","--dump"],0)?
         let hit = report(exe,dir,["prove",file.clone(),name.clone(),"--cache","cache","--budget","0","--dump"],0)?
         assert hit.get("cached")?.as_bool() == .Some(true)
+        let out = "$stem-copy"
+        std.sys.Fs.make_dir_all("$dir/$out.bir")?
+        let refused = report(exe,dir,["prove",file.clone(),name.clone(),"--cache","cache","--budget","0",
+            "--out","$out.ocp","--emit-bir"],2)?
+        assert refused.get("verdict")?.as_str() == .Some("UNKNOWN")
+        assert !std.sys.Fs.exists("$dir/$out.ocp")? && !std.sys.Fs.exists("$dir/$out.ocs")?
+        std.sys.Fs.remove_tree("$dir/$out.bir")?
+        let copy = report(exe,dir,["prove",file.clone(),name.clone(),"--cache","cache","--budget","0",
+            "--out","$out.ocp","--emit-bir"],0)?
+        assert copy.get("cached")?.as_bool() == .Some(true)
+        let bir = std.sys.Fs.read("$dir/$out.bir")?
+        assert copy.get("bir")?.as_str() == .Some(std.enc.hex_str(std.hash.blake3_derive_key("oath.bir.v1",bir.view_of())))
         for field in ["proof","goals","subject","verdict"] {
             assert fresh.get(field)? == cold.get(field)? && fresh.get(field)? == hit.get(field)?
         }

@@ -68,6 +68,13 @@ test "distribution proof and replay require the bundled standard library" provid
     assert std.sys.Fs.read_text("$root/proofs/SHA256SUMS")?.contains("  proofs/index.ocp\n")
     let linked = std.sys.Fs.read_text("$root/proofs/LINKED.sha256")?
     for ext in ["ogs","ogp"] { assert linked.contains("  proofs/double.$ext\n") }
+    for name in ["remaining","double","midpoint_u32"] {
+        assert linked.contains("  proofs/$name.bir\n")
+        let bytes = std.sys.Fs.read("$root/proofs/$name.bir")?
+        let digest = std.enc.hex_str(std.hash.blake3_derive_key("oath.bir.v1",bytes.view_of()))
+        let json = std.json.Value.parse(std.sys.Fs.read_text("$root/$name.json")?)?
+        assert json.get("bir")?.as_str() == .Some(digest)
+    }
     let accepted = std.sys.Fs.read_text("$root/double.json")?
     assert std.json.Value.parse(accepted)?.get("claim")?.as_str() == .Some(DOUBLE_CLAIM)
     for file in ["bounds","double"] { std.sys.Fs.remove("$root/examples/frozen/$file.proof")? }
@@ -77,6 +84,7 @@ test "distribution proof and replay require the bundled standard library" provid
         for ext in ["ocs","ocp"] { std.sys.Fs.remove("$root/bin/$file.$ext")? }
     }
     assert double_report(root,true)? == accepted
+    assert remaining_report(root,true)? == std.sys.Fs.read_text("$root/remaining.json")?
     for t in LINKED {
         for ext in ["ocs","ocp"] { assert linked.contains("  proofs/$t.$ext\n") }
         let replay = bundled_command(root, ["replay","examples","example.$t","proofs/$t.ocp","--json"])?
