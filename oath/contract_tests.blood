@@ -160,7 +160,15 @@ test "generic witnesses use literal neighbors and template names cannot capture 
     assert verified(corner)? is .Proved { admitted: "unavailable", .. }
     let high = compile("fn f(x: u8) -> u8 requires x > 64 { x }","f")?
     assert trace(high)?.observe([65])? is .Normal(65)
-    assert (try template(high)) is .Err(_)
+    assert template(high)?.contains("// witness (x=65)")
+    for (pre,expected) in [("x == 1000000",1000000u64),("x > 1000000",1000001),
+                           ("x == 18446744073709551615",std.u64.MAX)] {
+        let large = compile("fn f(x: u64) -> u64 requires $pre { x }","f")?
+        let trace_large = trace(large)?
+        assert obligations(large,trace_large)?.policy.witness == [expected]
+        assert template(large)?.contains("// witness (x=$expected)")
+        confirm_return(large,trace_large,[expected])?
+    }
     let q = compile("fn f(add: u8, r: u8) -> u8 ensures { v => v == r } { r }","f")?
     let text = template(q)?
     assert text.contains("(add_: Nat, r: Nat,") && text.contains("fn (r_: Nat)") && text.contains("same(r_,r)")

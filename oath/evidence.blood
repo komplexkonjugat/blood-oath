@@ -32,7 +32,11 @@ fn proof_tables(m: oath.core.Module, bytes: [u8]) -> Vec<oath.core.Terms> fails 
 }
 
 fn Trace.compact(t: Trace) -> bool {
-    t.values.any(|v| (v.expr is .Literal(n) && n > 64) || v.expr is .Binary { op: .IntMulChecked | .IntMulNoWrap, .. })
+    // Admission also probes the successor of a literal. At the boundary
+    // `x > 64` the literal stays unary but the first witness needs bit1.
+    let neighbor = t.scan is .None && t.values[0..t.inputs].any(|v| v.width >= 8)
+    t.values.any(|v| (v.expr is .Literal(n) && (n > 64 || (neighbor && n == 64))) ||
+                     v.expr is .Binary { op: .IntMulChecked | .IntMulNoWrap, .. })
 }
 
 // Exact contract admission ranges over the entire input word. A signed

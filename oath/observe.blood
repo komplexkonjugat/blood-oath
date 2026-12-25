@@ -87,10 +87,11 @@ priv fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64, frozen: bool) -> Out
 
 priv struct Probes { choices: Vec<Vec<u64>>, total: u64, remaining: u64 }
 
-priv fn probes(t: Trace, limit: u64, numeral_only: bool) -> Probes {
+priv fn probes(t: Trace, limit: u64, admission: bool) -> Probes {
     let visits = if t.scan is .Some { t.inputs+1 } else { 1u64 }
     let cap = 2000000u64 / ((t.values.len()+1)*visits)
     let remaining = if limit > cap { cap } else { limit }
+    let small = admission && !t.compact()
     let choices: Vec<Vec<u64>> = []
     let total = 1u64
     for i in 0..t.inputs {
@@ -100,20 +101,21 @@ priv fn probes(t: Trace, limit: u64, numeral_only: bool) -> Probes {
         if hi > 1 {
             xs.push(2)
             xs.push(3)
-            if !numeral_only {
+            if !admission {
                 for n in [hi-1,hi,hi/2,hi/2+1,hi/2+3] { xs.push(n) }
             }
             for v in t.values {
                 if xs.len() >= 64 { break }
-                if v.expr is .Literal(n) && n <= hi && (!numeral_only || n <= 64) {
+                if v.expr is .Literal(n) && n <= hi && (!small || n <= 64) {
                     if !xs.contains(n) { xs.push(n) }
                     if n > 0 && !xs.contains(n-1) { xs.push(n-1) }
-                    if n < hi && (!numeral_only || n < 64) && !xs.contains(n+1) { xs.push(n+1) }
+                    if n < hi && (!small || n < 64) && !xs.contains(n+1) { xs.push(n+1) }
                 }
             }
-            // Machine maxima exceed the current numeral limit. Include
-            // the highest encodable coordinate after literal neighbors.
-            if numeral_only && !xs.contains(64) { xs.push(64) }
+            // Prefer a small witness or a literal neighbor to a word
+            // maximum. Only the machine prefix can encode larger values.
+            if admission && !xs.contains(64) { xs.push(64) }
+            if admission && !small && xs.len() < 64 && !xs.contains(hi) { xs.push(hi) }
         }
         total *= xs.len()
         if total > remaining { total = remaining }
