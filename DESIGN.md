@@ -1,6 +1,6 @@
 # Blood Oath design
 
-[Blood Oath](README.md) 0.2.2 has two ways to specify a claim and one positive judgment. This document distinguishes the [current implementation](docs/PROGRESS.md) from the long-term design for dependent types in Blood programs and verified compilation.
+[Blood Oath](README.md) 0.2.2 checks both mathematical `.proof` specifications and contracts derived from linked Blood programs with `oath.core`. This document distinguishes the [current implementation](docs/PROGRESS.md) from the long-term design for dependent types in Blood programs and verified compilation.
 
 | Commands | Consumer supplies | Current guarantee |
 |---|---|---|
