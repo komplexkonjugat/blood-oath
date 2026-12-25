@@ -19,6 +19,23 @@ test "syntax compaction shares reachable nodes and bounds invalid graphs" {
     assert (try compact(g,3)) is .Err(.Limit)
 }
 
+test "attachments supply only the ordered theorem bodies of a fixed module" {
+    let prefix = "def z -> Nat { 0 } theorem origin -> z == 0 { refl }"
+    let a = "theorem a(x: Nat) -> x == x { let same = refl(x); same }"
+    let b = "theorem b -> z == z { a(z) }"
+    let m = statements("$prefix $a $b")?.statements
+    let proofs = elaborate(prefix)?.proofs
+    proofs.append_move(attachment(m,2,"$a $b")?)
+    let _ = oath.core.check_module(m,proofs)?
+    let partial = "$a theorem b -> z == z { ? }"
+    assert attachment(m,2,partial,true)?.len() == 0
+    for bad in [partial, a, "$b $a", "$a $a", "$a $b $prefix", "$a def b -> z == z { refl }",
+                "$a theorem b -> 0 == 0 { refl }", "$a theorem b -> z == z { b }",
+                "$a theorem b -> z == z { a }", "import other\n$a $b"] {
+        assert (try attachment(m,2,bad)) is .Err(_)
+    }
+}
+
 test "named arithmetic and path operations replay without theorem bodies" {
     let ty = "theorem right(n: Nat) -> n + 0 == n"
     let lemma = "$ty { induction n { Zero => refl Succ(k, ih) => cong(Succ, ih) } }"
