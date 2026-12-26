@@ -8,7 +8,7 @@ test "graph CLI checks independent diamonds and replays exact statements without
     defer std.r#test.TempDir.close_quiet(move temp)
     for (name,count) in [("unsigned",6u64),("mergesort",8),("index",22),("examples",23),("combined",27),("compute",14),
                          ("transfer",16),("recursion",16),("recurrence",15),("parity",15),("views",25),
-                         ("primes",15)] {
+                         ("primes",15),("words",15)] {
         let path = std.sys.Fs.resolve("math/$name.proof")?
         let bench = report(exe,dir,["proof","bench",path.clone(),"--dag"],0)?
         let graph = bench.get("graph")?
@@ -28,7 +28,8 @@ test "graph CLI checks independent diamonds and replays exact statements without
         }
         for (file,nodes,fuel,peak) in [("recursion",16407u64,300943u64,5807u64),
                                        ("recurrence",15900,319106,5001),("parity",14588,277997,4514),
-                                       ("views",33924,873570,11464),("primes",17610,437839,5277)] {
+                                       ("views",33924,873570,11464),("primes",17610,437839,5277),
+                                       ("words",17033,372120,5552)] {
             if name != file { continue }
             assert graph.get("nodes")?.as_u64() == .Some(nodes)
             assert graph.get("fuel")?.as_u64() == .Some(fuel)
@@ -57,6 +58,42 @@ test "graph CLI checks independent diamonds and replays exact statements without
     assert flat.stdout.contains("duplicate declaration")
     let _ = invoke(exe,dir,["proof","certify",combined,"--out","wrong.ocp","--dag"],2)?
     assert !std.sys.Fs.exists("$dir/wrong.ocp")?
+}
+
+test "word proofs require exact widths, strict shift guards and preservation of other bits" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-words")?
+    let dir = temp.path()
+    defer std.r#test.TempDir.close_quiet(move temp)
+    for file in ["addition","logic","order","capacity","halves","unsigned","run","bridge",
+                 "bits","product","digits","euclidean","polynomial","machine","words"] {
+        std.sys.Fs.write_atomic("$dir/$file.proof",std.sys.Fs.read_text("math/$file.proof")?)?
+    }
+    let good = report(exe,dir,["proof","certify","words.proof","--dag","--costs","--out","ok.ogp"],0)?
+    let root = good.get("costs")?.get("checking")?.get("modules")?.at(14)?
+    assert root.get("work")?.get("fuel")?.as_u64() == .Some(110804)
+    assert root.get("work")?.get("nodes")?.as_u64() == .Some(3271)
+    let ds = root.get("declarations")?
+    assert ds.len() == 31
+    for i in 0..ds.len() {
+        let w = ds.at(i)?.get("work")?
+        assert (w.get("fuel")?.as_u64() ?? 0) > 0 && (w.get("nodes")?.as_u64() ?? 0) > 0
+    }
+    let text = std.sys.Fs.read_text("$dir/words.proof")?
+    for (old,bad,lemma) in [
+        ("remainder(x,Succ(capacity(w)))","remainder(x,capacity(w))","narrow_small"),
+        ("shr(x,1)) == bit_at(Succ(i),x)","shr(x,1)) == bit_at(i,x)","shr_one"),
+        ("narrow(w,x*Succ(capacity(k)))","narrow(w,x*capacity(k))","one_hot"),
+        ("Lt(k,w)) -> shl","Le(k,w)) -> shl","one_hot"),
+        ("Choose(Bool,same(i,k),True,bit_at(i,x))","Choose(Bool,same(i,k),True,False)","set_bit"),
+        ("same(band(w,x,shl(w,1,k)),0)","same(bor(w,x,shl(w,1,k)),0)","test_bit")] {
+        assert text.contains(old)
+        std.sys.Fs.write_atomic("$dir/words.proof",text.replace(old,bad))?
+        let r = report(exe,dir,["proof","check","words.proof","--dag"],1)?
+        assert r.get("diagnostic")?.get("declaration")?.as_str() == .Some(lemma.clone())
+        let replay = report(exe,dir,["proof","replay","words.proof","ok.ogp","--dag"],1)?
+        assert replay.get("verdict")?.as_str() == .Some("REJECTED")
+    }
 }
 
 test "prime counting requires inclusive squares, exact factors and the correct stride" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {

@@ -17,14 +17,14 @@ const ROOTS: [str; 18] = [
     "examples", "counter_sorts", "counter_search", "counter_index",
     "halves", "unsigned", "execution", "bridge", "flags", "iteration"
 ]
-const LIBRARY: [str; 34] = [
+const LIBRARY: [str; 35] = [
     "addition", "binary", "boundary", "capacity", "carry", "height", "insertion", "linear", "logic", "merge",
     "mergesort", "midpoint", "order", "permutation", "run", "sequences", "slice", "unique",
     "bits", "product", "digits", "polynomial", "euclidean", "squares", "machine_bounds", "compute", "machine",
-    "loops", "transfer", "recursion", "parity", "recurrence", "views", "primes"
+    "loops", "transfer", "recursion", "parity", "recurrence", "views", "primes", "words"
 ]
 const LINKED: [str; 3] = ["midpoint", "midpoint_u32", "first"]
-const GRAPHS: [str; 9] = ["unsigned", "mergesort", "index", "examples", "combined", "compute", "transfer", "views", "primes"]
+const GRAPHS: [str; 10] = ["unsigned", "mergesort", "index", "examples", "combined", "compute", "transfer", "views", "primes", "words"]
 const PRIME_CASES: [str; 3] = ["trial","sieve","stride"]
 const PRIME_FULL: str = "50f2ff71d46ba4babba4d3de760abe4215d2a88dea2b18613197bac6ebc23430"
 const PRIME_MILLION: str = "78745bfe9442c28e1417a9d7f6e57cd5b08ee91e1b125de6bc498030ec08343b"
@@ -158,7 +158,7 @@ fn archive_name(json: str, target: str) -> str fails { Error } {
            report.get("proof")?.get("admitted")?.as_str() != .Some(admitted) ||
            report.get("proof")?.get("excluded")?.as_str() != .Some(excluded) ||
            report.get("proof")?.get("total")?.as_str() != .Some(total) ||
-           version != "0.4.2" || platform == "" || name.contains("/") || name.contains("\\") {
+           version != "0.5.0" || platform == "" || name.contains("/") || name.contains("\\") {
             fail Error { message: "unexpected $target verification report" }
         }
         name

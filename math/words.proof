@@ -1,0 +1,170 @@
+import machine
+
+// Unsigned words in the natural-number model. The shift-count guard is
+// a separate obligation of the instruction, even for an inferred shift.
+def narrow(w: Nat, x: Nat) -> Nat { remainder(x,Succ(capacity(w))) }
+def shl(w: Nat, x: Nat, k: Nat) -> Nat { narrow(w,x*Succ(capacity(k))) }
+def shr(x: Nat, k: Nat) -> Nat { quotient(x,Succ(capacity(k))) }
+def low(x: Nat) -> Bool { same(remainder(x,2),1) }
+def digit(b: Bool, x: Nat) -> Nat { Choose(Nat,b,bit1(x),bit0(x)) }
+def bit_at(i: Nat) -> Nat -> Bool {
+    induction i {
+        Zero => low
+        Succ(_,more) => fn(x) => more(quotient(x,2))
+    }
+}
+def bit_zip(f: Bool -> Bool -> Bool, w: Nat) -> Nat -> Nat -> Nat {
+    induction w {
+        Zero => fn(_,_) => 0
+        Succ(_,more) => fn(x,y) =>
+            digit(f(low(x),low(y)),more(quotient(x,2),quotient(y,2)))
+    }
+}
+def either_bit(a: Bool, b: Bool) -> Bool { Choose(Bool,b,True,a) }
+def band(w: Nat, x: Nat, y: Nat) -> Nat { bit_zip(both,w,x,y) }
+def bor(w: Nat, x: Nat, y: Nat) -> Nat { bit_zip(either_bit,w,x,y) }
+
+theorem narrow_small(w: Nat, x: Nat, h: Lt(x,pow2(w))) -> narrow(w,x) == x {
+    let d = Succ(capacity(w));
+    snd(divmod_unique(x,d,0,x,refl,cong(fn(z: Nat) => z+x,mul_zero(d)),rewrite(capacity_power(w),Lt(x),h)))
+}
+theorem narrow_fits(w: Nat, x: Nat) -> Fits(w,narrow(w,x)) {
+    remainder_lt(x,Succ(capacity(w)),refl)
+}
+theorem power_fits(k: Nat, w: Nat, h: Lt(k,w)) -> Lt(pow2(k),pow2(w)) {
+    let a = capacity(k);
+    let b: Le(Succ(a),capacity(Succ(k))) = le_add(a,a);
+    rw(capacity_power(k),capacity_power(w),le_trans(Succ(a),capacity(Succ(k)),capacity(w),b,capacity_mono(Succ(k),w,h)))
+}
+theorem one_hot(w: Nat, k: Nat, h: Lt(k,w)) -> shl(w,1,k) == pow2(k) {
+    let a = trans(one_mul(Succ(capacity(k))),symm(capacity_power(k)));
+    trans(cong(narrow(w),a),narrow_small(w,pow2(k),power_fits(k,w,h)))
+}
+theorem shr_one(i: Nat, x: Nat) -> bit_at(i,shr(x,1)) == bit_at(Succ(i),x) { refl }
+theorem shr_decreases(x: Nat, h: Lt(0,x)) -> Lt(shr(x,1),x) {
+    let q = quotient(x,2);
+    let r = remainder(x,2);
+    let upper = rewrite(divmod_eq(x,2,refl),Le(2*q),le_add(2*q,r));
+    cases lt(0,q) {
+        True(p) => le_trans(Succ(q),q+q,x,
+            rewrite(add_one(q),fn(z) => Le(z,q+q),add_mono(q,1,q,p)),
+            rewrite(cong(add(q),add_zero(q)),fn(z) => Le(z,x),upper))
+        False(f) => rewrite(symm(le_antisym(q,0,not_lt(0,q,f),refl)),fn(z) => Lt(z,x),h)
+    }
+}
+
+theorem even_digit(x: Nat) -> And(quotient(bit0(x),2) == x,Fails(low(bit0(x)))) {
+    let a = cong(add(x),add_zero(x));
+    let e = divmod_unique(bit0(x),2,x,0,refl,trans(add_zero(2*x),a),refl);
+    pair(fst(e),cong(fn(z: Nat) => same(z,1),snd(e)))
+}
+theorem odd_digit(x: Nat) -> And(quotient(bit1(x),2) == x,Holds(low(bit1(x)))) {
+    let a = cong(add(x),add_zero(x));
+    let e = divmod_unique(bit1(x),2,x,1,refl,trans(add_one(2*x),cong(Succ,a)),refl);
+    pair(fst(e),cong(fn(z: Nat) => same(z,1),snd(e)))
+}
+theorem split_digit(b: Bool, x: Nat) -> And(quotient(digit(b,x),2) == x,low(digit(b,x)) == b) {
+    cases b {
+        True(t) => rw(t,odd_digit(x))
+        False(f) => rw(f,even_digit(x))
+    }
+}
+theorem digit_bound_word(w: Nat, b: Bool, x: Nat, h: Lt(x,pow2(w))) -> Lt(digit(b,x),pow2(Succ(w))) {
+    cases b {
+        True(t) => rw(t,bound1(w,x,h))
+        False(f) => rw(f,bound0(w,x,h))
+    }
+}
+theorem zip_bound(f: Bool -> Bool -> Bool, w: Nat) ->
+    forall(x: Nat, y: Nat) -> Lt(bit_zip(f,w,x,y),pow2(w)) {
+    induction w {
+        Zero => fn(_,_) => refl
+        Succ(j,ih) => fn(x,y) => digit_bound_word(j,f(low(x),low(y)),
+            bit_zip(f,j,quotient(x,2),quotient(y,2)),ih(quotient(x,2),quotient(y,2)))
+    }
+}
+theorem zip_bit(f: Bool -> Bool -> Bool, w: Nat) ->
+    forall(x: Nat, y: Nat, i: Nat) -> Lt(i,w) ->
+        bit_at(i,bit_zip(f,w,x,y)) == f(bit_at(i,x),bit_at(i,y)) {
+    induction w {
+        Zero => fn(x,y,i,h) => void(bit_at(i,bit_zip(f,0,x,y)) == f(bit_at(i,x),bit_at(i,y)),h)
+        Succ(j,ih) => fn(x,y,i) =>
+            let a = quotient(x,2);
+            let b = quotient(y,2);
+            let p = split_digit(f(low(x),low(y)),bit_zip(f,j,a,b));
+            induction i {
+                Zero => fn(_) => snd(p)
+                Succ(k,_) => fn(h) => trans(cong(bit_at(k),fst(p)),ih(a,b,k,h))
+            }
+    }
+}
+
+theorem zero_bit(i: Nat) -> Fails(bit_at(i,0)) {
+    induction i { Zero => refl Succ(_,ih) => ih }
+}
+theorem power_bit(i: Nat) -> forall(k: Nat) -> bit_at(i,pow2(k)) == same(i,k) {
+    induction i {
+        Zero => fn(k) => induction k {
+            Zero => refl
+            Succ(j,_) => snd(even_digit(pow2(j)))
+        }
+        Succ(r,ih) => fn(k) => induction k {
+            Zero => zero_bit(r)
+            Succ(j,_) => trans(cong(bit_at(r),fst(even_digit(pow2(j)))),ih(j))
+        }
+    }
+}
+theorem set_bit(w: Nat, x: Nat, k: Nat, i: Nat, hk: Lt(k,w), hi: Lt(i,w)) ->
+    bit_at(i,bor(w,x,shl(w,1,k))) == Choose(Bool,same(i,k),True,bit_at(i,x)) {
+    let m = shl(w,1,k);
+    let eq = trans(cong(bit_at(i),one_hot(w,k,hk)),power_bit(i,k));
+    trans(zip_bit(either_bit,w,x,m,i,hi),cong(either_bit(bit_at(i,x)),eq))
+}
+theorem and_low(b: Bool) -> both(b,True) == b {
+    cases b { True(t) => rw(t,refl) False(f) => rw(f,refl) }
+}
+theorem and_off(b: Bool) -> Fails(both(b,False)) {
+    cases b { True(t) => rw(t,refl) False(f) => rw(f,refl) }
+}
+theorem and_zero(w: Nat) -> forall(x: Nat) -> band(w,x,0) == 0 {
+    induction w {
+        Zero => fn(_) => refl
+        Succ(j,ih) => fn(x) =>
+            let a = band(j,quotient(x,2),0);
+            trans(cong(fn(b: Bool) => digit(b,a),and_off(low(x))),cong(bit0,ih(quotient(x,2))))
+    }
+}
+theorem double_choice(c: Bool, n: Nat) ->
+    bit0(Choose(Nat,c,n,0)) == Choose(Nat,c,bit0(n),0) {
+    cases c { True(t) => rw(t,refl) False(f) => rw(f,refl) }
+}
+theorem and_power(w: Nat) -> forall(x: Nat, k: Nat) -> Lt(k,w) ->
+    band(w,x,pow2(k)) == Choose(Nat,bit_at(k,x),pow2(k),0) {
+    induction w {
+        Zero => fn(x,k,h) => void(band(0,x,pow2(k)) == Choose(Nat,bit_at(k,x),pow2(k),0),h)
+        Succ(j,ih) => fn(x,k) => induction k {
+            Zero => fn(_) =>
+                let a = band(j,quotient(x,2),0);
+                trans(cong(fn(b: Bool) => digit(b,a),and_low(low(x))),cong(digit(low(x)),and_zero(j,quotient(x,2))))
+            Succ(r,_) => fn(h) =>
+                let p = pow2(r);
+                let a = quotient(x,2);
+                let b = quotient(bit0(p),2);
+                let e = even_digit(p);
+                let off = trans(cong(both(low(x)),snd(e)),and_off(low(x)));
+                let tail = trans(cong(band(j,a),fst(e)),ih(a,r,h));
+                trans(cong(fn(z: Bool) => digit(z,band(j,a,b)),off),
+                    cong(bit0,tail),double_choice(bit_at(r,a),p))
+        }
+    }
+}
+theorem test_bit(w: Nat, x: Nat, k: Nat, h: Lt(k,w)) ->
+    same(band(w,x,shl(w,1,k)),0) == neg(bit_at(k,x)) {
+    let p = pow2(k);
+    let m = trans(cong(band(w,x),one_hot(w,k,h)),and_power(w,x,k,h));
+    let nz: Fails(same(p,0)) = cases same(p,0) {
+        True(t) => void(Fails(same(p,0)),impossible(0,p,pow2_pos(k),both_left(le(p,0),le(0,p),t)))
+        False(f) => f
+    };
+    rw(m,cases bit_at(k,x) { True(t) => rw(t,nz) False(f) => rw(f,refl) })
+}
