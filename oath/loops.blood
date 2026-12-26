@@ -117,7 +117,7 @@ priv fn location(s: u32, n: u64) -> u64 fails { Problem } {
 }
 
 priv fn live_before(b: compiler.BirBlock, live: Vec<Vec<bool>>, mut written: Vec<bool>,
-                    mut defined: Vec<bool>, first: bool, views: bool) -> Vec<bool> fails { Problem }
+                    mut defined: Vec<bool>, first: bool) -> Vec<bool> fails { Problem }
 {
     let n = written.len()
     let need = Vec.filled(n,false)
@@ -133,13 +133,14 @@ priv fn live_before(b: compiler.BirBlock, live: Vec<Vec<bool>>, mut written: Vec
         }
         match inst.op {
             .LoadPlace { place, .. } | .LendPlace { place, .. } | .SliceLen { place, .. } => {
-                let j = location(if views { place.root } else { slot(place)? },n)?
+                let j = location(place.root,n)?
                 need[j] = true
             }
             .StorePlace { place, .. } => {
-                let j = location(slot(place)?,n)?
+                let j = location(place.root,n)?
                 written[j] = true
-                need[j] = false
+                // A point update reads every element it leaves intact.
+                need[j] = place.projections.len() != 0
             }
             .TakeSlot { slot: s, .. } | .DropSlot { slot: s } => {
                 let j = location(s,n)?
@@ -172,7 +173,7 @@ priv fn loop_state(mut plans: Vec<Loop>, m: compiler.BirModule, f: compiler.BirF
     for pass in 0..(plans.len()+1) {
         let changed = false
         for i in order {
-            let need = live_before(f.blocks[i.to_u64()],live,mut written,mut defined,pass == 0,views)?
+            let need = live_before(f.blocks[i.to_u64()],live,mut written,mut defined,pass == 0)?
             if live[i.to_u64()] != need {
                 changed = true
                 live[i.to_u64()] = move need
@@ -193,7 +194,11 @@ priv fn loop_state(mut plans: Vec<Loop>, m: compiler.BirModule, f: compiler.BirF
             let ty = f.slots[j].ty
             let expr = Expression.Carried { step: 0, index: plan.slots.len() }
             plan.slots.push(j.to_u32())
-            plan.cells.push(Scalar { width: width(m,ty)?, signed: is_signed(m,ty), expr })
+            if !views && byte_length(m,ty) is .Some(len) {
+                plan.cells.push(Scalar { width: 0, bytes: .Some(len), expr })
+            } else {
+                plan.cells.push(Scalar { width: width(m,ty)?, signed: is_signed(m,ty), expr })
+            }
         }
     }
 }
@@ -241,7 +246,7 @@ fn Trace.header_frame(mut t: Trace, f: compiler.BirFunction, step: u64) -> Frame
     for (id,input) in s.captures { slots[id.to_u64()] = .Some(input) }
     for i in 0..s.cells.len() {
         slots[s.slots[i].to_u64()] = .Some(t.values.len())
-        let v = s.cells[i]
+        let v = s.cells[i].clone()
         v.expr = .Carried { step, index: i }
         t.values.push(v)
     }

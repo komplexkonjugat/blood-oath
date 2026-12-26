@@ -32,14 +32,9 @@ def Path.render (base : Nat) (enc : Encoding) (ρ : Nat → Term) (k : Term)
 def Path.family (t : Path) (base : Nat) (enc : Encoding) (ρ : Nat → Term) :=
   lam N (t.render base enc (fun i => shift 1 (ρ i)) ♯0 emptyBindings empty)
 
-private theorem sub_shift (σ : Nat → Term) (t : Term) :
-    sub (up σ) (shift 1 t) = shift 1 (sub σ t) := by
-  simp only [shift,sub_rename,rename_sub]
-  rfl
-
 private theorem sub_lift (σ : Nat → Term) (t : Term) :
     sub (up (up σ)) (liftTwo t) = liftTwo (sub σ t) := by
-  rw [liftTwo,sub_shift,sub_shift]
+  rw [liftTwo,sub_shift_one,sub_shift_one]
   rfl
 
 private theorem sub_under (σ : Nat → Term) (κ : Env Term) (key : Key) :
@@ -64,7 +59,7 @@ theorem Path.sub_render (t : Path) :
 
 theorem Path.sub_family (t : Path) :
     sub σ (t.family base enc ρ) = t.family base enc (fun i => sub σ (ρ i)) := by
-  simp only [family,sub,sub_render,empty,Loop.sub_stateTy,sub_shift,N]
+  simp only [family,sub,sub_render,empty,Loop.sub_stateTy,sub_shift_one,N]
   rfl
 
 private theorem undo (z more t : Term) :
@@ -151,11 +146,7 @@ theorem Path.render_denotes (t : Path) (L : Library D) (pins : Loop.Pins D base)
     · exact ih s r
   | back plan xs =>
     apply r (plan,schema xs)
-    apply Loop.tuple_reads _ (.refl _)
-    intro a
-    cases a with
-    | num v => exact L.expr e args s v
-    | bit b => exact L.condition e args s b
+    exact Loop.tuple_reads (L.cell e args s) (.refl _)
   | enter plan xs t ih =>
     let key : Key := (plan,schema xs)
     let body := fun more v => t.eval x fuel v (install env key more)
@@ -167,11 +158,7 @@ theorem Path.render_denotes (t : Path) (L : Library D) (pins : Loop.Pins D base)
       intro more g cont z v read
       exact (apply_step t key z more).trans (ih read (r.push cont))
     apply iterate_denotes L pins key.2 step body act fuel
-    apply Loop.tuple_reads _ (.refl _)
-    intro a
-    cases a with
-    | num v => exact L.expr e args s v
-    | bit b => exact L.condition e args s b
+    exact Loop.tuple_reads (L.cell e args s) (.refl _)
 
 theorem Path.denotes (t : Path) (L : Library D) (pins : Loop.Pins D base)
     (e : enc.supported D) (args : ∀ i, Denotes D (ρ i) (x i)) :

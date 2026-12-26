@@ -23,6 +23,8 @@ enum Expression {
     Bound(Payload)
     Tuple { first: u64, second: u64 }
     Carried { step: u64, index: u64 }
+    Filled(u64)
+    Byte { array: u64, index: u64, bounds: compiler.Bounds, write: Option<u64> }
     Cursor
     Read(u64)
     Literal(u64)
@@ -31,8 +33,7 @@ enum Expression {
     Binary { op: compiler.BirBinOp, x: u64, y: u64 }
 }
 
-@derive(Copy)
-struct Scalar { width: u64, signed: bool = false, expr: Expression }
+struct Scalar { width: u64, signed: bool = false, bytes: Option<u64> = .None, expr: Expression }
 
 @derive(Copy)
 enum Event {
@@ -49,6 +50,7 @@ enum Event {
 struct Trace {
     inputs: u64
     views: bool = false
+    owned: bool = false
     bits: u64 = 0
     result_width: u64
     result_signed: bool = false
@@ -88,6 +90,7 @@ priv fn is_signed(m: compiler.BirModule, ty: u32) -> bool {
 
 fn Scalar.has_type(v: Scalar, m: compiler.BirModule, ty: u32) -> bool fails { Problem } {
     if v.expr is .View(seq) { return seq == parameter(m,ty)? }
+    if v.bytes is .Some { return v.bytes == byte_length(m,ty) }
     if v.expr is .Tuple { return pair_type(m,ty) }
     v.width == width(m,ty)? && v.signed == is_signed(m,ty)
 }
@@ -115,8 +118,12 @@ priv fn validate_subset(m: compiler.BirModule, f: compiler.BirFunction, array: O
         if p.convention is .Inout { fail Problem { why: "mutable parameters are unsupported" } }
         let _ = width(m,p.ty)?
     }
-    for slot in f.slots { if array != .Some(slot.ty) && !pair_type(m,slot.ty) { let _ = width(m,slot.ty)? } }
-    for ty in f.reg_types { if array != .Some(ty) && !pair_type(m,ty) { let _ = width(m,ty)? } }
+    for slot in f.slots {
+        if array != .Some(slot.ty) && !pair_type(m,slot.ty) && byte_length(m,slot.ty) is .None { let _ = width(m,slot.ty)? }
+    }
+    for ty in f.reg_types {
+        if array != .Some(ty) && !pair_type(m,ty) && byte_length(m,ty) is .None { let _ = width(m,ty)? }
+    }
     if !pair_type(m,f.return_type) { let _ = width(m,f.return_type)? }
 }
 
@@ -195,6 +202,7 @@ fn Trace.instruction(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst
     fails { Problem }
 {
     let site = Site { function: frame.function, origin: inst.origin }
+    if t.owned && t.byte_access(m,mut frame,inst,site)? { return }
     let (dst,v) = match inst.op {
         .Const { dst, value } => {
             let v = match value {
@@ -302,7 +310,10 @@ fn trace(p: Program) -> Trace fails { Problem } {
     let m = p.module
     if p.sources.len() != m.functions.len() { fail Problem { why: "missing linked source" } }
     if m.functions.len() == 0 || m.functions[0].def != m.entry { fail Problem { why: "missing BIR entry" } }
-    let array = if p.views { Option<u32>.None } else { scan_type(m) }
+    let owned = !p.views && m.functions.any(|row| row.function.slots.any(|s| byte_length(m,s.ty) is .Some) ||
+        row.function.reg_types.any(|ty| byte_length(m,ty) is .Some))
+    let array = if p.views || owned { Option<u32>.None } else { scan_type(m) }
+    if owned { check_owned(p)? }
     if p.views { check_views(p)? }
     for i in 0..m.functions.len() {
         if p.views { continue }
@@ -311,7 +322,7 @@ fn trace(p: Program) -> Trace fails { Problem } {
         }
     }
     let entry = m.functions[0].function
-    let t = Trace { inputs: entry.params.len(), views: p.views, result_width: width(m,entry.return_type)?,
+    let t = Trace { inputs: entry.params.len(), views: p.views, owned, result_width: width(m,entry.return_type)?,
                     result_signed: is_signed(m,entry.return_type) }
     for param in entry.params {
         if p.views {

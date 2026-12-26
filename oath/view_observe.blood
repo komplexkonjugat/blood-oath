@@ -46,10 +46,11 @@ fn Trace.observe_views(t: Trace, args: Vec<ViewArg>, leaves: Vec<LeafTrace>) -> 
         }
     }
     let work = OBSERVATION_WORK
+    let arrays = ByteHistory {}
     for _i in 0..REPLAY_STEPS {
         if work < cost { break }
         work -= cost
-        let result = t.visit(input,0,true,current,mut state,args,leaves)?
+        let result = t.visit(input,0,true,current,mut state,mut arrays,mut work,args,leaves)?
         let .Repeat(start) = result else { return result }
         current.resume = start
     }

@@ -1,4 +1,4 @@
-import Oath.BIR.Structured
+import Oath.BIR.Memory
 import Oath.BIR.Adequacy
 
 /- The machine has no loop stack or fuel. The induction hypothesis for
@@ -46,6 +46,18 @@ theorem walk_sound (h : walk p mode n s = some t) (a : Agrees x w s f)
       simpa only [Frame.fetch,a.pc,a.block] using fetch
     cases ins with
     | tuple | project | call | access => contradiction
+    | memory op =>
+      obtain ⟨⟨d,v,c⟩,e,rest⟩ := Option.bind_eq_some_iff.mp rest
+      obtain ⟨body,ebody,last⟩ := Option.bind_eq_some_iff.mp rest
+      cases last
+      rw [Path.check_eval] at ok ⊢
+      split at ok
+      · rename_i good
+        rw [ite_eq_left good]
+        apply (ih ebody (a.write _ v none) r ok).prepend
+        simp only [step,Stack.top,pc]
+        exact memory_sound e a good
+      · contradiction
     | const d ty v =>
       obtain ⟨c,e,body⟩ := Option.bind_eq_some_iff.mp rest
       apply (ih body (a.write _ c none) r ok).prepend
@@ -83,7 +95,7 @@ theorem walk_sound (h : walk p mode n s = some t) (a : Agrees x w s f)
     | ret i =>
       obtain ⟨v,e,last⟩ := Option.bind_eq_some_iff.mp rest
       cases v with
-      | bit => contradiction
+      | bit | bytes => contradiction
       | num v =>
         cases last
         exact ⟨.normal (v.atState x w),
@@ -96,7 +108,7 @@ theorem walk_sound (h : walk p mode n s = some t) (a : Agrees x w s f)
     | branch i y z =>
       obtain ⟨v,e,tail⟩ := Option.bind_eq_some_iff.mp rest
       cases v with
-      | num => contradiction
+      | num | bytes => contradiction
       | bit c =>
         obtain ⟨yes,ey,tail⟩ := Option.bind_eq_some_iff.mp tail
         obtain ⟨no,en,last⟩ := Option.bind_eq_some_iff.mp tail
@@ -114,19 +126,19 @@ theorem walk_sound (h : walk p mode n s = some t) (a : Agrees x w s f)
     | binary d ty op inf i j site =>
       obtain ⟨va,ea,tail⟩ := Option.bind_eq_some_iff.mp rest
       cases va with
-      | bit => contradiction
+      | bit | bytes => contradiction
       | num u =>
         obtain ⟨vb,eb,tail⟩ := Option.bind_eq_some_iff.mp tail
         cases vb with
-        | bit => contradiction
+        | bit | bytes => contradiction
         | num b =>
           obtain ⟨⟨⟩,_,tail⟩ := Option.bind_eq_some_iff.mp tail
           obtain ⟨⟨v,c⟩,found,tail⟩ := Option.bind_eq_some_iff.mp tail
           obtain ⟨body,ebody,last⟩ := Option.bind_eq_some_iff.mp tail
           cases last
-          let next := fun z => Move.more (.top (f.write (.reg d) (.word z)))
+          let next := fun z => Move.more (.top (f.write (.reg d) z))
           have e : step p mode 0 (.top f) =
-              arithmetic ty op inf site (u.atState x w) (b.atState x w) next := by
+              arithmetic ty op inf site (u.atState x w) (b.atState x w) (fun n => next (.word n)) := by
             simp only [step,Stack.top,Stack.write,pc,a.read ea,a.read eb,Cell.atState,next]
           have z := calculate_sound found x w inf site next
           rw [Path.check_eval] at ok ⊢

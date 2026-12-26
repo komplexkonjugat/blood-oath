@@ -31,7 +31,7 @@ private def cuts : IO Unit := do
     [store 3,load 3,load 2,.ret 2]]
   require "typed live-in order and exit use"
     (CFG.validate mixed [.u8,.bool,.u8,.u8] 1 [(2,1)] ==
-      some (some ⟨0,1,2,[],[(0,false),(1,true),(2,false)]⟩))
+      some (some ⟨0,1,2,[],[(0,.num),(1,.bit),(2,.num)]⟩))
   -- Both forward edges agree. The back-edge alone empties slot 0.
   let os := List.replicate 4 (Wire.Ownership.mk [some true] [])
   let walk := fun take => Wire.walk [pre,[load 0,.branch 0 2 3],
@@ -49,7 +49,7 @@ private def nested : IO Unit := do
   let plans := fun b => CFG.plans b [.i64,.i64] 1 cuts
   let some ps := plans bs | throw (IO.userError "nested and sequential headers")
   require "inner forwards exit-only slot across outer latch"
-    (ps.map Plan.header == [3,1,7] && ps.all fun p => p.fields == [(1,false)])
+    (ps.map Plan.header == [3,1,7] && ps.all fun p => p.fields == [(1,.num)])
   require "inner side entry" (plans (bs.set 1 [.branch 0 2 4])).isNone
   require "inner branch latch" (plans (bs.set 4 [.branch 1 3 5])).isNone
   require "missing inner cut" (CFG.plans bs [] 0 cuts.tail).isNone
@@ -66,7 +66,7 @@ private def nested : IO Unit := do
         t.eval (inputs d 0) == .returned (17%d))
 
 private def transfers : IO Unit := do
-  let fields : Fields := [(0,false),(1,true),(2,false)]
+  let fields : Fields := [(0,.num),(1,.bit),(2,.num)]
   let plan := Plan.mk 0 1 2 [] fields
   let enter : List Instr := [.const 0 .u8 3,.const 1 .bool 1,.const 2 .u8 7,
     .copy (.slot 0) (.reg 0) false,.copy (.slot 1) (.reg 1) false,
@@ -82,7 +82,7 @@ private def transfers : IO Unit := do
     b.run x 1 == .fault && b.run x 2 == .returned 3 &&
     runSteps p .contract 0 32 (start p x) == some (.normal 3))
   for bad in [{plan with preheader := 1}, {plan with latch := 0}, {plan with captures := [0]},
-              {plan with fields := [(0,false),(1,false),(2,false)]},
+              {plan with fields := [(0,.num),(1,.num),(2,.num)]},
               {plan with fields := fields.dropLast}] do
     require "mismatched transfer" (Loop.recover {p with plans := [bad]} .contract).isNone
   let change := fun i ops => Loop.recover {p with blocks := p.blocks.set i ops} .contract
@@ -96,7 +96,7 @@ private def countdown (dir : System.FilePath) : IO Unit := do
   let f ← frameStart bytes 23
   let p ← machine bytes
   let (m,_) ← contract dir "countdown"
-  require "countdown cut" (p.loop == some ⟨1,2,4,[],[(1,false)]⟩ &&
+  require "countdown cut" (p.loop == some ⟨1,2,4,[],[(1,.num)]⟩ &&
     countdownContract.validate bytes m && (reconstruct p .contract).isNone)
   let some b := Loop.recover p .contract | throw (IO.userError "countdown reconstruction")
   for i in [:256] do
@@ -121,7 +121,7 @@ private def countdown (dir : System.FilePath) : IO Unit := do
 private def repeated (bytes : List Nat) (g : Graph) : IO Unit := do
   let f ← frameStart bytes 17
   let p ← machine bytes
-  require "repeated reconstruction" (p.loop == some ⟨0,1,3,[0],[(1,false),(2,false)]⟩ &&
+  require "repeated reconstruction" (p.loop == some ⟨0,1,3,[0],[(1,.num),(2,.num)]⟩ &&
     Computation.recover p .frozen == some (repeatedRun false) && repeatedClaim.validate bytes g)
   malformed bytes f [("preheader bypass",305,3),("branch to header",353,1),
     ("self latch",493,3),("bad latch destination",493,6),("dead exit",354,3),

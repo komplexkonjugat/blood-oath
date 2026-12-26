@@ -64,8 +64,15 @@ priv fn operation(mut g: Tree, t: Trace, ws: Widths, ids: Vec<u32>, op: compiler
 
 priv fn guard_term(mut g: Tree, t: Trace, ws: Widths, ids: Vec<u32>, i: u64, leaf: Option<u32>) -> u32 fails { Problem } {
     let v = t.values[i]
-    if v.expr is .Indexed { input, index, bounds } {
-        let n = g.view_length(ids[input])
+    if v.expr is .Indexed { .. } | .Byte { .. } {
+        let (index,bounds,n) = match v.expr {
+            .Indexed { input, index, bounds } => (index,bounds,g.view_length(ids[input]))
+            .Byte { array, index, bounds, .. } => {
+                let size = t.values[array].bytes ?? fail Problem { why: "missing array length" }
+                (index,bounds,g.num(size))
+            }
+            _ => fail Problem { why: "expected indexed operation" }
+        }
         let valid = g.call("lt",[ids[index],n])
         if bounds is .IndexMax { max } {
             let k = g.num(max)
@@ -149,6 +156,18 @@ fn execution(mut g: Tree, t: Trace, ws: Widths, xs: Vec<u32>, depth: u64 = 0, fr
             .Bound(result) => rec.bound(mut g,result)
             .Tuple { first, second } => g.tuple(ids[first],ids[second])
             .Carried { step, index } => steps[step].fields[index]
+            .Filled(value) => {
+                let nat = g.prim(.Nat)
+                g.bind_all([nat],ids[value],false)
+            }
+            .Byte { array, index, write, .. } => if write is .Some(v) {
+                let nat = g.prim(.Nat)
+                let j = g.innermost()
+                let equal = g.call("same",[j,ids[index]])
+                let old = g.app(ids[array],j)
+                let value = g.call("Choose",[nat,equal,ids[v],old])
+                g.bind_all([nat],value,false)
+            } else { g.app(ids[array],ids[index]) }
             // scan_step binds xs, i and the continuation at levels 0,1,2.
             .Cursor => g.var(1)
             .Read(index) => { let array = g.var(0); g.app(array,ids[index]) }

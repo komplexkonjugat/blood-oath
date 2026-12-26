@@ -24,6 +24,9 @@ fn Tree.node(mut g: Tree, n: oath.core.Node) -> u32 {
 }
 
 fn Tree.var(mut g: Tree, level: u64) -> u32 { g.node(.Var(level.to_u32())) }
+// An array update can itself occur under a later update. Its lookup
+// argument always names its own innermost binder, at any use depth.
+fn Tree.innermost(mut g: Tree) -> u32 { g.node(.Var(std.u32.MAX)) }
 fn Tree.prim(mut g: Tree, c: oath.core.Primitive) -> u32 { g.node(.Const(c)) }
 fn Tree.app(mut g: Tree, f: u32, x: u32) -> u32 { g.node(.App { callee: f, argument: x }) }
 
@@ -90,6 +93,7 @@ priv fn Table.put(mut out: Table, g: Tree, id: u32, depth: u32, height: u64) -> 
     if out.seen.get_cloned((id,depth)) is .Some(old) { return old }
     let n = g.nodes[id.to_u64()]
     let node = match n {
+        .Var(std.u32.MAX) if depth != 0 => oath.core.Node.Var(0)
         .Var(i) => {
             if i >= depth { fail Problem { why: "unbound generated variable" } }
             oath.core.Node.Var(depth - 1 - i)

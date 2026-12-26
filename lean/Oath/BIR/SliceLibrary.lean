@@ -74,30 +74,6 @@ theorem quote_closed (xs : List Nat) : Closed (quoteList xs) := by
   intro σ
   induction xs <;> simp only [quoteList,link,nil,N,sub,sub_numeral, *]
 
--- This follows the Blood encoder's cutoff and bit order exactly. Stop
--- once the quotient is zero, even when the initial fuel is a large Nat.
-def bits : Nat → Nat → List Bool
-  | 0, _ => []
-  | k+1, n => if n = 0 then [] else (n%2 == 1) :: bits k (n/2)
-
-theorem bits_value (h : n ≤ k) : magnitude (bits k n) = n := by
-  induction k generalizing n with
-  | zero => exact (Nat.eq_zero_of_le_zero h).symm
-  | succ k ih =>
-    rw [bits]
-    split
-    · subst n; rfl
-    · simp only [magnitude,ih (show n/2 ≤ k by omega),Bool.toNat]
-      cases v : (n%2 == 1) <;> simp at v ⊢ <;> omega
-
-def compact (n : Nat) := if n ≤ 64 then numeral n else digits (bits n n)
-
-theorem sub_compact (n : Nat) : sub σ (compact n) = compact n := by
-  have h (bs) : sub σ (digits bs) = digits bs := by
-    induction bs <;> simp only [digits,sub,Z, *]
-  unfold compact
-  split <;> first | apply h | apply sub_numeral
-
 def compactList : List Nat → Term
   | [] => nil
   | n::xs => link (compact n) (compactList xs)
@@ -108,13 +84,9 @@ namespace Pins
 variable {D : Defs} (l : Pins D)
 include l
 
-theorem supported : (Encoding.compact 0).supported D := ⟨by nofun,l.words.mul⟩
+theorem supported : (Encoding.compact 0).supported D := l.words.compact_supported 0
 
-theorem number (n : Nat) : Denotes D (compact n) n := by
-  unfold compact
-  split
-  · exact .refl _
-  · simpa only [bits_value (Nat.le_refl n)] using l.words.digit_denotes (bits n n)
+theorem number (n : Nat) : Denotes D (compact n) n := l.supported.number n
 
 theorem sequence (xs : List Nat) : Conv D (compactList xs) (quoteList xs) := by
   induction xs with

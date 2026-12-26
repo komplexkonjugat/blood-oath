@@ -17,7 +17,7 @@ inductive Computation where
 namespace Computation
 
 def recover (p : Program) (mode : Mode) : Option Computation :=
-  if p.plans.length > 1 then (Structured.recover p mode).map structured
+  if p.plans.length > 1 ∨ p.owned then (Structured.recover p mode).map structured
   else if p.loop.isSome then (Loop.recover p mode).map loop
   else if p.recursive.isSome then (Calls.recover p mode).map calls
   else (reconstruct p mode).map scalar

@@ -20,10 +20,12 @@ private def before : Instr → List Nat → List Nat
   | .copy (.slot i) _ _, live => live.erase i
   | .copy _ (.slot i) _, live => live.insert i
   | .access (.length _ i), live | .access (.index _ i ..), live => live.insert i
+  | .memory (.load _ i ..), live | .memory (.store i ..), live => live.insert i
   | _, live => live
 
 private def writes : Instr → Option Nat
   | .copy (.slot i) _ _ | .copy _ (.slot i) true => some i
+  | .memory (.store i ..) => some i
   | _ => none
 
 -- A block can be discharged only after all of its remaining successors.
@@ -61,7 +63,7 @@ def validate (blocks : List (List Instr)) (slots : List Ty) (args : Nat)
   let changed := blocks.flatten.filterMap writes
   let needed := slots.zipIdx.filter fun (_,i) => i ∈ head.live
   let (fixed,cells) := needed.partition fun (_,i) => i < args && i ∉ changed
-  return some ⟨pre,header,latch,fixed.map Prod.snd,cells.map fun (t,i) => (i,t == .bool)⟩
+  return some ⟨pre,header,latch,fixed.map Prod.snd,cells.map fun (t,i) => (i,t.field)⟩
 
 -- For multiple cuts, compute closure on the original graph. A read
 -- can be exposed across an inner latch and a later enclosing visit.
@@ -104,6 +106,6 @@ def plans (bs : List (List Instr)) (slots : List Ty) (args : Nat)
     let reads ← live[header]?
     let needed := slots.zipIdx.filter fun (_,i) => i ∈ reads
     let (fixed,cells) := needed.partition fun (_,i) => i < args && i ∉ changed
-    return ⟨pre,header,latch,fixed.map Prod.snd,cells.map fun (t,i) => (i,t == .bool)⟩
+    return ⟨pre,header,latch,fixed.map Prod.snd,cells.map fun (t,i) => (i,t.field)⟩
 
 end Oath.BIR.CFG

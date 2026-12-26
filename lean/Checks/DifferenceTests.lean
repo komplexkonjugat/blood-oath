@@ -15,7 +15,7 @@ def tests (r : Runner) (dir : System.FilePath) : IO Unit := do
   let bug := request true
   require "first_diff: both captures, one counter, no leaf"
     (claim.validate good bytes g && l.image.leaves.isEmpty &&
-      l.image.main.loop == some ⟨0,1,10,[0,1],[(2,false)]⟩ &&
+      l.image.main.loop == some ⟨0,1,10,[0,1],[(2,.num)]⟩ &&
       g.map (·.spec.length) == [202,17,175,5,14,2] && (g.map Graph.nodes).sum == 37096)
   let failAt := Failure.mismatch 1 2
   let (broken,point) ← Counter.check r dir "first_diff_bug" pin claim bug failAt none (some 934870)

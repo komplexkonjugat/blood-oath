@@ -10,10 +10,12 @@ inductive Atom where
   | num (a : Expr)
   | bit (b : Test)
   | pair (a b : Expr)
+  | bytes (n : Nat) (a : ByteExpr)
 
 def ofCell : Cell → Atom
   | .num a => .num a
   | .bit b => .bit b
+  | .bytes n a => .bytes n a
 
 -- Each continuation gains two input indices for the result, with
 -- index 1 unused for a scalar call. Move the entire saved environment,
@@ -23,6 +25,7 @@ def extend (a b : α) (x : Nat → α) : Nat → α
   | 1 => b
   | i+2 => x i
 
+mutual
 def liftExpr : Expr → Expr
   | .input i => .input (i+2)
   | .field i => .field i
@@ -33,6 +36,25 @@ def liftExpr : Expr → Expr
   | .div a d => .div (liftExpr a) d
   | .rem a d => .rem (liftExpr a) (liftExpr d)
   | .half a => .half (liftExpr a)
+  | .get a i => .get (liftBytes a) (liftExpr i)
+
+def liftBytes : ByteExpr → ByteExpr
+  | .buffer i => .buffer i
+  | .fill v => .fill (liftExpr v)
+  | .put a i v => .put (liftBytes a) (liftExpr i) (liftExpr v)
+end
+
+theorem lift_expr (e : Expr) :
+    (liftExpr e).atState (extend a b x) w = e.atState x w := by
+  induction e using Expr.rec
+    (motive_2 := fun t => (liftBytes t).atState (extend a b x) w = t.atState x w)
+    <;> simp only [liftExpr,liftBytes,Expr.atState,ByteExpr.atState, *] <;> rfl
+
+theorem lift_bytes (t : ByteExpr) :
+    (liftBytes t).atState (extend a b x) w = t.atState x w := by
+  induction t using ByteExpr.rec
+    (motive_1 := fun e => (liftExpr e).atState (extend a b x) w = e.atState x w)
+    <;> first | apply lift_expr | simp only [liftBytes,ByteExpr.atState, *]
 
 def liftTest : Test → Test
   | .lit b => .lit b
@@ -48,6 +70,7 @@ def liftAtom : Atom → Atom
   | .num a => .num (liftExpr a)
   | .bit b => .bit (liftTest b)
   | .pair a b => .pair (liftExpr a) (liftExpr b)
+  | .bytes n a => .bytes n (liftBytes a)
 
 def mapFrame (g : α → β) (f : Frame α) : Frame β :=
   ⟨f.block,f.pc,fun j => (f.get j).map g⟩
@@ -109,7 +132,7 @@ structure Region where
 def finish (pair : Bool) : Atom → Option Path
   | .num a => if pair then none else some (.yield a (.lit 0))
   | .pair a b => if pair then some (.yield a b) else none
-  | .bit _ => none
+  | .bit _ | .bytes .. => none
 
 -- Besides the per-path step limit, charge both arms to a common leaf
 -- budget. Many inlined calls cannot produce an exponential path tree.
@@ -117,7 +140,7 @@ def walk (p : Program) (mode : Mode) (r : Region) : Nat → Nat → Stack Atom �
   | 0, _, _ => none
   | fuel+1, leaves, s => do
     match ← s.frame.fetch p s.id with
-    | .access _ => none
+    | .access _ | .memory _ => none
     | .const d t v =>
       walk p mode r fuel leaves (s.write (.reg d) (ofCell (← constant t v)))
     | .copy d src take =>

@@ -18,7 +18,8 @@ priv fn loop_terms(mut g: Tree, s: Loop, depth: u64, outer: u64) -> LoopTerms {
     let out = LoopTerms { fuel: g.var(depth), state: nat, more: g.var(level+2) }
     for j in 0..s.cells.len() {
         let v = s.cells[s.cells.len()-1-j]
-        let ty = if v.width == 1 { g.prim(.Bool) } else { nat }
+        let ty = if v.bytes is .Some { g.bind_all([nat],nat,true) }
+            else if v.width == 1 { g.prim(.Bool) } else { nat }
         if j == 0 { out.state = ty; continue }
         let family = g.bind_all([ty],out.state,false)
         out.pairs.push((ty,family))
@@ -58,7 +59,7 @@ fn Loop.comments(s: Loop) -> str {
     for (id,input) in s.captures { text = "${text}// slot $id captures input $input\n" }
     for i in 0..s.slots.len() {
         let v = s.cells[i]
-        let ty = if v.signed { "i64" } else if v.width == 1 { "bool" }
+        let ty = if v.bytes is .Some(n) { "[u8; $n]" } else if v.signed { "i64" } else if v.width == 1 { "bool" }
             else if v.width == 0 { "()" } else { "u${v.width}" }
         text = "${text}// state[$i] = slot ${s.slots[i]} ($ty)\n"
     }

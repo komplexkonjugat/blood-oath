@@ -102,7 +102,7 @@ def squareRun (guarded : Bool) : Computation :=
 def repeatedRun (stale : Bool) : Computation :=
   let i := Expr.add (.field 1) (.lit 1)
   let a := Expr.add (.field 2) (.lit 2)
-  .loop ⟨[(1,false),(2,false)],.resume [(1,.num (.lit 0)),(2,.num (.lit 0))],
+  .loop ⟨[(1,.num),(2,.num)],.resume [(1,.num (.lit 0)),(2,.num (.lit 0))],
     .branch (.lt (.field 1) (.input 0))
       (.guard (.fits .i64 i) (.guard (.fits .i64 a)
         (.resume [(1,.num i),(2,.num (if stale then .field 2 else a))])))
