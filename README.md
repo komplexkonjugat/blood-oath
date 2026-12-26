@@ -4,7 +4,7 @@
 
 **Every promise has a proof… written in Blood.**
 
-[Why Oath](#why-oath) · [Worked example](#a-worked-example) · [Binary search](#reuse-the-proof-in-binary-search) · [Algorithm substitution](#check-an-algorithm-substitution) · [Get started](#get-started) · [Trust boundary](#guarantees-and-trust-boundary) · [Report](docs/PROGRESS.md)
+[Website](https://blood-oath.bloodpkgs.org) · [Why Oath](#why-oath) · [Worked example](#a-worked-example) · [Binary search](#reuse-the-proof-in-binary-search) · [Algorithm substitution](#check-an-algorithm-substitution) · [Get started](#get-started) · [Trust boundary](#guarantees-and-trust-boundary) · [Report](docs/PROGRESS.md)
 
 </div>
 
@@ -16,12 +16,11 @@
 Blood Oath checks whether a [Blood](https://github.com/anomalyco/blood) function terminates, avoids traps, and returns the promised result **on every permitted input**. Give it a `requires`/`ensures` contract, freeze an [independent specification](docs/FROZEN.md), or prove that two implementations agree. When it finds a violation, you get a counterexample you can replay.
 
 - **704-line Blood proof kernel.** [Seven files](kernel/core/), **zero package dependencies, zero capabilities, zero user axioms**. Every `PROVED` verdict checks the proof from scratch, even on a `--budget 0` cache hit.
-- **Shorter proofs to write.** The [two-slice comparison](examples/slices/first_diff_short.proof) takes 12 lines of attachment instead of 38. Both forms produce [identical certificates](docs/BENCHMARKS.md#attachment-size-and-cost). Use `--costs` to see which declarations consume the most fuel.
-- **Portable certificates in milliseconds.** The [binary search proof](#reuse-the-proof-in-binary-search) replays in **7.86 ms** in Blood and **54.19 ms** in standalone Lean on the [same bytes](#measured-proof--replay-costs). Running Blood Oath requires no solver or Lean installation.
-- **Verified substitution (`equiv`).** Replace a million-iteration loop with one addition, or [swap the midpoint inside a search loop](docs/SLICES.md#substitute-a-helper). Each substitution certificate proves equal results across the entire domain. For search, that includes unsorted slices of up to **2³²−1 elements**.
-- **Independent Lean 4 + `nanoda` checks.** [Lean proves](lean/README.md#certification-coverage) checker soundness and connects validated proofs to BIR execution. `nanoda` rechecks **201 theorem roots / 7,226 declarations** by default. Compiled Lean independently validates **17 BIR files**.
+- **Millisecond certificates — 6.9× faster than standalone Lean on the same bytes.** The [binary search proof](#reuse-the-proof-in-binary-search) replays in **7.86 ms** in Blood vs. **54.19 ms** in compiled Lean ([full table](#measured-proof--replay-costs)). Running Blood Oath requires no solver or Lean installation.
+- **Verified substitution (`equiv`) & 71% shorter proofs.** Replace a million-iteration loop with one addition, or [swap the midpoint inside binary search](docs/SLICES.md#substitute-a-helper) across unsorted slices up to **2³²−1 elements**. Expected-type `attach` cuts three slice attachments from **119 to 35 lines** with [byte-identical certificates](docs/BENCHMARKS.md#attachment-size-and-cost), paired with `--costs` fuel attribution and structured diagnostics.
+- **Independent Lean 4 + `nanoda` soundness.** [Lean proves](lean/README.md#certification-coverage) checker soundness, DAG relocation, and BIR operational adequacy — rechecked by `nanoda` across **201 theorem roots / 7,226 declarations**, alongside compiled Lean validation of **17 BIR files**.
 
-The idea: a human reviews the promise once. A coding agent can rewrite the implementation and its proof as often as it likes. The promise stays fixed.
+Review the promise once. Let a human or coding agent rewrite the code and replace every proof as often as it likes — the promise stays fixed.
 
 | Directory | Contents |
 |---|---|
@@ -265,9 +264,9 @@ For the [additional per-artifact proofs](lean/README.md#real-proofs-by-lean-kern
 
 ## What's next
 
-1. **Mutable arrays and nested loops (`0.4.x`).** Prove which elements a write leaves unchanged and use that to verify a prime sieve.
-2. **Bitwise operations (`0.5.0`).** Pack the sieve into a bitset and prove it agrees with trial division.
-3. **More library code.** Tackle scalar [UTF-8 validation](#why-oath) and connect a Blood index to [`math/index.proof`](math/index.proof).
-4. **Beyond BIR (`0.6.0+`).** Eliminate redundant checks using proofs and carry guarantees into WebAssembly or native code.
+1. **Mutable arrays, nested loops & prime sieve (`0.4.2`).** Owned fixed `[u8; N]` arrays, pointwise framing (no `funext`), variable remainder, and verified trial division + byte sieve.
+2. **Bitwise ops & packed bitset sieve (`0.5.0`).** Pack the sieve into an odd-only bitset and prove it agrees with trial division across `0..10,000,000`.
+3. **Proof-directed check elimination (`0.6.0`).** Turn checked proofs into independently validated `Checked → Proved/NoWrap/NonZero` BIR rewrites with `--explain-opt` agent feedback.
+4. **Everyday sequential Blood (`0.7.0`–`0.10.0`).** ADTs, typed `fails` + scalar [UTF-8 validation](#why-oath), full signed arithmetic, exclusive `mut` borrows, collection contracts, Blood `index` (`math/index.proof`), and first-order `needs`/`provide` effect traces.
 
 [Open an issue](https://github.com/komplexkonjugat/blood-oath/issues/new) with a small Blood function, its intended behavior, and a broken version to suggest a verification target. Blood Oath is unaffiliated with Anomaly and uses the [MIT License](LICENSE).
