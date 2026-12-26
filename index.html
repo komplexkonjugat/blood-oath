@@ -50,7 +50,7 @@
     <nav class="links" aria-label="Primary">
       <a href="#why">why</a>
       <a href="#midpoint">midpoint</a>
-      <a href="#equiv">slices &amp; equiv</a>
+      <a href="#equiv">equiv</a>
       <a href="#replay">replay</a>
       <a href="#install">install</a>
       <a href="#trust">trust</a>
@@ -172,27 +172,30 @@
     <section id="equiv">
       <div>
         <span class="sec-num">03</span>
-        <h2>slices &amp; substitution</h2>
-        <p>reuse proved callees inside read-only slices, and swap implementations under one pinned Claim.</p>
+        <h2>verified substitution</h2>
+        <p>unmodified stock Blood functions. one consumer-approved Claim digest.</p>
       </div>
       <div>
-        <p>reuse the <code>midpoint_u32.ocp</code> certificate directly inside Blood <code>binary_search</code> — proving termination, bounds safety on every slice of length <code>0..2<sup>32</sup>&minus;1</code>, exact lower/upper lookup on sorted slices, and caller-level midpoint substitution (while rejecting narrower <code>adjacent</code>-only helpers):</p>
-        <pre class="box"><code>s=examples/slices
-lower=5d5303db771ba803f3838d6caf732a8b542292f74e4b81808c5a531a2ca32d8a
+        <p>freeze the domain and mathematical specification once and pin its Claim digest. a human or coding agent can then rewrite the code and replace every proof without gaining authority to narrow the domain or weaken the specification:</p>
+        <pre class="box"><code>f=examples/frozen
+blood-oath claim "$f/repeated.oath" --json
+approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
 
-blood-oath prove examples example.binary_search --frozen "$s/lower.oath" \
-  --expect-claim "$lower" --proof "$s/lower.proof" --callee-proof build/midpoint_u32.ocp \
-  --budget 0 --emit-bir --out build/lower.ogp
+blood-oath equiv "$f/repeated.blood" demo.repeated "$f/double.blood" demo.double \
+  --frozen "$f/repeated.oath" --right-frozen "$f/double.oath" --expect-claim "$approved" \
+  --left-proof "$f/repeated.proof" --right-proof "$f/double.proof" --out build/equiv.ogp
 
-blood-oath replay examples example.binary_search build/lower.ogp \
-  --frozen "$s/lower.oath" --expect-claim "$lower"</code></pre>
+blood-oath equiv "$f/repeated.blood" demo.repeated "$f/double.blood" demo.double \
+  --frozen "$f/repeated.oath" --right-frozen "$f/double.oath" --expect-claim "$approved" \
+  --replay build/equiv.ogp</code></pre>
 
-        <p>for unmodified stock Blood functions without inline contracts, freeze the specification once and prove two implementations equivalent via <code>equiv</code> (e.g., <code>repeated</code> loop vs. <code>double</code> O(1) addition across all <b>1,000,001 inputs</b>, or swapping midpoint helpers inside <code>binary_search</code> across unsorted slices). a faulty <code>first_diff</code> comparison or wrong scalar answer returns <mark>refuted</mark> with checked expected vs. observed values.</p>
+        <p>replay relinks both stock Blood functions (<code>repeated</code> loop vs. <code>double</code> O(1) addition), checks all 8 modules in the combined <code>.ogs</code>/<code>.ogp</code> graph, and confirms concrete admissions on both sides — proving identical normal returns across all <b>1,000,001 inputs</b> (<code>0 &le; x &le; 1,000,000</code>). a faulty <code>x + 1</code> variant returns <mark>refuted</mark> at <code>5</code>: <b>expected 10, observed 6</b>.</p>
 
         <ul class="spec">
-          <li><b>read-only slices &amp; bounds:</b> genuine <code>[u32]</code> and <code>[u32; N]</code> entries via <code>EntryAbi.Library</code> without growing the 49-line patch, checking <code>Checked</code>/<code>Proved</code>/<code>IndexMax</code> bounds and multi-slice loops (<code>first_diff</code>).</li>
+          <li><b>read-only slices &amp; verified <code>binary_search</code>:</b> verify functions over <code>[u32]</code> slices (including Blood <code>binary_search</code> reusing the proved <code>midpoint_u32</code> certificate, bounds safety across all lengths <code>0..2<sup>32</sup>&minus;1</code>, and swapping helpers inside a caller).</li>
           <li><b>attach your own proof:</b> run <code>--dump-obligations</code>, fill the <code>.proof</code> holes, pass <code>--proof</code>. proving a new in-fragment function requires <b>zero verifier edits</b>.</li>
-          <li><b>loops, recursion &amp; modular DAGs:</b> structured scalar <code>while</code> loops, direct recursion with 2-scalar tuple returns (<code>bisect</code> &harr; <code>split</code>), and independently numbered <code>OGS1</code>/<code>OGP1</code> graphs (<code>lower_swap</code> checks <b>44,159 nodes</b> under the unchanged 32,768-node per-module cap).</li>
+          <li><b>loops &amp; recursion:</b> structured scalar <code>while</code> loops with producer-private invariants, bounded Boolean array scans, and directly recursive functions with 2-scalar tuple returns (<code>bisect</code> &harr; <code>split</code>).</li>
+          <li><b>modular DAGs:</b> independently numbered <code>OGS1</code>/<code>OGP1</code> graphs share checked libraries — <code>lower_swap</code> checks <b>44,159 nodes</b> under the unchanged 32,768-node per-module cap.</li>
         </ul>
       </div>
     </section>
