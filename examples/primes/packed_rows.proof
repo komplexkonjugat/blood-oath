@@ -1,0 +1,79 @@
+import packed_bits
+import crossing
+
+// For odd t in range, the addressed bit records exactly the smaller
+// factors in earlier rows. No invariant is needed on unused bits.
+def Flag(b: Bool, P: Type) -> Type { And(Holds(b) -> P,P -> Holds(b)) }
+theorem change_flag(b: Bool, P: Type, Q: Type, h: Flag(b,P), f: P -> Q, g: Q -> P) -> Flag(b,Q) {
+    pair(fn(v) => f(fst(h)(v)),fn(v) => snd(h)(g(v)))
+}
+def Packed(n: Nat, p: Nat, a: Bytes) -> Type {
+    forall(t: Nat) -> Le(t,n) -> Odd(t) -> Flag(seen(a,t),Covered(p,t))
+}
+theorem skip_even(n: Nat, p: Nat, a: Bytes, e: Even(p), h: Packed(n,p,a)) -> Packed(n,p+1,a) {
+    fn(t,go,o) => change_flag(seen(a,t),Covered(p,t),Covered(p+1,t),h(t,go,o),
+        include_old(p,t),remove_row(p,t,fn(f) => void(Covered(p,t),no_even_factor(t,p,o,e,f))))
+}
+theorem empty_packed(n: Nat) -> Packed(n,3,blank) {
+    let init: Packed(n,2,blank) = fn(t,_,_) =>
+        pair(fn(v) => void(Covered(2,t),clash(seen(blank,t),v,zero_bit(pos(t)))),fn(f) =>
+            void(Holds(seen(blank,t)),impossible(fst(f),2,fst(snd(f)),fst(snd(snd(f))))));
+    skip_even(n,2,blank,pair(1,refl),init)
+}
+theorem clear_prime(n: Nat, p: Nat, a: Bytes, lo: Le(2,p), go: Le(p,n),
+                    o: Odd(p), h: Packed(n,p,a), yes: Holds(clear(a,p))) -> Prime(p) {
+    let below = rewrite(mul_one(p),fn(x) => Lt(x,p*p),times_strict(p,1,p,weaken(1,p,lo),lo));
+    pair(lo,fn(f) =>
+        let earlier: Covered(p,p) = pair(fst(f),pair(factor_passed(p,p,fst(f),snd(f),below),snd(f)));
+        let v = snd(h(p,go,o))(earlier);
+        clash(clear(a,p),yes,trans(clear_test(a,p),neg_false(seen(a,p),v))))
+}
+theorem struck(n: Nat, p: Nat, a: Bytes, go: Le(p,n), o: Odd(p), h: Packed(n,p,a),
+               no: Fails(clear(a,p))) -> Covered(p,p) {
+    cases seen(a,p) {
+        True(v) => fst(h(p,go,o))(v)
+        False(f) => void(Covered(p,p),clash(clear(a,p),trans(clear_test(a,p),neg_true(seen(a,p),f)),no))
+    }
+}
+theorem skip_struck(n: Nat, p: Nat, a: Bytes, h: Packed(n,p,a), f: Covered(p,p)) -> Packed(n,p+1,a) {
+    fn(t,go,o) => change_flag(seen(a,t),Covered(p,t),Covered(p+1,t),h(t,go,o),include_old(p,t),
+        remove_row(p,t,fn(row) => pair(fst(f),pair(fst(snd(f)),skip_composite(t,p,fst(f),snd(snd(f)),row)))))
+}
+
+def Striking(n: Nat, p: Nat, j: Nat, a: Bytes) -> Type {
+    forall(t: Nat) -> Le(t,n) -> Odd(t) -> Flag(seen(a,t),Crossed(p,j,t))
+}
+theorem first_strike(n: Nat, p: Nat, a: Bytes, h: Packed(n,p,a)) -> Striking(n,p,p*p,a) {
+    fn(t,go,o) => change_flag(seen(a,t),Covered(p,t),Crossed(p,p*p,t),h(t,go,o),
+        fn(f) => pair(include_old(p,t,f),fn(_) => f),at_square(p,t))
+}
+theorem last_strike(n: Nat, p: Nat, j: Nat, a: Bytes, stop: Lt(n,j), h: Striking(n,p,j,a))
+    -> Packed(n,p+1,a) {
+    fn(t,go,o) => change_flag(seen(a,t),Crossed(p,j,t),Covered(p+1,t),h(t,go,o),fn(f) => fst(f),
+        fn(f) => pair(f,fn(ge) => void(Covered(p,t),impossible(n,j,stop,le_trans(j,t,n,ge,go)))))
+}
+theorem two_steps(j: Nat, p: Nat) -> j+2*p == (j+p)+p {
+    trans(cong(add(j),doubled(p)),symm(add_assoc(j,p,p)))
+}
+theorem next_multiple(j: Nat, p: Nat, at: Divisor(j,p)) -> Divisor(j+2*p,p) {
+    rw(two_steps(j,p),row_stride(p,j+p,row_stride(p,j,at)))
+}
+theorem passed(j: Nat, p: Nat, t: Nat, f: Crossed(p,j,t)) -> Crossed(p,j+p,t) {
+    pair(fst(f),fn(ge) => snd(f)(le_trans(j,j+p,t,le_add(j,p),ge)))
+}
+
+// The intermediate multiple j+p is even and therefore cannot be t.
+// Undoing both single steps only needs t != j and this parity fact.
+theorem write_bit(n: Nat, p: Nat, j: Nat, a: Bytes, at: Divisor(j,p), op: Odd(p), oj: Odd(j),
+                  h: Striking(n,p,j,a)) -> Striking(n,p,j+2*p,paint(a,j)) {
+    rw(two_steps(j,p),fn(t,go,ot) => cases same(t,j) {
+        True(eq) =>
+            let here = passed(j+p,p,j,crossed_here(p,j,at));
+            rw(same_eq(t,j,eq),pair(fn(_) => here,fn(_) => paint_here(a,j)))
+        False(e) =>
+            let diff = distinct_parity(t,j+p,ot,even_between(j,p,oj,op));
+            rw(paint_other(a,j,t,oj,ot,e),change_flag(seen(a,t),Crossed(p,j,t),Crossed(p,(j+p)+p,t),
+                h(t,go,ot),fn(f) => passed(j+p,p,t,passed(j,p,t,f)),fn(f) =>
+                    crossed_before(p,j,t,at,e,crossed_before(p,j+p,t,row_stride(p,j,at),diff,f))))
+    })
+}

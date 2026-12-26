@@ -1,0 +1,48 @@
+import odds
+import bounds
+
+def addr(t: Nat) -> Nat { quotient(t,16) }
+def pos(t: Nat) -> Nat { narrow(8,remainder(right_size(t),8)) }
+theorem position(t: Nat) -> pos(t) == remainder(right_size(t),8) {
+    let x = right_size(t);
+    let r = remainder(x,8);
+    narrow_small(8,r,le_trans(Succ(r),8,pow2(8),remainder_lt(x,8,refl),weaken(8,pow2(8),num_bound(8,8))))
+}
+theorem pos_ok(t: Nat) -> Lt(pos(t),8) {
+    rw(position(t),remainder_lt(right_size(t),8,refl))
+}
+theorem odd_half(t: Nat, h: Odd(t)) -> bit1(right_size(t)) == t {
+    let x = fst(h);
+    let a = trans(symm(add_assoc(x,x,1)),add_one(x+x),snd(h));
+    let e = trans(symm(add_zero(x)),half_shift(x,1),cong(right_size,a));
+    trans(cong(bit1,symm(e)),snd(h))
+}
+
+// Reconstruct the odd number from its byte address and bit position.
+theorem location(t: Nat, h: Odd(t)) -> 16*addr(t)+bit1(pos(t)) == t {
+    let x = right_size(t);
+    let b = quotient(x,8);
+    let r = pos(t);
+    let half = trans(cong(add(8*b),position(t)),divmod_eq(x,8,refl));
+    let whole = trans(cong(fn(z: Nat) => z+bit1(r),product0(8,b,8*b,refl)),
+        sum01(8*b,r,x,half),odd_half(t,h));
+    let q: addr(t) == b = fst(divmod_unique(t,16,b,bit1(r),refl,whole,lt10(r,8,pos_ok(t))));
+    rw(q,whole)
+}
+theorem same_location(t: Nat, j: Nat, a: Odd(t), b: Odd(j), byte: addr(t) == addr(j),
+                      bit_eq: pos(t) == pos(j)) -> t == j {
+    let e: 16*addr(t)+bit1(pos(t)) == 16*addr(j)+bit1(pos(j)) = rw(byte,bit_eq,refl);
+    trans(symm(location(t,a)),e,location(j,b))
+}
+theorem addr_ok(t: Nat, h: Odd(t), cap: Small(t)) -> Lt(addr(t),625000) {
+    let i = addr(t);
+    let lo = rewrite(location(t,h),Le(16*i),le_add(16*i,bit1(pos(t))));
+    cases lt(i,625000) {
+        True(ok) => ok
+        False(e) =>
+            let back = rewrite(num_mul(16,625000),fn(x) => Le(x,16*i),times_mono(16,625000,i,not_lt(i,625000,e)));
+            let eq = le_antisym(t,10000000,cap,le_trans(10000000,16*i,t,back,lo));
+            let boundary: Even(10000000) = pair(5000000,refl);
+            void(Lt(i,625000),clash(same(t,10000000),eq_same(t,10000000,eq),distinct_parity(t,10000000,h,boundary)))
+    }
+}

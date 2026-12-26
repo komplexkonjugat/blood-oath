@@ -1,0 +1,7 @@
+import spec
+import loops
+import odd_loop
+
+attach entry := rw(same_refl(625000),band_fold(8),bor_fold(8),packed_total)
+attach live := rw(same_refl(625000),band_fold(8),bor_fold(8),
+    loop_live(D(6),Answer(6),packed_run(6),packed_total(6),num_le(6,10000000)))

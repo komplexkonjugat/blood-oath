@@ -25,7 +25,7 @@ const LIBRARY: [str; 35] = [
 ]
 const LINKED: [str; 3] = ["midpoint", "midpoint_u32", "first"]
 const GRAPHS: [str; 10] = ["unsigned", "mergesort", "index", "examples", "combined", "compute", "transfer", "views", "primes", "words"]
-const PRIME_CASES: [str; 3] = ["trial","sieve","stride"]
+const PRIME_CASES: [str; 5] = ["trial","sieve","stride","packed","mask"]
 const PRIME_FULL: str = "50f2ff71d46ba4babba4d3de760abe4215d2a88dea2b18613197bac6ebc23430"
 const PRIME_MILLION: str = "78745bfe9442c28e1417a9d7f6e57cd5b08ee91e1b125de6bc498030ec08343b"
 const DOUBLE_CLAIM: str = "ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3"
@@ -194,11 +194,13 @@ priv fn proof_sums(root: str, names: [str], dag: bool = false) -> str needs { st
 priv fn linked_sums(root: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let contract = proof_sums(root,LINKED)?
     let attached = proof_sums(root,["remaining","countdown","recede"])?
-    let frozen = proof_sums(root,["double","repeated","equiv","bisect","split","bisect-split","trial","sieve"],true)?
+    let frozen = proof_sums(root,["double","repeated","equiv","bisect","split","bisect-split",
+                                   "trial","sieve","packed","trial-packed"],true)?
     let sums = "$contract$attached$frozen"
     let paths: Vec<str> = ["$name.bir" for name in ["remaining","double","midpoint_u32","countdown","repeated","recede","bisect","split"]]
     for name in PRIME_CASES { paths.push("$name.bir") }
     paths.push("stride.ocv")
+    paths.push("mask.ocv")
     for c in slice_cases() {
         if c.recipe is .Refute { paths.push("${c.name}.ocv") }
         else { sums = "$sums${proof_sums(root,[c.name.clone()],true)?}" }
@@ -243,15 +245,20 @@ fn frozen_report(root: str, name: str, replay: bool) -> str needs { std.sys.Fs, 
 }
 
 fn equiv_report(root: str, replay: bool, name: str = "equiv") -> str needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
-    let (a,b) = if name == "equiv" { ("repeated","double") } else { ("bisect","split") }
-    let args: Vec<str> = ["equiv","examples/frozen/$a.blood","demo.$a","examples/frozen/$b.blood","demo.$b",
-                          "--frozen","examples/frozen/$a.oath","--right-frozen","examples/frozen/$b.oath",
-                          "--expect-claim",DOUBLE_CLAIM,"--json"]
+    let (dir,a,b,pin) = match name {
+        "equiv" => ("examples/frozen","repeated","double",DOUBLE_CLAIM)
+        "bisect-split" => ("examples/frozen","bisect","split",DOUBLE_CLAIM)
+        "trial-packed" => ("examples/primes","trial","packed",PRIME_FULL)
+        _ => fail Error { message: "unknown comparison $name" }
+    }
+    let args: Vec<str> = ["equiv","$dir/$a.blood","demo.$a","$dir/$b.blood","demo.$b",
+                          "--frozen","$dir/$a.oath","--right-frozen","$dir/$b.oath",
+                          "--expect-claim",pin.clone(),"--json"]
     if replay { args.append_move(["--replay","proofs/$name.ogp"]) } else {
         args.append_move(["--left-proof","proofs/$a.ogp","--right-proof","proofs/$b.ogp",
                           "--out","proofs/$name.ogp","--budget","0"])
     }
-    checked(bundled_command(root,move args)?)?
+    graph_report(bundled_command(root,move args)?,name,pin,"OGS1/OGP1")?
 }
 
 fn slice_args(c: SliceCase, replay: bool) -> Vec<str> {
@@ -306,14 +313,19 @@ fn slice_report(root: str, c: SliceCase, replay: bool) -> str needs { std.sys.Fs
 
 fn prime_report(root: str, name: str, replay: bool) -> str needs { std.sys.Fs, std.sys.Process } fails { Error, std.sys.IoError } {
     let dir = "examples/primes"
-    let claim = if name == "trial" { PRIME_FULL } else { PRIME_MILLION }
-    let bad = name == "stride"
-    let file = if bad { "proofs/stride.ocv" } else { "proofs/$name.ogp" }
-    let args: Vec<str> = if replay { ["replay","$dir/$name.blood","demo.$name",file] } else {
-        let proof = if bad { "$dir/six.proof" } else { "$dir/$name.proof" }
-        ["prove","$dir/$name.blood","demo.$name","--proof",proof,"--budget","0","--out",file,"--emit-bir"]
+    let (claim,attachment,point) = match name {
+        "trial" | "packed" => (PRIME_FULL,name.clone(),"")
+        "mask" => (PRIME_FULL,"nine","9:4")
+        "sieve" => (PRIME_MILLION,name.clone(),"")
+        "stride" => (PRIME_MILLION,"six","6:3")
+        _ => fail Error { message: "unknown prime solver $name" }
     }
-    if bad && !replay { args.append_move(["--counterexample","6:3"]) }
+    let bad = point != ""
+    let file = if bad { "proofs/$name.ocv" } else { "proofs/$name.ogp" }
+    let args: Vec<str> = if replay { ["replay","$dir/$name.blood","demo.$name",file] } else {
+        ["prove","$dir/$name.blood","demo.$name","--proof","$dir/$attachment.proof","--budget","0","--out",file,"--emit-bir"]
+    }
+    if bad && !replay { args.append_move(["--counterexample",point]) }
     args.append_move(["--frozen","$dir/$name.oath","--expect-claim",claim.clone(),"--json"])
     graph_report(bundled_command(root,move args)?,name,claim,if bad { "OCV2" } else { "OGS1/OGP1" })?
 }
@@ -406,7 +418,10 @@ fn copy_prime_sources(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     for file in ["spec.proof","million.proof","trial.oath","sieve.oath","stride.oath",
                  "trial.blood","sieve.blood","stride.blood","trial.proof","sieve.proof","six.proof",
                  "primes.proof","bounds.proof","counting.proof","divisors.proof","candidates.proof",
-                 "marks.proof","crossing.proof","row.proof","scan.proof","outer.proof"] {
+                 "marks.proof","crossing.proof","row.proof","scan.proof","outer.proof",
+                 "packed.blood","packed.oath","mask.blood","mask.oath","small.proof","nine.proof",
+                 "words.proof","odds.proof","coordinates.proof","packed_bits.proof","packed_rows.proof",
+                 "odd_count.proof","strike.proof","odd_loop.proof","packed.proof"] {
         std.sys.Fs.write("$dir/$file",std.sys.Fs.read("examples/primes/$file")?)?
     }
 }
@@ -429,8 +444,10 @@ fn bundle(stage: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error
     package_math(root)?
     // Imports are siblings and Blood rejects symlinks inside a package.
     // Keep the example's regular copy identical to the pinned library.
-    if std.sys.Fs.read("$root/examples/primes/primes.proof")? != std.sys.Fs.read("$root/math/primes.proof")? {
-        fail Error { message: "examples/primes/primes.proof differs from math/primes.proof" }
+    for lib in ["primes","words"] {
+        if std.sys.Fs.read("$root/examples/primes/$lib.proof")? != std.sys.Fs.read("$root/math/$lib.proof")? {
+            fail Error { message: "examples/primes/$lib.proof differs from math/$lib.proof" }
+        }
     }
     let name = ""
     for t in LINKED {
@@ -458,6 +475,7 @@ fn bundle(stage: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error
     for name in PRIME_CASES {
         std.sys.Fs.write_atomic("$root/$name.json",prime_report(root,name,false)?)?
     }
+    std.sys.Fs.write_atomic("$root/trial-packed.json",equiv_report(root,false,"trial-packed")?)?
     // Linked subjects bind this exact compiler image and library. Keep their
     // checksums separate from the machine-independent mathematical pairs.
     let linked = linked_sums(root)?
@@ -479,13 +497,14 @@ fn bundle(stage: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Error
             fail Error { message: "the unpacked verifier disagrees with the ${c.name} report" }
         }
     }
-    for t in ["double","repeated","equiv","remaining","countdown","recede","bisect","split","bisect-split","trial","sieve","stride"] {
+    for t in ["double","repeated","equiv","remaining","countdown","recede","bisect","split","bisect-split",
+              "trial","sieve","stride","packed","mask","trial-packed"] {
         let report = std.sys.Fs.read_regular_bounded("$root/$t.json",65536)?
         let archived = std.sys.Fs.read_regular_bounded("$unpacked/$t.json",65536)?
         let again = match t {
             "double" | "repeated" | "bisect" | "split" => frozen_report(unpacked,t,true)?
-            "equiv" | "bisect-split" => equiv_report(unpacked,true,t)?
-            "trial" | "sieve" | "stride" => prime_report(unpacked,t,true)?
+            "equiv" | "bisect-split" | "trial-packed" => equiv_report(unpacked,true,t)?
+            "trial" | "sieve" | "stride" | "packed" | "mask" => prime_report(unpacked,t,true)?
             _ => contract_report(unpacked,t,true)?
         }
         if !std.bytes.eq(archived.view_of(),report.view_of()) || !std.bytes.eq(report.view_of(),again) {

@@ -1,0 +1,80 @@
+import strike
+
+def OddState(n: Nat, a: Bytes, c: Nat, p: Nat) -> Type {
+    And(Le(3,p),And(Odd(p),And(Tally(n,p,c),Packed(n,p,a))))
+}
+def ready_odd(n: Nat, s: Candidates) -> Type { OddState(n,fst(s),fst(snd(s)),snd(snd(s))) }
+def odds_left(n: Nat, s: Candidates) -> Nat { left(n,snd(snd(s))) }
+def process(n: Nat, a: Bytes, c: Nat, p: Nat, k: Nat, more: Candidates -> Run) -> Run {
+    access(p,branch(clear(a,p),guard(I64NatBool(c+1),strike_run(n,a,c+1,p,k,more)),
+        advance_odd_run(a,c,p,more)))
+}
+def odd_step_run(n: Nat, k: Nat, s: Candidates, more: Candidates -> Run) -> Run {
+    let c = fst(snd(s));
+    let p = snd(snd(s));
+    branch(le(p,n),process(n,fst(s),c,p,k,more),returned(c))
+}
+
+// Both paths retire p and the following even row. They supply the
+// count at p before handing the new array to the outer continuation.
+def Retire(n: Nat, p: Nat, more: Candidates -> Run) -> Type {
+    forall(x: Nat) -> x == prime_count(p) -> NextOdd(n,x,p,more)
+}
+theorem process_ok(n: Nat, a: Bytes, c: Nat, p: Nat, more: Candidates -> Run,
+                   cap: Small(n), go: Le(p,n), h: OddState(n,a,c,p), done: Retire(n,p,more)) ->
+    Returns(Answer(n),process(n,a,c,p,Succ(Succ(n)),more)) {
+    let o = fst(snd(h));
+    let count = fst(snd(snd(h)));
+    let rows = snd(snd(snd(h)));
+    let mark = strike_run(n,a,c+1,p,Succ(Succ(n)),more);
+    let yes = guard(I64NatBool(c+1),mark);
+    let no = advance_odd_run(a,c,p,more);
+    let small = smaller(p,n,go,cap);
+    access_ok(n,p,branch(clear(a,p),yes,no),o,small,
+        visit_branch(Answer(n),clear(a,p),yes,no,
+            fn(z) =>
+                let prime = clear_prime(n,p,a,fst(count),go,o,rows,z);
+                let eq: c+1 == prime_count(p) = rw(add_one(c),fst(snd(count)),count_prime(p,prime),refl);
+                visit_guard(Answer(n),I64NatBool(c+1),mark,count_safe(n,p,c,count,go,cap),
+                    strike_total(n,a,c+1,p,more,cap,go,fst(count),o,rows,done(c+1,eq))),
+            fn(nz) =>
+                let f = struck(n,p,a,go,o,rows,nz);
+                let composite: Composite(p) = pair(fst(f),snd(snd(f)));
+                let eq = trans(fst(snd(count)),symm(count_composite(p,composite)));
+                resume_odd(n,a,c,p,more,small,done(c,eq),skip_struck(n,p,a,rows,f))))
+}
+theorem odd_progress(n: Nat, cap: Small(n)) ->
+    Progress(Candidates,ready_odd(n),odds_left(n),Answer(n),odd_step_run(n,Succ(Succ(n)))) {
+    fn(s,more,h,resume) =>
+    let a = fst(s);
+    let c = fst(snd(s));
+    let p = snd(snd(s));
+    let o = fst(snd(h));
+    visit_branch(Answer(n),le(p,n),process(n,a,c,p,Succ(Succ(n)),more),returned(c),
+        fn(go) => process_ok(n,a,c,p,more,cap,go,h,fn(x,eq,b,rows) =>
+            let lo = le_trans(3,p,p+2,fst(h),le_add(p,2));
+            let tally = advance_odd(n,p,x,fst(h),go,o,eq);
+            let crossed: Packed(n,p+2,b) = rw(plus_two(p),skip_even(n,p+1,b,even_next(p,o),rows));
+            let ok: OddState(n,b,x,p+2) = pair(lo,pair(odd_step(p,o),pair(tally,crossed)));
+            resume(pair(b,pair(x,p+2)),ok,decreases(n,p,p+2,go,two_more(p)))),
+        finish(n,p,c,fst(snd(snd(h)))))
+}
+def packed_run(n: Nat, k: Nat) -> Run {
+    guard(I64NatBool(n),branch(lt(n,2),returned(0),
+        branch(True,visits(Candidates,odd_step_run(n,k),k,pair(blank,pair(1,3))),fault)))
+}
+theorem packed_total(n: Nat) -> Terminates(D(n),Answer(n),packed_run(n)) {
+    fn(h) =>
+    let k = Succ(Succ(n));
+    let start: Candidates = pair(blank,pair(1,3));
+    let step = odd_step_run(n,k);
+    let loop = visits(Candidates,step,k,start);
+    let ok = visit_branch(Answer(n),lt(n,2),returned(0),loop,
+        fn(early) => pair(refl,trans(count_start(n,early),reference(n))),
+        fn(enter) =>
+            let init: ready_odd(n,start) = pair(refl,pair(pair(1,refl),
+                pair(advance_count(n,2,1,refl,not_lt(n,2,enter),refl),empty_packed(n))));
+            loop_bound(Candidates,ready_odd(n),odds_left(n),Answer(n),step,odd_progress(n,h),
+                Succ(n),start,init,sub_bound(3,Succ(n))));
+    pair(k,visit_guard(Answer(n),I64NatBool(n),branch(lt(n,2),returned(0),loop),input_ok(n,h),ok))
+}

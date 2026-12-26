@@ -1,0 +1,23 @@
+import spec
+import primes
+
+// Below 9, the smaller factor of a composite can only be 2.
+theorem small_prime(t: Nat, lo: Le(2,t), hi: Lt(t,9), odd: remainder(t,2) == 1) -> Prime(t) {
+    pair(lo,fn(f) =>
+        let d = fst(f);
+        let e = le_antisym(d,2,factor_passed(t,3,d,snd(f),hi),fst(snd(f)));
+        let zero = factor_exact(t,2,rewrite(e,Divisor(t),snd(f)));
+        cong(fn(x: Nat) => same(x,0),trans(symm(odd),zero)))
+}
+theorem nine_count -> prime_count(9) == 4 {
+    let c9 = count_composite(9,order_pair(9,3,3,refl,refl,refl));
+    let c8 = count_composite(8,order_pair(8,2,4,refl,refl,refl));
+    let c7 = count_prime(7,small_prime(7,refl,refl,refl));
+    let c6 = count_composite(6,order_pair(6,2,3,refl,refl,refl));
+    let c5 = count_prime(5,small_prime(5,refl,refl,refl));
+    let c4 = count_composite(4,order_pair(4,2,2,refl,refl,refl));
+    let c3 = count_prime(3,small_prime(3,refl,refl,refl));
+    let c2: prime_count(2) == 1 = refl;
+    trans(c9,c8,c7,cong(Succ,trans(c6,c5,cong(Succ,trans(c4,c3,cong(Succ,c2))))))
+}
+theorem same_count(n: Nat) -> pi(n) == prime_count(n) { refl }

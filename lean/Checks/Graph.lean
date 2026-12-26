@@ -243,7 +243,7 @@ def graphCorpus (r : Runner) (dir : System.FilePath) : IO Unit := do
   for (name,count,cost) in [("unsigned",6,118376),("mergesort",8,219544),("index",22,895940),
       ("examples",23,905541),("combined",27,1003600),("compute",14,1079494),
       ("transfer",16,320650),("views",25,923175),("primes",15,475342),("words",15,407692),
-      ("trial",9,1130608),("sieve",12,1223090),
+      ("trial",9,1130608),("sieve",12,1223090),("packed",17,2499609),("trial-packed",21,2968067),
       ("double",4,333995),("repeated",6,402754),("equiv",8,417621),
       ("bisect",8,444367),("split",8,458461),("bisect-split",11,539899),
       ("lower",10,1431431),("lower_alt",10,1425064),("lower_swap",13,1480384),
@@ -257,7 +257,7 @@ def graphCorpus (r : Runner) (dir : System.FilePath) : IO Unit := do
     let ns := (g.map Graph.nodes).sum
     require s!"{name}: module count" (g.length == count)
     if name == "combined" then require name (ns == 33502 && (g.map (·.spec.length)).sum == 365)
-    if name == "words" || name == "primes" || name == "trial" || name == "sieve" then
+    if ["words","primes","trial","sieve","packed","trial-packed"].contains name then
       let (nodes,decls,edits) := match name with
         | "words" => (17272,235,[(14,0,"narrow_small"),(14,3,"one_hot"),(14,4,"shr_one"),
             (14,11,"zip_bit"),(14,14,"set_bit"),(14,20,"test_bit"),(14,21,"band_fold"),(14,22,"bor_fold")])
@@ -265,6 +265,12 @@ def graphCorpus (r : Runner) (dir : System.FilePath) : IO Unit := do
             (14,17,"skip_composite"),(14,19,"adjacent_multiples"),(14,20,"prime_step")])
         | "trial" => (25332,304,[(6,2,"found"),(6,5,"trial_progress"),(7,1,"trial_total"),
             (8,0,"entry_"),(8,1,"live_")])
+        | "packed" => (40983,416,[(6,14,"set_bit"),(7,6,"distinct_parity"),(8,3,"advance_odd"),
+            (9,3,"location"),(9,4,"same_location"),(9,5,"addr_ok"),(11,0,"clear_test"),
+            (11,2,"paint_here"),(11,3,"paint_other"),(13,11,"write_bit"),(14,2,"writing"),
+            (14,3,"strike_progress"),(15,1,"odd_progress"),(15,2,"packed_total"),(16,0,"entry_"),(16,1,"live_")])
+        | "trial-packed" => (45201,443,[(8,0,"entry_"),(8,1,"live_"),(19,0,"entry_"),
+            (19,1,"live_"),(20,0,"equiv_")])
         | _ => (30161,342,[(6,3,"put_here"),(6,4,"put_other"),(6,9,"skip_row"),(7,1,"in_bounds"),
             (7,4,"scan_total"),(8,7,"write_byte"),(9,4,"mark_total"),(10,2,"sieve_total"),
             (11,0,"entry_"),(11,1,"live_")])

@@ -34,7 +34,7 @@ private def standalone (dir : System.FilePath) : IO Unit := do
       throw (IO.userError "over-budget request should be a usage error")
     if dag then graphs := graphs + 1 else count := count + 1
   unless count == 24 do throw (IO.userError s!"expected 24 exported modules, got {count}")
-  unless graphs == 25 do throw (IO.userError s!"expected 25 exported graphs, got {graphs}")
+  unless graphs == 27 do throw (IO.userError s!"expected 27 exported graphs, got {graphs}")
   IO.println s!"Standalone Lean CLI checked {count} modules and {graphs} graphs and refused all zero-fuel replays"
 
 -- Each reduction unit gets a fresh process. Lean's allocator cap is
