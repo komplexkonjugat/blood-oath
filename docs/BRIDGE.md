@@ -6,7 +6,7 @@ Checking only that weaker promise would miss the bug. Blood Oath
 checks the actual contract branches **and** an independent specification
 of the returned value and input domain for each published midpoint.
 For other scalar functions, the consumer can also choose an external
-[frozen domain and result function](FROZEN.md). Both modes reconstruct
+[Oath that pins the domain and result function](FROZEN.md). Both modes reconstruct
 the same linked instructions and arithmetic guards. For [read-only
 slices](SLICES.md), the caller must justify the precondition of that
 same midpoint at every visit, including the last one before the loop exits.
@@ -35,7 +35,7 @@ with the published dumps for both midpoints and `first`. The
 [CLI test](../integration/cli_tests.blood) makes the same comparison for
 `singleton` on a zero-budget cache hit.
 
-## What replay establishes
+## What Replay establishes
 
 1. **Identify the program.** [Capture](../oath/selection.blood) and
    [prepare](../oath/compiler.blood) the selected Blood source. The compiler
@@ -52,21 +52,21 @@ with the published dumps for both midpoints and `first`. The
 2. **Rebuild the question.** Symbolically [execute](../oath/trace.blood) the
    decoded program, select the [consumer policy](../oath/policy.blood),
    [translate ordinary entry clauses](../oath/contract.blood) and
-   [construct the statements](../oath/bridge.blood). In contract mode the `oath.subject.v2`
-   binding covers the Oath and Blood versions, Blood revision, compiler
+   [construct the obligations](../oath/bridge.blood). In contract mode the `oath.subject.v2`
+   binding covers the Blood Oath and Blood versions, Blood revision, compiler
    image, model `oath-bir-v4`, checker, the five scalar library pins, standard store,
    empty axiom list, selected target, linked definition identities and text,
    and digest of the linked envelope. The goal includes the instructions'
    actual operands, branch conditions, failure edges and returned value.
-   Frozen mode [binds the independently approved Claim to the Implementation](FROZEN.md#what-identifies-the-result).
+   For an Oath, [bind the approved Oath hash to the implementation](FROZEN.md#what-identifies-the-result).
 3. **Compare and check.** For a contract, recover the required number of declarations
    from the supplied OCS, re-encode that prefix and [verify its pin](../oath/evidence.blood).
-   Append only the reconstructed suffix. [Compare the entire OCS](../oath/replay.blood#L125-L153)
+   Append only the reconstructed suffix. [Compare the entire OCS](../oath/replay.blood#L126-L154)
    byte for byte, decode the matching OCP and start
    [`check_module`](../kernel/core/module.blood) with empty globals. It
    checks all types, transparent definitions and opaque theorem proofs
    in order. Even a further *true* declaration changes the expected OCS.
-   For a frozen specification, [check the graph](../oath/frozen_replay.blood)
+   For an Oath, [check the graph](../oath/frozen_replay.blood)
    with the pinned machine prefix, consumer-selected specification and
    reconstructed root. Private proof modules may appear between the
    specification and the root. For [substitution](FROZEN.md#check-a-substitution)
@@ -78,11 +78,11 @@ with the published dumps for both midpoints and `first`. The
    Only then report `PROVED` and any available domain counts.
 
 Automatic proofs, [attached derivations](PROOFS.md#attaching-a-proof-to-a-blood-function),
-named and marked cache hits and explicit source replay all use these steps.
-`--budget 0` disables new proof search while retaining the entire replay
-check. Changes to the model or compiler image require fresh linked evidence.
-The installed library proofs are candidates used
-during generation; the verifier can replay without them. The 32-bit
+named and marked cache hits and explicit source Replay all use these steps.
+`--budget 0` disables new proof search while retaining every Replay check.
+Changes to the model or compiler image require fresh linked certificates
+and counterexamples. Proof generation can use the installed library
+proofs. Replay does not need them. The 32-bit
 [decision diagram library](../prover/README.md) is outside the verifier's
 dependency graph. Neither a diagram verdict nor a legacy `OATH1` file
 can authorize a proof.
@@ -90,7 +90,7 @@ can authorize a proof.
 In v31 each [slot](https://github.com/anomalyco/blood/blob/v0.0.23/compiler/bir/types.blood#L96-L97)
 has an optional `pres_local` field. Blood uses [run-length encoding](https://github.com/anomalyco/blood/blob/v0.0.23/compiler/bir/types.blood#L792-L861)
 for ownership states at block entry and [bounds their expansion](https://github.com/anomalyco/blood/blob/v0.0.23/compiler/bir/bir.blood#L365-L381)
-when decoding. Oath hashes the entire envelope and derives the program
+when decoding. Blood Oath hashes the entire envelope and derives the program
 from the decoded functions. The [mutation fixtures](../oath/bridge_tests.blood)
 read each frame to its end, preserve the ownership annotations, update
 the return annotation when the register changes and decode the rebuilt
@@ -106,14 +106,14 @@ decoder rejects v29 and v30 tags at byte offset 4.
 | [recursion](../math/recursion.proof) | 240 | `4476708d642e34f64b396752845eb537086350bf29b8dd6d33a7f43ad44306d0` |
 
 `machine` extends `bridge` with binary digits, multiplication, Euclidean
-division lemmas, polynomial identities and frozen correctness. The
-[prefix selection](../oath/evidence.blood) uses it for frozen graphs and
-for unsigned scalar contracts that need a product or compact numerals,
+division lemmas, polynomial identities and correctness on a pinned domain. The
+[prefix selection](../oath/evidence.blood) uses it for Oath graphs and
+for unsigned scalar contracts that need multiplication, left shift or compact numerals,
 including an admission witness just above 64. A scalar loop contract uses
-the entire `loops` prefix. A frozen loop or [substitution](FROZEN.md#check-a-substitution)
+the entire `loops` prefix. A loop under an Oath or [substitution](FROZEN.md#check-a-substitution)
 shares `machine` and imports the 17 additional declarations as a separate
-module. A recursive contract uses the full `recursion` prefix. Frozen
-recursive graphs add the last 21 declarations as a module importing
+module. A recursive contract uses the full `recursion` prefix. Recursive
+Oath graphs add the last 21 declarations as a module importing
 `loops`. Scans keep `iteration`.
 
 The [immutable library](../oath/view_library.blood) uses three segments:
@@ -125,10 +125,10 @@ The verifier checks its import edge and the two earlier pins separately.
 The [standalone graph](../integration/graphs.sha256) for the same 394
 declarations retains all 25 source modules, with different framing.
 
-`proof replay SPEC.ocs CERT.ocp` and the [independent Lean
-replayer](../lean/README.md) check the supplied statement alone. They can
-check the same mathematical judgment without access to the source. Use
-`replay PATH FUNCTION CERT.ocp` to also establish the source binding.
+`proof replay SPEC.ocs CERT.ocp` and the [independent Lean reference
+checker](../lean/README.md) check the certificate against the chosen
+statement file without access to the source. Use `replay PATH FUNCTION
+CERT.ocp` to establish the source binding as well.
 The same distinction holds between `proof replay ... --dag` and
 [`replay ... --frozen ... --expect-claim ...`](FROZEN.md#prove-and-replay).
 
@@ -145,21 +145,21 @@ The [CLI](../oath/main.blood) writes `build/midpoint_u32.bir` beside the
 statement and certificate. The bytes are the complete envelope retained by
 the [linker](../oath/link.blood). The CLI checks their `oath.bir.v1` digest
 against the report's `bir` field before writing. This also works for
-[frozen proofs](FROZEN.md#prove-and-replay) with `--out NAME.ogp` and for
-proved cache hits. For frozen [scalar](PRIMES.md#the-wrong-stride) and
+[Oath proofs](FROZEN.md#prove-and-replay) with `--out NAME.ogp` and for
+proved cache hits. For [scalar](PRIMES.md#the-wrong-mask) and
 [slice](SLICES.md#refute-a-slice-implementation) counterexamples, use
 `--counterexample` with `--out NAME.ocv --emit-bir` to export the failing
 program too. Contract refutations and refusals write no new envelope. Use
 fresh paths: an earlier file can still exist after an unsuccessful command.
-Source replay always reconstructs the program itself.
+Source Replay always reconstructs the program itself.
 
-The distribution includes eleven scalar `Report` envelopes and nine
+The distribution includes thirteen scalar `Report` envelopes and nine
 [immutable `Library` envelopes](#immutable-library-entries) in `proofs/LINKED.sha256`.
 The [Lean verification run](../lean/README.md#reproduce-the-full-comparison)
 checks each against its packaged proof and separately selected
-[contract or frozen specification](../lean/Checks/Claims.lean):
+[contract or Oath](../lean/Checks/Claims.lean):
 
-| Envelope | Blocks | Result in the Lean machine | Admission or counterexample |
+| Envelope | Blocks | Result in the Lean machine | Admission witness or counterexample |
 |---|---:|---|---|
 | `remaining.bir` | 6 | On byte pairs with `x+y ≤ 60`, return `60-x-y`; deny every other pair. | `(0,0) → 60` |
 | `midpoint_u32.bir` | 14 | On `lo < hi`, return `⌊(lo+hi)/2⌋` satisfying `Mean`; deny every other `u32` pair. | `(0,1) → 0` |
@@ -172,6 +172,8 @@ checks each against its packaged proof and separately selected
 | `trial.bir` | 17 | Count the primes through `n` for `0 ≤ n ≤ 10000000` by trial division. | `6 → 3` |
 | `sieve.bir` | 26 | Count the primes through `n` for `0 ≤ n ≤ 1000000` with a byte sieve. | `6 → 3` |
 | `stride.bir` | 26 | On the selected input, return 4 where the [specification](PRIMES.md) requires 3. | `6 → 4` |
+| `packed.bir` | 21 | Count the primes through `n` for `0 ≤ n ≤ 10000000` using one bit per odd number. | `6 → 3` |
+| `mask.bir` | 21 | On the selected input, return 5 where the [Oath](PRIMES.md#the-wrong-mask) requires 4. | `9 → 5` |
 
 Lean [decodes the octets](../lean/Oath/BIR/Decode.lean), follows both
 successors of every branch and reconstructs arithmetic guards even for
@@ -185,7 +187,9 @@ recover the cut and live state from the decoded instructions. They use
 a visit count extracted from the checked mathematics to prove termination.
 The `equiv` graph together with `repeated.bir` and `double.bir` proves
 equal normal returns and both admissions. The [call proofs](../lean/README.md#direct-calls-and-recursion)
-do the same for `bisect-split` using a call-depth witness on each side.
+do the same for `bisect-split` using a call-depth bound on each side.
+The [prime comparison](../lean/Checks/PrimeTests.lean) checks `trial-packed`
+against both linked programs and the full prime-counting domain.
 The [scan](#one-bounded-loop) has no independent execution theorem here. Source lowering,
 matching trap origins to written clauses, file and subject identity,
 agreement of the model with Blood's implementation, and code generation
@@ -194,21 +198,21 @@ remain separate obligations.
 By default the independent workflow checks these concrete premises by
 compiled Lean execution. `--full-artifacts` additionally discharges them
 by kernel reduction for the first eight scalar programs and two scalar comparisons.
-See [certification coverage](../lean/README.md#certification-coverage).
+See [what the independent checks cover](../lean/README.md#what-the-independent-checks-cover).
 
 ### Translator faults
 
-The [scalar](../oath/translation_tests.blood), [owned](../oath/owned_fault_tests.blood)
-and [immutable](../oath/view_fault_tests.blood)
-controls deliberately change the translation and regenerate evidence.
-Each control has to pass four tests: both raw checkers accept the
+The [scalar](../oath/translation_tests.blood), [owned](../oath/owned_fault_tests.blood),
+[word](../oath/word_fault_tests.blood) and [immutable](../oath/view_fault_tests.blood)
+controls deliberately change the translation and regenerate certificates.
+Each control has to pass four tests: both standalone checkers accept the
 mathematics, the statements match the intended *faulty* computation,
 independent validation against the actual BIR fails, and a concrete
-execution disagrees with the faulty prediction. Linked replay refuses
+execution disagrees with the faulty prediction. Source Replay refuses
 the mismatch even with fresh checksums.
 
 - Remove only the `x+x` guard from both `double` goals. Keep the input
-  representation guard, value expression, specification and witness.
+  representation guard, value expression, specification and admission witness.
   At `2^62` the faulty mathematical run returns `2^63`. The diagnostic
   trace, which masks arithmetic to 63 bits, reports `0` after the same
   omission. The actual checked addition traps in both Blood's evaluator
@@ -218,8 +222,8 @@ the mismatch even with fresh checksums.
 - Swap the entry branch targets in the linked `midpoint_u32` envelope.
   A translator reading them backwards can reissue the original proof under
   the new subject. The machine now denies `(0,1)`. Lean proves that every
-  module accepted by its raw checker fails validation for this envelope
-  and witness, regardless of the declaration labels.
+  module accepted by its standalone checker fails validation for this envelope
+  and admission witness, regardless of the declaration labels.
 - Change the `double` envelope's single checked addition to checked
   multiplication. The test specification requires `x*x` throughout the
   nonnegative `i64` range. Omit only the product guard. Admission at 5
@@ -228,7 +232,7 @@ the mismatch even with fresh checksums.
   the Lean machine report overflow. Lean retains origin 0.
 - Keep both arithmetic guards in `repeated`, but pass `total` in place
   of `total+2` on the back edge. A proof for the test specification
-  `D(x) = (x = 1)`, `S(x) = 0` now passes raw checking. At the admitted
+  `D(x) = (x = 1)`, `S(x) = 0` now passes standalone Check. At the admitted
   input the real loop returns 2, while the stale transfer gives 0.
 - Omit the addition guard **after** the recursive return in `rise`.
   The faulty run gives `2^63` at `2^63-1`. The machine traps on
@@ -256,20 +260,38 @@ and reads after both loops finish.
 | Read the array from before the write | 3 | 0 | 1 |
 | Restore the initial array when resuming the outer loop | 1 | 0 | 1 |
 
-[Refusal](../lean/Refusal.lean) proves that no raw-accepted candidate can
-validate in the thirteen in-domain cases. The out-of-domain overflow instead
-rules out every graph matching the altered entry statement. These theorems
-are independent of the large reductions of the faulty certificates.
+The eight [word controls](../lean/Checks/WordCases.lean) include two
+deliberately false compiler inferences. A failed inference leaves a
+proof gap. Reporting a runtime trap for either case would be incorrect.
+
+| Fault in the translated run | Input | Faulty answer | Actual BIR outcome |
+|---|---:|---:|---|
+| Narrow to 8 bits in place of 16 | 1 | 0 | 256 |
+| Forget to narrow the left shift of a byte | 16 | 0 | 1 |
+| Sign-extend a right shift of `255u8` | 1 | 1 | 0 |
+| Omit the checked shift guard | 8 | 0 | Shift count out of bounds |
+| Omit the inferred shift guard | 9 | 0 | Proof gap |
+| Replace bitwise AND with OR | 0 | 0 | 1 |
+| Overwrite the byte instead of setting its low bit | 0 | 1 | 3 |
+| Omit the store bound because the read at `n % 2` succeeded | 2 | 2 | Proof gap at the store |
+
+[Refusal](../lean/Refusal.lean) proves that no certificate accepted
+standalone can validate in the 21 in-domain cases. The out-of-domain
+overflow rules out every graph matching the altered entry obligation.
+For the word cases the theorem covers every envelope decoding to the
+specified program. Compiled Lean compares literal bytes on every run;
+[WordReplay](../lean/WordReplay.lean) also proves those decoder equations
+by kernel reduction with `--full-artifacts`.
 
 ## Immutable Library entries
 
-The [slice manifest](SLICES.md#separate-safety-from-sortedness) selects
+The [slice Oath manifest](SLICES.md#separate-safety-from-sortedness) selects
 Blood's `Library` ABI. The [linker](../oath/link.blood) selects the
 entry explicitly, sorts reachable units by identity, refuses gaps and
 stubs, and serializes the actual v31 envelope with its frame plans.
 There is no synthetic argument parser. The [closure check](../oath/view_link.blood)
 matches each function, reference, name and linked unit by **definition
-ID**. A physical row number is insufficient. It requires a plain frame
+ID**. A table row number is insufficient. It requires a plain frame
 plan, no external bindings or service dependencies, checked bounds and
 the selected entry at definition 0. The envelope is limited to 65,536
 bytes and eight distinct types. Different fixed array dimensions use
@@ -344,7 +366,7 @@ envelopes in order.
 ## Control flow and arithmetic
 
 The scalar `Report` translator accepts a pure fragment of `()`, `bool`, `u8`, `u16`,
-`u32`, `u64` and, in frozen mode, nonnegative `i64`, with at most
+`u32`, `u64` and, under a pinned Oath, nonnegative `i64`, with at most
 **64 input bits** in total. Blood's reporting entry ABI further restricts
 parameter types. Scalars carry both width and signedness.
 Loads, stores, takes, copies, drops, register destinations, slot and block
@@ -354,13 +376,14 @@ reads fail. Word literals must be representable. Values above 64 use
 with its high bit set is refused.
 
 Blood 0.0.23 permits [integer truncation in runtime contracts](https://github.com/anomalyco/blood/blob/v0.0.23/compiler/check/contracts/requires.blood#L119-L124).
-The [scalar translator](../oath/trace.blood#L278-L296) accepts unsigned extension
-to a strictly wider integer. In frozen mode this includes widening a
-smaller unsigned word to `i64`. A bitcast from a represented nonnegative
-`i64` to `u64` preserves the value. The reverse bitcast is refused. A
+The [scalar translator](../oath/trace.blood#L282-L311) accepts unsigned
+extension to a strictly wider integer, including widening to a nonnegative
+`i64` under an Oath. A bitcast from a nonnegative `i64` to `u64` preserves
+the value. The reverse conversion requires the high bit to be clear.
+A set high bit leaves the profile without a runtime trap. A
 [regression test](../oath/bridge_tests.blood) links `u16` to `u8`
-conversions in both `requires` and `ensures` and checks that generation
-and replay refuse the `IntTrunc` instructions.
+conversions in both `requires` and `ensures` and checks that truncation
+changes the obligations.
 
 A branch saves the complete calling stack and the other successor on a
 last-in, first-out stack. A call saves the caller's next instruction. A
@@ -402,17 +425,51 @@ width `w` in the table is 63. Its interface width remains 64.
 | `IntRemChecked`, `IntRemNonZero` | `remainder(x,y)` | `0 < y` |
 | `IntAddWrap`, `IntSubWrap` | `wrap_add` subtracts the modulus on overflow; `wrap_sub` adds it before a borrow | represented unsigned operands in contract mode |
 
-For frozen scalars, `/` requires a positive constant divisor. `%` accepts
+Under a scalar Oath, `/` requires a positive constant divisor. `%` accepts
 a variable divisor and refuses literal zero. Both `IntRemChecked` and
 `IntRemNonZero` produce the `0 < y` obligation, only on paths that reach
 the operation. Zero causes a trap for the checked opcode and a proof gap
-for the inferred opcode. Frozen mode refuses all wrapping operations.
+for the inferred opcode. Oath verification refuses wrapping operations.
 A negative signed difference leaves the
 representation, even if Blood can return that value normally. It cannot
-establish a trap. `IntMulWrap`, bitwise arithmetic, arbitrary casts,
+establish a trap. `IntMulWrap`, arbitrary casts,
 mutable parameters, effects and unsupported control flow give `UNKNOWN`.
 Even in the translated subset, automation is incomplete and resource-bounded.
 See the [concrete limits](../kernel/RULES.md#what-the-consumer-checks).
+
+### Fixed-width words
+
+The scalar translator checks the operand types and widths before
+constructing the following [word expressions](../oath/words.blood).
+Here `w` is the result width, one of 8, 16, 32 or 64. `x` and `y`
+are unsigned for bitwise operations. Narrowing also accepts a represented
+nonnegative `i64`.
+
+| BIR operations | Result | Additional requirement |
+|---|---|---|
+| `IntTrunc` | `x % 2^w` | Strictly smaller unsigned destination |
+| `BitAnd`, `BitOr` | Combine corresponding low bits for `w` positions | Same word type |
+| `ShlChecked`, `ShlInRange` | `(x * 2^k) % 2^w` | `k < w` |
+| `ShrChecked`, `ShrInRange` | `x / 2^k` with integer division | `k < w` |
+
+Shifting `16u8` left by four returns zero. The high bit falls out of the
+byte. Shifting it by eight fails the count guard: a checked instruction
+traps, while an invalid `InRange` annotation leaves a proof gap. Counts
+are never reduced modulo the width. [Written contracts](../oath/contract.blood)
+also require defined counts. Signed shifts, wrapping shifts, XOR and the
+population-count instruction are outside this profile.
+
+The [proof library](../math/words.proof) gives names to these definitions.
+`bit_zip` takes the low bit of each operand, combines them, and recurs
+on the integer quotients by two with one fewer bit left. The verifier
+builds the same expressions directly from the existing arithmetic prefix.
+A proof author cannot change a bit operation by redefining a library name.
+See [how to prove a bit test](FROZEN.md#prove-a-bit-test) for a worked
+example using `band_fold` and `bor_fold`.
+[Lean](../lean/Oath/BIR/Words.lean) relates these expressions to the
+machine's unsigned operations and proves that a single-bit update leaves
+every other bit unchanged. See [the packed sieve](PRIMES.md#what-each-bit-means)
+for a read and a separately guarded write to the same byte.
 
 ## Domain, safety and result
 
@@ -434,7 +491,7 @@ Admitted(d,t)   = (d = True) ∧ (normal(t) = True)
 `Admitted` theorem on a specific assignment prevents an empty domain.
 For runs without a visit parameter, ordinary contract verification
 requires `Correct`. The
-[frozen entry](../oath/frozen.blood) requires `OnDomain` for **all**
+[Oath entry](../oath/frozen.blood) requires `OnDomain` for **all**
 natural arguments, with `P(r)` the equality `r == S(x)`. Its run starts
 by guarding the representability of every input and includes all linked
 contract checks. If `D(x)` holds, even entry exclusion violates this
@@ -457,10 +514,14 @@ checks and control flow.
   that determines its width. Suffixes `u8`, `u16`, `u32` and `u64` are
   supported.
 - Use `!`, `&&`, `||`, equality, inequality, unsigned order, `+`, `-`, `*`,
-  `/`, `%` and strictly widening `.to_u16()`, `.to_u32()` or `.to_u64()`.
-  Arithmetic inside a contract stays checked under `@overflow(wrap)`.
-  Calls to other functions, conditionals, statements, narrowing and
-  ambiguous widths cannot supply a positive entry specification.
+  `/`, `%`, `&`, `|`, `<<` and `>>`. Arithmetic inside a contract stays
+  checked under `@overflow(wrap)`. A shift count must be smaller than
+  the word width.
+- `.to_u8()`, `.to_u16()`, `.to_u32()` and `.to_u64()` must change the
+  width of an unsigned word. Widening preserves the value. Narrowing
+  retains the low bits: `257u16.to_u8()` gives `1`. Calls to other
+  functions, conditionals, statements and ambiguous widths cannot supply
+  a positive entry specification.
 - Clauses of each kind are joined in source order like `&&`. For `a && b`
   the value is `both(a,b)` and the right guard is required only when `a`
   holds. For `a || b` the value is `Choose(Bool,a,True,b)` and the right
@@ -483,7 +544,7 @@ One derivation can discharge both occurrences.
 The [count recognizer](../oath/policy.blood) compares the **entire**
 translated domain with a few forms: all inputs, a flag or its negation,
 a positive word, a word below a literal, or an ordered or adjacent pair
-of equal-width words. These retain exact counts and fixed witnesses.
+of equal-width words. These retain exact counts and fixed admission witnesses.
 `x > 0 && x < 10` does not match the positive-word form. For a general
 predicate the report still gives the total input count, and JSON uses
 `"unavailable"` for both `proof.admitted` and `proof.excluded`.
@@ -495,16 +556,16 @@ unit vectors, small values, literal neighbors, representable corners and
 a bounded product of coordinates, in a fixed order. The first normal
 return determines the `live_` statement. This happens even with proof
 search disabled. For example, `x > 64` over a byte selects 65. Failure
-to find a witness gives `UNKNOWN`. Frozen mode takes its witness from
-the manifest and leaves all cardinalities unavailable.
+to find an admission witness gives `UNKNOWN`. An Oath specifies the
+admission witness in its Oath manifest and leaves all cardinalities unavailable.
 
 ### Published policies
 
 The two published midpoint targets require their declared widths, the
-ordered domain **and** `Mean`. These names set a minimum claim in the
+ordered domain **and** `Mean`. These names set a minimum requirement in the
 consumer. They never select a proof. [Proof production](../oath/automation.blood)
 uses the expressions actually present. Changing the contract to admit
-only adjacent inputs cannot discharge the original claim. The separate
+only adjacent inputs cannot discharge the original obligations. The separate
 [`example.singleton`](goals/singleton.txt) proves its smaller domain.
 Its 20 blocks and 42 instructions include a short-circuited precondition:
 block 2 computes `hi - lo` only after `lo < hi` succeeds. Block 6 tests
@@ -618,7 +679,7 @@ Live(d,run)            = Σ k, Admitted(d,run(k))
 The `run` family includes the preheader and paths that return or trap
 before the first visit. A contract requires `Exact`, so an excluded input
 must be denied before entering the loop. Exhaustion is neither exclusion
-nor a normal result. A frozen claim requires `Terminates` with the result
+nor a normal result. An Oath requires `Terminates` with the result
 predicate `r == S(x)`. Both modes require `Live` at a concrete input and
 an independent evaluator check there.
 
@@ -635,16 +696,16 @@ the same header and chain of enclosing continuations, with a limit of
 
 The [private induction proof](../examples/frozen/induction.proof) uses
 `i ≤ x ∧ total = i+i` and measure `x−i`. `loop_total` packages one plus
-the initial measure as the witness. Its `Progress` premise lets the proof
+the initial measure as a visit bound. Its `Progress` premise lets the proof
 resume only after establishing the invariant and strict decrease; every
 exit must prove a normal result. Other derivations can supply different
-witnesses. The verifier never reads an invariant or measure from a
-manifest. See also [transfer](../math/transfer.proof) for the induction
+visit bounds. The verifier never reads an invariant or measure from an
+Oath manifest. See also [transfer](../math/transfer.proof) for the induction
 and equality proofs without a Blood frontend.
 
-Visit witnesses are mathematical naturals. They do not change the
+Visit bounds are mathematical naturals. They do not change the
 symbolic path limits, the 100,000 evaluator steps available for a
-concrete witness, or the proof checker's fuel. The
+concrete admission witness, or the proof checker's fuel. The
 [observer](../oath/observe.blood) also charges loop visits against a
 2,000,000-unit work allowance. Exhausting either diagnostic limit is
 inconclusive.
@@ -681,7 +742,7 @@ still returns `A(j)`. These [pointwise laws](../lean/Oath/BIR/Machine.lean)
 let the [marking proof](../examples/primes/crossing.proof) re-establish
 its invariant one index at a time, without function extensionality.
 Earlier reads and sibling branches retain the earlier value. For a
-concrete witness, the observer records a persistent history of edits and
+concrete admission witness, the observer records a persistent history of edits and
 charges each edit examined during lookup to its existing work allowance.
 The [independent machine](../lean/README.md#owned-arrays-and-prime-counting)
 operates directly on functions. Neither representation bounds the stack
@@ -690,8 +751,8 @@ or heap needed by a compiled executable.
 ## Direct recursion
 
 The [translator](../oath/recursion.blood) recognizes one function calling
-itself on a single integer. The result is an integer or, in the frozen
-signed profile, `(i64,i64)`. The external interface stays scalar. Tuple
+itself on a single integer. The result is an integer or, in the signed
+profile under an Oath, `(i64,i64)`. The external interface stays scalar. Tuple
 construction checks the two elements; projection checks the slot, field
 number, field type and the matching ownership copy. Other direct calls
 are inlined. A cycle through another function, a second recursive body,
@@ -718,17 +779,17 @@ positive `entry` must supply a successful depth for **each** admitted
 input, and `live` supplies one for the admission witness. In contract
 mode, a failed outer `requires` must deny the input at depth allowance
 zero. A violation inside a call always traps, as does any violation in
-frozen mode. See [recede](../examples/recede.blood), where passing zero
+an Oath run. See [recede](../examples/recede.blood), where passing zero
 to a recursive activation would invalidate the proof.
 
 The [library](../math/recursion.proof) proves `rec_total` by ordinary
 natural-number induction. Its user supplies a private invariant, result
 relation and one natural measure, proving strict decrease at every
 recursive call. Only the execution and existential depth occur in the
-obligations. There is no measure in the manifest or BIR. The concrete
+obligations. There is no measure in the Oath manifest or BIR. The concrete
 [observer](../oath/observe.blood) keeps an activation stack and charges
 all visits to the existing probe budget. Exhaustion is inconclusive.
-The witness and any reported trap still need evaluator confirmation.
+The admission witness and any reported trap still need evaluator confirmation.
 
 ## One bounded loop
 
@@ -774,7 +835,7 @@ and having strictly smaller measure. Each exit must establish `FirstHit`.
 `loop_total` proves termination by induction on a bound for the measure:
 `n + 1` visits suffice starting at zero, including the final exit. Running
 out of visits faults. `scan_total` instantiates this proof for the actual
-array. The all-false assignment witnesses a return of 8. This induction
+array. With all eight inputs false, the scan returns 8. This induction
 uses the existing core and its ordinary limits. For other recognized scans
 the entry goal conjoins `FirstHit` with any written promises. The
 `progress` theorem remains mandatory.
@@ -789,7 +850,7 @@ steps. A failed callee precondition records caller blame and the failed
 clause separately. A gap, budget refusal, unsupported input or rejected
 proof alone gives `UNKNOWN`.
 
-For a [frozen refutation](FROZEN.md#refute-a-wrong-result), `OCV2`
+For a [refutation under an Oath](FROZEN.md#refute-a-wrong-result), `OCV2`
 adds a checked proof that the point is in the domain. A disagreement
 also requires a proof of the expected result and a distinct, evaluator-
 confirmed normal return. A trap must agree in kind, function and origin,

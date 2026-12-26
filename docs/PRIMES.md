@@ -1,17 +1,18 @@
-# Counting primes with a mutable array
+# Counting primes with one bit per odd number
 
-The [sieve](../examples/primes/sieve.blood) writes a byte for each
-multiple it crosses out. Change `j += p` to `j += p + 1` and it still
-terminates on input 6, with every access in bounds. It also reports four
-primes: 2, 3, 5 **and 6**. To catch that error we need a specification
-of the result.
+The [packed sieve](../examples/primes/packed.blood) counts primes through
+10,000,000 using 625,000 bytes. It agrees with [trial division](../examples/primes/trial.blood)
+on all **10,000,001 inputs**. A [one-line change](../examples/primes/mask.blood)
+keeps every access in bounds but counts 9 as a prime. Here is how to
+check the substitution and reproduce the mistake.
 
 ## What counts as prime?
 
 For each `t`, try every ordered pair of factors from 2 through `t`,
-inclusive. The [frozen reference](../examples/primes/spec.proof) expresses
-this search with two Boolean folds. A third fold counts the candidates
-that are at least 2 and have no such factorization:
+inclusive. The [Oath](../examples/primes/spec.proof), a specification
+pinned outside the programs, expresses this search with two Boolean
+folds. A third fold counts the candidates that are at least 2 and have
+no such factorization:
 
 ```text
 Composite(t)  iff  ∃ a b, 2 ≤ a ≤ t ∧ 2 ≤ b ≤ t ∧ t = a*b
@@ -22,30 +23,33 @@ Prime(t)      iff  2 ≤ t ∧ ¬Composite(t)
 
 In the successor case `t = k+1`, the `k` indices `0..k−1` give exactly
 the factors `2..t` after adding two. The reference mentions no remainder,
-square cutoff, loop state or sieve. Both programs have the scalar
-interface `i64 → i64`, with nonnegative inputs and results. The witness
-is 6 in all three manifests.
+square cutoff, loop state or sieve. All five programs have the scalar
+interface `i64 → i64`, with nonnegative inputs and results. Each
+Oath manifest selects 6 as the admission witness.
 
 | Program | Domain (inclusive) | Result |
 |---|---|---|
 | [Trial division](../examples/primes/trial.blood) | `0..10,000,000` | `PROVED`: returns `π(n)` |
-| [Sieve of Eratosthenes](../examples/primes/sieve.blood) | `0..1,000,000` | `PROVED`: returns `π(n)` |
+| [Odd-only packed sieve](../examples/primes/packed.blood) | `0..10,000,000` | `PROVED`: returns `π(n)` |
+| [Sieve with a wrong mask](../examples/primes/mask.blood) | `0..10,000,000` | `REFUTED`: returns 5 at 9, expected 4 |
+| [Byte sieve](../examples/primes/sieve.blood) | `0..1,000,000` | `PROVED`: returns `π(n)` |
 | [Sieve with a wrong stride](../examples/primes/stride.blood) | `0..1,000,000` | `REFUTED`: returns 4 at 6, expected 3 |
 
-The [smaller specification](../examples/primes/million.proof) changes
-only `D`. Index `n` needs a byte, so this sieve allocates 1,000,001
+The [restricted Oath](../examples/primes/million.proof) changes
+only `D`. Index `n` needs a byte, so the byte sieve allocates 1,000,001
 cells. Blood 0.0.23's evaluator allows at most 1,048,576 elements in a
 fixed array repeat. One byte per integer through 10,000,000 would exceed
-that limit. The proofs agree on the reference function, but `equiv`
-requires identical Claims, including the domain.
+that limit. `equiv` requires the same Oath hash, including the domain.
+The byte sieve cannot substitute for either full-domain solver.
 
-## Prove and replay
+## Prove and Replay
 
 Run these commands from the [source build](../README.md#get-started)
 with `build/bin` on `PATH`. First review the definitions and the
-[trial](../examples/primes/trial.oath), [sieve](../examples/primes/sieve.oath)
-and [stride](../examples/primes/stride.oath) manifests. `claim` prints
-a candidate digest. In use, [pin the reviewed value](FROZEN.md#review-the-claim)
+[trial](../examples/primes/trial.oath), [packed](../examples/primes/packed.oath),
+[mask](../examples/primes/mask.oath), [sieve](../examples/primes/sieve.oath)
+and [stride](../examples/primes/stride.oath) Oath manifests. `claim` prints
+a candidate Oath hash. In use, [pin the reviewed value](FROZEN.md#review-the-oath)
 independently of the submission.
 
 ```sh
@@ -53,27 +57,33 @@ p=examples/primes
 full=50f2ff71d46ba4babba4d3de760abe4215d2a88dea2b18613197bac6ebc23430
 million=78745bfe9442c28e1417a9d7f6e57cd5b08ee91e1b125de6bc498030ec08343b
 blood-oath claim "$p/trial.oath" --json
+blood-oath claim "$p/packed.oath" --json
 blood-oath claim "$p/sieve.oath" --json
 blood-oath prove "$p/trial.blood" demo.trial --frozen "$p/trial.oath" \
   --expect-claim "$full" --proof "$p/trial.proof" --budget 0 \
   --out build/trial.ogp --emit-bir
+blood-oath prove "$p/packed.blood" demo.packed --frozen "$p/packed.oath" \
+  --expect-claim "$full" --proof "$p/packed.proof" --budget 0 \
+  --out build/packed.ogp --emit-bir
 blood-oath prove "$p/sieve.blood" demo.sieve --frozen "$p/sieve.oath" \
   --expect-claim "$million" --proof "$p/sieve.proof" --budget 0 \
   --out build/sieve.ogp --emit-bir
 blood-oath replay "$p/trial.blood" demo.trial build/trial.ogp \
   --frozen "$p/trial.oath" --expect-claim "$full"
+blood-oath replay "$p/packed.blood" demo.packed build/packed.ogp \
+  --frozen "$p/packed.oath" --expect-claim "$full"
 blood-oath replay "$p/sieve.blood" demo.sieve build/sieve.ogp \
   --frozen "$p/sieve.oath" --expect-claim "$million"
 ```
 
-Both positive proofs have an `entry` for the whole domain and a `live`
-proof of admission at 6. Blood also executes that witness within a
-[100,000-step limit](BRIDGE.md#scalar-loops). A small witness matters:
+Each positive proof has an `entry` for the whole domain and a `live`
+proof of admission at 6. Blood also executes that input within a
+[100,000-step limit](BRIDGE.md#scalar-loops). The choice matters:
 trial division already exceeds that limit at 859. The `entry` theorem
 still covers every input through 10,000,000.
 
 The verifier derives the guarded loops from the linked program. To see
-the required statements before writing a proof:
+the obligations before writing a proof:
 
 ```sh
 blood-oath prove "$p/sieve.blood" demo.sieve --frozen "$p/sieve.oath" \
@@ -89,8 +99,78 @@ in the shared library, loop proofs and final attachments.
 
 The private proofs [import siblings](PROOFS.md#files-and-names), and
 Blood requires regular files in a package. The [build](../integration/build.blood)
-checks that [the example's copy](../examples/primes/primes.proof) of
-`primes.proof` matches [the library](../math/primes.proof) byte for byte.
+checks the example's copies of [primes](../examples/primes/primes.proof)
+and [words](../examples/primes/words.proof) against the library byte for byte.
+
+## Check the full-domain substitution
+
+Use the two individual certificates above to make one ordered certificate:
+
+```sh
+blood-oath equiv "$p/trial.blood" demo.trial "$p/packed.blood" demo.packed \
+  --frozen "$p/trial.oath" --right-frozen "$p/packed.oath" --expect-claim "$full" \
+  --left-proof build/trial.ogp --right-proof build/packed.ogp \
+  --budget 0 --out build/trial-packed.ogp
+blood-oath equiv "$p/trial.blood" demo.trial "$p/packed.blood" demo.packed \
+  --frozen "$p/trial.oath" --right-frozen "$p/packed.oath" --expect-claim "$full" \
+  --replay build/trial-packed.ogp
+```
+
+Both commands return `PROVED`. Replay needs only the combined pair of
+files, both programs and their Oath inputs. It reconstructs both loops
+in each program, checks their proofs and the equality of the results,
+and runs both programs at 6. Reversing the arguments changes the subject;
+the same certificate then gives `UNKNOWN`.
+
+## What each bit means
+
+For `n < 2`, return zero. Otherwise count 2 once, then consider odd
+`p` starting at 3. Each odd `t` has a unique address:
+
+```text
+byte = t / 16        bit = (t / 2) % 8        t = 16*byte + 2*bit + 1
+```
+
+The [coordinate proof](../examples/primes/coordinates.proof) uses integer
+division with remainder twice. The largest odd candidate is 9,999,999,
+at byte 624,999, bit 7. The even endpoint needs no storage. The
+[word library](../math/words.proof) shows that `x & (1 << bit)` tests
+exactly that bit and `x | (1 << bit)` sets it. The [update proof](../examples/primes/packed_bits.proof)
+handles two ways another candidate can survive a write: a different byte,
+or a different bit in the same byte.
+
+Before testing `p`, an odd `t ≤ n` has its bit set exactly when it has
+a factorization `t = d*q` with `2 ≤ d < p` and `d ≤ q`. That is the
+[same rule](#what-each-byte-means) used by the byte sieve, restricted to
+odd candidates. The [packed proof](../examples/primes/packed_rows.proof)
+then treats an unmarked `p` as prime. It increments the count and
+crosses out `p*p, p*p + 2*p, …` through `n`. The intermediate multiple
+`m + p` is even, so advancing twice by `p` misses no odd multiple.
+
+The [inner loop proof](../examples/primes/strike.proof) checks the shift
+count and the index of the read. It checks the destination again, even
+when the compiler marks the store `Proved`. The [outer loop](../examples/primes/odd_loop.proof)
+tracks [the count](../examples/primes/odd_count.proof) through the last
+candidate, including exits at even `n`. Each loop has a decreasing
+distance to its exit. The proof covers the last increment and the square
+even when `p*p > n` and the marking loop never writes.
+
+## The wrong mask
+
+At 9 the correct write sets bit `(9 / 2) % 8 = 4` in byte zero.
+Writing bit `9 % 8 = 1` instead marks 3 after it was already counted.
+When the program reaches 9 it reads bit 4, finds it clear and counts a
+fifth prime. The [pointwise proof](../examples/primes/nine.proof) checks
+that 9 is permitted and that the answer is 4. Blood's evaluator must
+reproduce 5. Both commands return `REFUTED` (exit 1).
+
+```sh
+blood-oath prove "$p/mask.blood" demo.mask --frozen "$p/mask.oath" \
+  --expect-claim "$full" --counterexample 9:4 --proof "$p/nine.proof" \
+  --budget 0 --out build/mask.ocv --emit-bir
+blood-oath replay "$p/mask.blood" demo.mask build/mask.ocv \
+  --frozen "$p/mask.oath" --expect-claim "$full"
+```
 
 ## Why trial division can stop
 
@@ -111,7 +191,7 @@ The [outer loop](../examples/primes/candidates.proof) and the sieve's
 final pass share [the same counting invariant](../examples/primes/counting.proof):
 before testing `t`, `count = π(t−1)`. Its exit clause covers `n = 0`
 and `n = 1`, when the initial `t = 2` already exceeds `n`. The library's
-`prime_count` and the frozen `pi` are definitionally equal; `reference`
+`prime_count` and the Oath's `pi` are definitionally equal; `reference`
 proves this with `refl`.
 
 ## What each byte means
@@ -148,7 +228,7 @@ Both proofs supply `n+2` visits per loop invocation. The
 distance `max(n+1−i,0)` for cursor `i`, so an overshooting stride still
 makes progress. The proofs also cover the last square test, every
 increment, the potentially overshooting `j+p` and every subscript.
-The [visit witness](BRIDGE.md#scalar-loops) is independent of checker fuel.
+The [visit bound](BRIDGE.md#scalar-loops) is independent of checker fuel.
 
 ## The wrong stride
 
@@ -172,7 +252,7 @@ the [verdict is `UNKNOWN`](../integration/prime_tests.blood).
 
 The [Lean interpretation](../lean/Checks/PrimeSpec.lean) proves that the
 two factor folds implement the bounded existential above. Compiled Lean
-[checks the three linked examples](../lean/Checks/PrimeTests.lean) against
-that interpretation, including the typed `OCV2` record and the failing
-machine execution. See [certification coverage](../lean/README.md#certification-coverage)
+[checks all five programs and the substitution](../lean/Checks/PrimeTests.lean)
+against that interpretation, including both recorded counterexamples
+and their failing machine executions. See [coverage](../lean/README.md#certification-coverage)
 for the distinction between those runs and the universal kernel theorems.
