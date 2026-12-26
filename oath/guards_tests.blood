@@ -7,6 +7,8 @@ test "all inferred operations have real guard events and false guards remain inc
         ("*",.IntMulChecked,.IntMulNoWrap,128,2)
         ("/",.IntDivChecked,.IntDivNonZero,10,0)
         ("%",.IntRemChecked,.IntRemNonZero,10,0)
+        ("<<",.ShlChecked,.ShlInRange,1,8)
+        (">>",.ShrChecked,.ShrInRange,255,9)
     ]
     for (op,checked,inferred,x,y) in rows {
         let p = compile("fn f(x: u8, y: u8) -> u8 { x $op y }","f")?
@@ -19,7 +21,8 @@ test "all inferred operations have real guard events and false guards remain inc
                     assert match (old,checked) {
                         (.IntAddChecked,.IntAddChecked) | (.IntSubChecked,.IntSubChecked)
                         | (.IntMulChecked,.IntMulChecked)
-                        | (.IntDivChecked,.IntDivChecked) | (.IntRemChecked,.IntRemChecked) => true
+                        | (.IntDivChecked,.IntDivChecked) | (.IntRemChecked,.IntRemChecked)
+                        | (.ShlChecked,.ShlChecked) | (.ShrChecked,.ShrChecked) => true
                         _ => false
                     }
                     inst.op = .Binary { dst, op: inferred, lhs, rhs, operand_ty }
@@ -66,9 +69,11 @@ test "unsigned extensions, mixed widths and full u64 domains have no 32-bit sear
     assert verified(mixed)? is .Proved { admitted: "2199023255552", .. }
     assert verified(compile("fn f() -> u8 { 65 }","f")?)? is .Proved
     assert refutation(compile("fn f(x: u32) -> u32 { x * x }","f")?)?.trap == "integer_overflow"
-    for src in ["fn f(x: i32) -> i32 { x }","fn f(x: i64) -> i64 { x }","fn f(x: u32) -> u8 { x.to_u8() }"] {
+    for src in ["fn f(x: i32) -> i32 { x }","fn f(x: i64) -> i64 { x }"] {
         assert (try verified(compile(src,"f")?)) is .Err(_)
     }
+    let narrow = compile("fn f(x: u32) -> u8 { x.to_u8() }","f")?
+    assert normal_value(narrow,trace(narrow)?,[257],"truncated return")? == 1
 }
 
 test "a decoder bypass cannot inject wrong literals, operand types, destinations, slots or branch indices" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {

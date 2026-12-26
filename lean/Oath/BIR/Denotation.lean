@@ -1,5 +1,6 @@
 import Oath.BIR.Numerals
 import Oath.BIR.State
+import Oath.BIR.Words
 
 /- Quote the independently reconstructed expression into the checked
    object language. All semantic equations below quantify over substitutions;
@@ -55,6 +56,10 @@ def Expr.render (enc : Encoding) (ρ : Nat → Term) (φ : Bindings) : Expr → 
   | .sub a b => glob 62 ⋆ a.render enc ρ φ ⋆ b.render enc ρ φ
   | .mul a b => enc.product ⋆ a.render enc ρ φ ⋆ b.render enc ρ φ
   | .half a => glob 52 ⋆ a.render enc ρ φ
+  | .narrow w a => Words.narrow (numeral w) (a.render enc ρ φ)
+  | .zip op w a b => Words.fold op w ⋆ a.render enc ρ φ ⋆ b.render enc ρ φ
+  | .shl w a b => Words.narrow (numeral w) (enc.product ⋆ a.render enc ρ φ ⋆ Words.power (b.render enc ρ φ))
+  | .shr a b => glob 78 ⋆ a.render enc ρ φ ⋆ Words.power (b.render enc ρ φ)
   | .div a d => glob 78 ⋆ a.render enc ρ φ ⋆ enc.number (d+1)
   | .rem a d => glob 79 ⋆ a.render enc ρ φ ⋆ d.render enc ρ φ
   | .get a i => a.render enc ρ φ ⋆ i.render enc ρ φ
@@ -103,7 +108,7 @@ theorem Expr.sub_render (e : Expr) :
   induction e using Expr.rec (motive_2 := fun a => Term.sub σ (a.render enc ρ φ) =
     a.render enc (fun i => Term.sub σ (ρ i)) (substBindings σ φ))
     <;> simp only [render,ByteExpr.render,plus,putTerm,N,Term.sub,Encoding.sub_number,
-      sub_shift_one, *] <;> rfl
+      Words.sub_fold,Words.narrow,Words.power,sub_numeral,S,sub_shift_one, *] <;> rfl
 
 theorem ByteExpr.sub_render (a : ByteExpr) :
     sub σ (a.render enc ρ φ) =
@@ -221,6 +226,10 @@ theorem expr (e : enc.supported D) (h : ∀ i, Denotes D (ρ i) (x i))
   | sub _ _ p q => exact L.sub p q
   | mul _ _ p q => exact L.product e.mul p q
   | half _ p => exact L.half p
+  | narrow w _ p => exact Words.narrow_denotes L p w
+  | zip op w _ _ p q => exact Words.fold_denotes L op w p q
+  | shl w _ _ p q => exact Words.narrow_denotes L (L.product e.mul p (Words.power_denotes L q)) w
+  | shr _ _ p q => exact L.quotient p (Words.power_denotes L q) (Nat.two_pow_pos _)
   | div _ d p => exact L.quotient p (e.number (d+1)) (Nat.succ_pos d)
   | rem _ _ p q => exact L.guarded_rem p q
   | get _ _ p q => exact (Conv.arg _ q).trans (p _)

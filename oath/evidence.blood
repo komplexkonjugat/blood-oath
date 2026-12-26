@@ -41,7 +41,7 @@ fn Trace.compact(t: Trace) -> bool {
     // `x > 64` the literal stays unary but the first witness needs bit1.
     let neighbor = t.scan is .None && t.values[0..t.inputs].any(|v| v.width >= 8)
     t.values.any(|v| (v.expr is .Literal(n) && (n > 64 || (neighbor && n == 64))) ||
-                     v.expr is .Binary { op: .IntMulChecked | .IntMulNoWrap, .. })
+                     v.expr is .Binary { op: .IntMulChecked | .IntMulNoWrap | .ShlChecked | .ShlInRange, .. })
 }
 
 // Exact contract admission ranges over the entire input word. A signed

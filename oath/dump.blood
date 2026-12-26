@@ -47,6 +47,7 @@ priv fn Display.show(mut out: Display, m: oath.core.Module, g: oath.core.Terms, 
         }
         .Const(.Zero) => "0"
         .Const(.Nat) => "Nat"
+        .Const(.NatElim) => "NatElim"
         .Const(.Bool) => "Bool"
         .Const(.True) => "True"
         .Const(.False) => "False"

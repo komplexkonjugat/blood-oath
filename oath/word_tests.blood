@@ -1,0 +1,76 @@
+namespace oath
+
+test "word loops retain truncated casts and explicit width folds" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let p = compile("fn f(n: i64) -> i64 {
+        let x = n.to_u64()
+        let y = 0u8
+        while x > 0 {
+            y = (y << 1u8) | (x.to_u8() & 1u8)
+            x = x >> 1u64
+        }
+        y.to_i64()
+    }","f")?
+    let t = trace(p)?
+    let goals = byte_template(p,t)?
+    assert goals.contains("NatElim(") && goals.contains("machine.capacity(8)")
+    for (x,y) in [(0u64,0u64),(1,1),(6,3),(255,255),(256,1),(257,1),(maximum(63),255)] {
+        assert normal_value(p,t,[x],"bit reversal",true)? == y
+    }
+}
+
+test "word widths agree with the linked evaluator at the high bit and the first invalid count" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    for w in [8u64,16,32,64] {
+        let word = "u$w"
+        let top = 1u64 << (w-1)
+        let mask = maximum(w)
+        for (op,x,y,result) in [("<<",mask,w-1,top),(">>",top,w-1,1u64),("&",mask,top,top),("|",top,1,top+1)] {
+            // One free word also covers u64 within the 64 input-bit profile.
+            let p = compile("fn f(b: $word) -> $word { $x$word $op b }","f")?
+            let t = trace(p)?
+            assert normal_value(p,t,[y],"high bit")? == result
+            if op == "<<" || op == ">>" {
+                for bad in [w,mask] {
+                    let (v,_) = confirm_trap(p,t,[bad],true)?
+                    assert v.trap == "shift_out_of_bounds"
+                }
+            }
+        }
+    }
+}
+
+test "word contracts quote truncation, bit folds and defined shift counts" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    for op in ["&","|","<<",">>"] {
+        let p = compile("fn f(x: u16) -> u8 ensures { r => r == (x.to_u8() $op 1u8) } { x.to_u8() $op 1u8 }","f")?
+        let text = template(p)?
+        assert text.contains("remainder(x,Succ(capacity(8)))")
+        if op == "<<" || op == ">>" { assert text.contains("lt(1,8)") }
+        else { assert text.contains("NatElim(") }
+        confirm_return(p,trace(p)?,[511])?
+    }
+}
+
+test "word decoding rejects signed or wrapping shifts and malformed narrowing" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    for src in ["fn f(x: i64) -> i64 { x << 1 }","fn f(x: i64) -> i64 { x | 1 }",
+                "fn f(x: i64) -> i64 { x & 1 }","fn f(x: u64) -> u64 { x ^ 1 }",
+                "@overflow(wrap) fn f(x: u64) -> u64 { x << x }",
+                "@overflow(wrap) fn f(x: u64) -> u64 { x >> x }"] {
+        let q = compile(src,"f")?
+        assert (try trace(q)) is .Err(Problem { .. })
+    }
+    let p = compile("fn f(x: u64) -> u16 { x.to_u16() }","f")?
+    assert normal_value(p,trace(p)?,[std.u64.MAX],"truncate u64")? == 65535
+    for i in 0..4 {
+        let q = p.clone()
+        let edited = false
+        for inst in mut q.module.functions[0].function.blocks[0].insts {
+            if inst.op is .Cast { dst, src, src_ty, dst_ty, kind: .IntTrunc } {
+                inst.op = .Cast { dst, src: if i == 0 { dst } else { src },
+                    src_ty: if i == 1 { dst_ty } else { src_ty },
+                    dst_ty: if i == 2 { src_ty } else { dst_ty },
+                    kind: if i == 3 { .IntExtendUnsigned } else { .IntTrunc } }
+                edited = true
+            }
+        }
+        assert edited && (try trace(q)) is .Err
+    }
+}

@@ -16,6 +16,10 @@ inductive Expr where
   | div (x : Expr) (pred : Nat) -- the constant divisor is pred+1
   | rem (x d : Expr)
   | half (x : Expr)
+  | narrow (width : Nat) (x : Expr)
+  | zip (useOr : Bool) (width : Nat) (x y : Expr)
+  | shl (width : Nat) (x k : Expr)
+  | shr (x k : Expr)
   | get (a : ByteExpr) (i : Expr)
   deriving Repr, DecidableEq
 
@@ -98,6 +102,13 @@ def Expr.atState (x : Nat → Nat) (s : Values) : Expr → Nat
     let b := d.atState x s
     if b = 0 then 0 else a.atState x s % b
   | .half a => a.atState x s / 2
+  | .narrow w a => a.atState x s % 2^w
+  | .zip useOr w a b =>
+    let m := a.atState x s
+    let n := b.atState x s
+    (if useOr then m ||| n else m &&& n) % 2^w
+  | .shl w a b => (a.atState x s * 2^(b.atState x s)) % 2^w
+  | .shr a b => a.atState x s / 2^(b.atState x s)
   | .get a i => a.atState x s (i.atState x s)
 
 def ByteExpr.atState (x : Nat → Nat) (s : Values) : ByteExpr → Nat → Nat
@@ -174,6 +185,10 @@ def calculate (t : Ty) (a b : Expr) : Bin → Option (Cell × Option Test)
       some (.num q,some (.lt (.lit 0) b))
     | _ => none
   | .rem => if b = .lit 0 then none else some (.num (.rem a b),some (.lt (.lit 0) b))
+  | .bitAnd => some (.num (.zip false t.width a b),none)
+  | .bitOr => some (.num (.zip true t.width a b),none)
+  | .shl => some (.num (.shl t.width a b),some (.lt b (.lit t.width)))
+  | .shr => some (.num (.shr a b),some (.lt b (.lit t.width)))
   | .eq => some (.bit (.eq a b),none)
   | .ne => some (.bit (.ne a b),none)
   | .lt => some (.bit (.lt a b),none)
@@ -186,8 +201,9 @@ def calculate (t : Ty) (a b : Expr) : Bin → Option (Cell × Option Test)
 mutual
 def Expr.depth : Expr → Nat
   | .input _ | .field _ | .lit _ => 0
-  | .half a | .div a _ => a.depth+1
-  | .add a b | .sub a b | .mul a b | .rem a b => max a.depth b.depth+1
+  | .half a | .div a _ | .narrow _ a => a.depth+1
+  | .add a b | .sub a b | .mul a b | .rem a b | .zip _ _ a b | .shl _ a b | .shr a b =>
+    max a.depth b.depth+1
   | .get a i => max a.depth i.depth+1
 
 def ByteExpr.depth : ByteExpr → Nat
@@ -241,6 +257,13 @@ def explore (p : Program) (mode : Mode) (cut : Option Cut) : Nat → Frame Cell 
     | .copy d src take =>
       explore p mode cut fuel (s.write d (← s.get src) (if take then some src else none))
     | .extend d src _ _ => explore p mode cut fuel (s.write (.reg d) (← s.get (.reg src)))
+    | .trunc d src _ t =>
+      let .num a ← s.get (.reg src) | none
+      guard (a.depth < 10)
+      explore p mode cut fuel (s.write (.reg d) (.num (.narrow t.width a)))
+    | .toSigned d src _ =>
+      let .num a ← s.get (.reg src) | none
+      return .guard (.fits .i64 a) (← explore p mode cut fuel (s.write (.reg d) (.num a)))
     | .binary d t op _ i j _ =>
       let .num a ← s.get (.reg i) | none
       let .num b ← s.get (.reg j) | none

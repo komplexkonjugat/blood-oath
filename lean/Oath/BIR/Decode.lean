@@ -127,14 +127,13 @@ structure Layout where
   count : Nat
   library : Bool
 
-def literal (wide : Bool) : Read (Ty × Nat) := do
+def literal : Read (Ty × Nat) := do
   match ← byte with
   | 0 => return (.unit,0)
   | 1 => return (.bool,← uint 1)
   | 2 =>
     let t ← scalar
     let v ← uint (2^t.bits-1)
-    guard (wide ∨ v ≤ 64)
     return (t,v)
   | _ => failure
 
@@ -145,6 +144,10 @@ def binary : Read (Bin × Bool) := do
   | 2 => return (.mul,false)
   | 3 => return (.div,false)
   | 4 => return (.rem,false)
+  | 9 => return (.bitAnd,false)
+  | 10 => return (.bitOr,false)
+  | 12 => return (.shl,false)
+  | 13 => return (.shr,false)
   | 21 => return (.eq,false)
   | 22 => return (.ne,false)
   | 23 => return (.lt,false)
@@ -156,6 +159,8 @@ def binary : Read (Bin × Bool) := do
   | 29 => return (.mul,true)
   | 30 => return (.div,true)
   | 31 => return (.rem,true)
+  | 32 => return (.shl,true)
+  | 33 => return (.shr,true)
   | _ => failure
 
 def instrChange : Instr → Option (Nat × Bool)
@@ -235,7 +240,7 @@ def operation (l : Layout) : Read Instr := do
   match code with
   | 0 =>
     let d ← uint
-    let (t,v) ← literal (l.library || l.types.any Ty.isBytes)
+    let (t,v) ← literal
     guard (l.regs[d]? = some t)
     return .const d t v
   | 5 =>
@@ -245,6 +250,8 @@ def operation (l : Layout) : Read Instr := do
     let x ← uint
     let y ← uint
     guard (t.width ≥ 8)
+    if op matches .bitAnd | .bitOr | .shl | .shr then
+      guard (!l.library ∧ t ≠ .i64)
     let dest := match op with | .eq | .ne | .lt | .le | .gt | .ge => Ty.bool | _ => t
     guard (l.regs[d]? = some dest ∧ l.regs[x]? = some t ∧ l.regs[y]? = some t)
     return .binary d t op inf x y site
@@ -255,9 +262,15 @@ def operation (l : Layout) : Read Instr := do
     let kind ← byte
     let x ← uint
     guard (l.regs[d]? = some b ∧ l.regs[x]? = some a)
-    if l.library && kind == 2 then
-      guard (a = .u64 ∧ b = .u32)
-      return .access (.trunc d x)
+    if kind == 2 then
+      if l.library then
+        guard (a = .u64 ∧ b = .u32)
+        return .access (.trunc d x)
+      guard (b.width ≥ 8 ∧ b.width < a.width ∧ b ≠ .i64)
+      return .trunc d x a b
+    if kind == 9 && a == .u64 && b == .i64 then
+      guard (!l.library)
+      return .toSigned d x site
     guard ((kind = 1 ∧ 8 ≤ a.width ∧ a.width < b.width) ∨
       (kind = 9 ∧ a = .i64 ∧ b = .u64))
     return .extend d x a b
@@ -337,6 +350,7 @@ def terminator (l : Layout) : Read Instr := do
     match k with
     | 0 => return .trap .overflow i
     | 1 => return .trap .divisionByZero i
+    | 2 => guard (!l.library); return .trap .shiftOutOfBounds i
     | 3 => guard (l.types.any Ty.isBytes); return .trap .bounds i
     | 4 => return .trap .requiresClause i
     | 5 => return .trap .ensuresClause i
@@ -397,7 +411,7 @@ def effects (ops : List Instr) : Read Unit := do
   zeros edges
 
 def writeReg : Instr → Option Nat
-  | .copy (.reg d) .. | .const d .. | .binary d .. | .extend d ..
+  | .copy (.reg d) .. | .const d .. | .binary d .. | .extend d .. | .trunc d .. | .toSigned d ..
   | .tuple d .. | .project d .. | .call d .. => some d
   | .memory (.fill d ..) | .memory (.load d ..) => some d
   | .access (.length d ..) | .access (.index d ..)
@@ -410,7 +424,7 @@ def update (live : List Loc) (op : Instr) : Option (List Loc) := do
     guard (s ∈ live)
     -- Overwriting a slot cannot leave a second copy live after a take.
     return (if take then live.erase s else live).insert d
-  | .extend d x .. | .call d _ x _ | .access (.trunc d x) | .memory (.fill d _ x) =>
+  | .extend d x .. | .trunc d x .. | .toSigned d x _ | .call d _ x _ | .access (.trunc d x) | .memory (.fill d _ x) =>
     guard (.reg x ∈ live)
     return .reg d :: live
   | .access (.index d s i ..) | .memory (.load d s i ..) =>
@@ -622,6 +636,9 @@ def envelope : Read Program := do
   guard names.Nodup
   zeros 2 -- runtime, library
   let some p := link bodies (names.head?.getD []) | failure
+  -- Report literals above 64 require binary quotation. Inspect the
+  -- entire linked program, including any inlined helpers.
+  guard (p.result == .i64 || p.owned || p.wordOps || !p.wide)
   return p
 
 end Wire

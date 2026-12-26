@@ -178,7 +178,7 @@ test "changing the u32 midpoint_u32 contract or body rejects relabeled and reche
     check_contract_or_body_changes(true)?
 }
 
-test "runtime contracts can truncate integers but the unsigned extension rule cannot" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+test "truncation in runtime contracts retains the low bits and changes the checked obligations" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let head = "fn f(x: u16) -> u16"
     let p = compile("$head ensures { r => r == x } { x }","f")?
     let e = generate(p,MAX_SEARCH)?
@@ -188,8 +188,11 @@ test "runtime contracts can truncate integers but the unsigned extension rule ca
         repack(mut q)?
         let blocks = q.module.functions[0].function.blocks
         assert blocks.any(|b| b.insts.any(|i| i.op is .Cast { kind: .IntTrunc, .. }))
-        assert (try generate(q,MAX_SEARCH)) is .Err(Problem { why: "unsupported BIR instruction: Cast" })
-        assert (try replay(q,relabel(q,e)?)) is .Err(Problem { why: "unsupported BIR instruction: Cast" })
+        let t = trace(q)?
+        assert t.values.any(|v| v.width == 8 && v.expr is .Trunc)
+        assert normal_value(q,t,[257],"truncated predicate")? == 257
+        if clause.starts_with("requires") { assert t.observe([259])? is .Excluded }
+        assert (try replay(q,relabel(q,e)?)) is .Err
     }
 }
 
