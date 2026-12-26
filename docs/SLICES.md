@@ -157,6 +157,40 @@ blood-oath replay examples example.first_diff build/first_diff.ogp \
   --frozen "$s/first_diff.oath" --expect-claim "$diff"
 ```
 
+## Count matches in arbitrary order
+
+[`audit.count_lt`](../examples/slices/count_lt.blood) visits **every**
+element, including those after the first failed comparison. For any key
+and length fitting `u32`, its [reference](../examples/slices/tally.proof)
+is `length(filter(x => x < key, xs))`. The exactness condition is always
+true. The [invariant](../examples/slices/count_inv.proof) maintains
+`hits ≤ i ≤ xs.len` and `hits + CountLT(drop(i,xs),key) = CountLT(xs,key)`.
+The length of the unexamined suffix decreases on both paths.
+
+```bash
+s=examples/slices
+count=cc04f940b0e87f9d2578962b0c13e5157ead280836235a5e8912e34d66d271d8
+blood-oath prove "$s/count_lt.blood" audit.count_lt --frozen "$s/count_lt.oath" \
+  --expect-claim "$count" --proof "$s/count_lt_short.proof" --budget 0 \
+  --out build/count_lt.ogp --costs --json > build/count_lt.json
+blood-oath replay "$s/count_lt.blood" audit.count_lt build/count_lt.ogp \
+  --frozen "$s/count_lt.oath" --expect-claim "$count"
+```
+
+Compare the [13-line attachment](../examples/slices/count_lt_short.proof)
+with the [explicit statements](../examples/slices/count_lt.proof). The
+[cost comparison](BENCHMARKS.md#attachment-size-and-cost) includes both.
+The [Blood source](../examples/slices/count_lt.blood) also contains a
+`<=` variant. This command exits 1: the
+[pointwise proof](../examples/slices/count_lt_bug.proof) establishes
+`1`, while the loop returns `3`.
+
+```bash
+blood-oath prove "$s/count_lt.blood" audit.count_lt_bug --frozen "$s/count_lt_bug.oath" \
+  --expect-claim "$count" --proof "$s/count_lt_bug.proof" --budget 0 \
+  --counterexample '[[2,1,2],2]:1' --out build/count_lt_bug.ocv
+```
+
 ## Refute a slice implementation
 
 The point syntax is a JSON argument list followed by `:EXPECTED` or
@@ -207,7 +241,8 @@ reads `b[i]`. On the other branch the result is the low 32 bits of `i`.
 2. Run `prove` with the function name, `--frozen`, `--expect-claim` and
    `--dump-obligations`. Save the output as a separate `.proof` file.
    Keep `import spec` first. Put private lemmas in additional imports.
-3. Fill in `entry` and `live`. For a caller with a midpoint helper the
+3. Fill in `entry` and `live` or supply their [complete terms](PROOFS.md#short-attachments).
+   For a caller with a midpoint helper the
    template also includes `swap`. Keep that theorem on the left side of
    a substitution; you can omit it for an individual proof.
 4. Replace `--dump-obligations` with `--proof FILE.proof --out FILE.ogp`.

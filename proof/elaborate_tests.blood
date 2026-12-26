@@ -68,7 +68,7 @@ test "unfolding a transparent alias stops at a theorem even with its proof in ha
         spec.replay(proof.view_of())?
         decoded.replay(proof.view_of())?
         let bad = "theorem reuse -> alias == $n"
-        assert (try elaborate("$source $bad { refl }")) is .Err(Diagnostic { code: "type" })
+        assert (try elaborate("$source $bad { refl }")) is .Err(Diagnostic { code: "E_GOAL_MISMATCH" })
         let false_law = statements("theorem hidden -> Nat; $alias $bad;")?
         let forged = false_law.statements.certificate(c.proofs)?
         assert (try false_law.replay(forged.view_of())) is .Err(Diagnostic { code: "kernel", declaration: "reuse" })
@@ -99,7 +99,7 @@ test "the vector induction hypothesis follows the tail index" {
     let start = "$PLUS def cat(T: Type, n: Nat, m: Nat, xs: Vector<T,n>, ys: Vector<T,m>) ->"
     let body = "{ induction xs { Nil => ys Cons(k, x, tail, ih) => Cons(T, k + m, x, ih) } }"
     verified("$start Vector<T,n + m> $body")?
-    assert (try elaborate("$start Vector<T,n + m + 1> $body")) is .Err(Diagnostic { code: "type" })
+    assert (try elaborate("$start Vector<T,n + m + 1> $body")) is .Err(Diagnostic { code: "E_GOAL_MISMATCH" })
 }
 
 test "a goal diagnostic reports the branch and its named assumptions" {
@@ -185,7 +185,7 @@ test "argument mismatch under a shared transparent function still permits reduct
     verified("def ignore(x: Nat) -> Nat { 0 }
         theorem ok -> ignore(0) == ignore(1) { refl }")?
     let bad = "def keep(x: Nat) -> Nat { x } theorem no -> keep(0) == keep(1) { refl }"
-    assert (try elaborate(bad)) is .Err(Diagnostic { code: "type" })
+    assert (try elaborate(bad)) is .Err(Diagnostic { code: "E_GOAL_MISMATCH" })
 }
 
 test "conversion skips walk of a discarded capacity but checks its type" {
@@ -195,7 +195,7 @@ test "conversion skips walk of a discarded capacity but checks its type" {
         def discard2(x: Nat, y: Nat) -> Nat { 0 }"
     verified("$source theorem lazy -> discard2(walk(capacity(16)), 0) == discard2(0, 0) { refl }")?
     let bad = "$source theorem wrong -> discard2(walk(True), 0) == discard2(0, 0) { refl }"
-    assert (try elaborate(bad)) is .Err(Diagnostic { code: "type" })
+    assert (try elaborate(bad)) is .Err(Diagnostic { code: "E_GOAL_MISMATCH" })
 }
 
 test "dependent applications check later arguments against the instantiated domain" {
@@ -207,7 +207,7 @@ test "dependent applications check later arguments against the instantiated doma
         theorem exposed(n: Nat) -> id(Nat -> Nat,id(Nat),n) == n { refl }
         theorem unfolded(n: Nat) -> delayed(Nat,n,0) == n { refl }")?
     let bad = "theorem wrong(n: Nat) -> Nat { let unused = choose(Nat,n,id(Nat),refl(0)); n }"
-    assert (try elaborate("$source $bad")) is .Err(Diagnostic { code: "type" })
+    assert (try elaborate("$source $bad")) is .Err(Diagnostic { code: "E_GOAL_MISMATCH" })
     let hole = "theorem goal(n: Nat) -> Nat { choose(Nat,n,id(Nat),?) }"
     let .Err(d) = try elaborate("$source $hole") else { assert false; return }
     assert d.code == "hole" && d.expected.contains("id") && d.expected.ends_with(" == n")
@@ -267,7 +267,7 @@ test "rewriting under nested binders preserves free variables and checks the new
     // free x; replacing this #0 would incorrectly close the goal.
     let captured = "theorem bad(x: Nat, y: Nat, p: x == y) ->
         forall(a: Nat) -> a == x { rw(p,fn(a) => refl) }"
-    assert (try elaborate(captured)) is .Err(Diagnostic { code: "type" })
+    assert (try elaborate(captured)) is .Err(Diagnostic { code: "E_GOAL_MISMATCH" })
     let dependent = "theorem bad(n: Nat, m: Nat, p: n == m, v: Vector<Nat,n>) ->
         forall(i: Nat) -> Id(Vector<Nat,n>,v,v) { rw(p,fn(i) => refl) }"
     assert (try elaborate(dependent)) is .Err(Diagnostic { code: "motive" })

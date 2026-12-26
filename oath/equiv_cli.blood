@@ -1,6 +1,6 @@
 namespace oath
 
-const EQUIV_USAGE: str = "  blood-oath equiv LEFT FUNCTION RIGHT FUNCTION --frozen FILE.oath [--right-frozen FILE.oath] --expect-claim DIGEST\n    [--left-proof FILE --right-proof FILE] [--out FILE.ogp] [--cache DIR] [--budget N] [--dump] [--json]\n    or --replay FILE.ogp [--dump] [--json]\nEach side accepts a .proof attachment or a linked .ogp pair. Omit both proofs for cache replay.\n"
+const EQUIV_USAGE: str = "  blood-oath equiv LEFT FUNCTION RIGHT FUNCTION --frozen FILE.oath [--right-frozen FILE.oath] --expect-claim DIGEST\n    [--left-proof FILE --right-proof FILE] [--out FILE.ogp] [--cache DIR] [--budget N] [--dump] [--costs] [--json]\n    or --replay FILE.ogp [--dump] [--costs] [--json]\nEach side accepts a .proof attachment or a linked .ogp pair. Omit both proofs for cache replay.\n"
 
 struct Candidate { file: str, target: str, manifest: str = "", proof: str = "" }
 struct EquivOptions {
@@ -12,6 +12,7 @@ struct EquivOptions {
     cache: str = ""
     output: str = ""
     dump: bool = false
+    costs: bool = false
     json: bool = false
 }
 
@@ -29,6 +30,7 @@ fn equiv_options(args: Vec<str>) -> Option<EquivOptions> {
         if !seen.insert(flag.clone()) { return .None }
         i += 1
         if flag == "--json" { opt.json = true; continue }
+        if flag == "--costs" { opt.costs = true; continue }
         if flag == "--dump" { opt.dump = true; continue }
         let value = args.get_cloned(i) ?? return .None
         if value == "" || value.starts_with("--") { return .None }
@@ -102,6 +104,10 @@ struct EquivReport {
     cached: bool = false
     goals: str = ""
     reason: str = ""
+    @std.Json(omit_empty: true)
+    diagnostic: Option<oath.proof.Diagnostic> = .None
+    @std.Json(omit_empty: true)
+    costs: Option<oath.proof.Costs> = .None
 }
 
 fn equiv_report(opt: EquivOptions) -> EquivReport {
@@ -127,6 +133,7 @@ priv fn EquivReport.render(r: EquivReport) -> str {
     }
     if r.cached { out = "$out  cache       replayed\n" }
     if r.evidence != "" { out = "$out  evidence    ${r.evidence}\n" }
+    if r.costs is .Some(c) { out = "$out${c.render()}" }
     if r.goals != "" { out = "$out\n${r.goals}" }
     out
 }
@@ -170,13 +177,14 @@ fn run_equiv(p: Program, q: Program, opt: EquivOptions, mut r: EquivReport) need
         artifact = read_artifact(src)?
         graph = artifact.decode()?
     }
+    let meter = Meter { enabled: opt.costs }
     let cost = if p.views || q.views {
-        let c = view_comparison(p,q,opt,graph)?
+        let c = view_comparison(p,q,opt,graph,mut meter)?
         r.claim = c.left.approved.claim.clone()
         r.left.structured = .Some(view_witness(c.left.approved.request.witness))
         r.right.structured = .Some(view_witness(c.right.approved.request.witness))
         if src == "" {
-            artifact = c.compose(p,q,opt)?
+            artifact = c.compose(p,q,opt,mut meter)?
             graph = artifact.decode()?
         }
         let checked = c.check(graph,mut r,opt.dump)?
@@ -184,12 +192,12 @@ fn run_equiv(p: Program, q: Program, opt: EquivOptions, mut r: EquivReport) need
         c.right.confirm(q)?
         checked
     } else {
-        let c = comparison(p,q,opt,graph)?
+        let c = comparison(p,q,opt,graph,mut meter)?
         r.claim = c.left.approved.claim.clone()
         r.left.witness = c.left.approved.manifest.witness.clone()
         r.right.witness = c.right.approved.manifest.witness.clone()
         if src == "" {
-            artifact = c.compose(opt.left.proof,opt.right.proof)?
+            artifact = c.compose(opt.left.proof,opt.right.proof,mut meter)?
             graph = artifact.decode()?
         }
         let checked = c.check(graph)?
@@ -198,6 +206,8 @@ fn run_equiv(p: Program, q: Program, opt: EquivOptions, mut r: EquivReport) need
         if opt.dump { r.goals = dump_equation(c.equality,p)? }
         checked
     }
+    meter.graph(graph,cost)?
+    r.costs = cost_report(move meter)
     let dest = src.clone()
     if src == "" && opt.cache != "" {
         std.sys.Fs.make_dir_all(opt.cache) ?? fail Problem { why: "cannot create evidence cache at ${opt.cache}" }
@@ -240,7 +250,12 @@ fn equiv_command(args: Vec<str>) -> u8 needs { std.os.Libc, std.sys.Env, std.sys
         let p = tool.checkout(capture_path(opt.left.file,"$dir/left")?,"$dir/db1",opt.left.target,uses_views(opt.left.manifest)?)?
         let q = tool.checkout(capture_path(opt.right.file,"$dir/right")?,"$dir/db2",opt.right.target,uses_views(opt.right.manifest)?)?
         run_equiv(p,q,opt,mut report)?
-    } catch { Problem { why } => report.reason = why }
+    } catch {
+        Problem { why, diagnostic } => {
+            report.reason = why
+            report.diagnostic = move diagnostic
+        }
+    }
     let text = if opt.json { "${std.json.encode(report)}\n" } else { report.render() }
     std.sys.Stdio.write_out(text) ?? return 2
     if report.verdict == "PROVED" { 0 } else { 2 }

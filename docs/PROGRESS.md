@@ -1,17 +1,44 @@
-# Blood Oath 0.4.0: verification report
+# Blood Oath 0.4.1: verification report
 
-Blood Oath 0.4.0 targets [Blood 0.0.23](https://github.com/anomalyco/blood/tree/v0.0.23),
+Blood Oath 0.4.1 targets [Blood 0.0.23](https://github.com/anomalyco/blood/tree/v0.0.23),
 revision `f3fc22cb0beab5bef698feaf274a7d472deb61af`. The wire format remains
 [BIR v31](https://github.com/anomalyco/blood/blob/v0.0.23/compiler/bir/bir.blood#L1-L4)
 and the verification model is `oath-bir-v4`.
 
-**Regenerate linked proofs and proof caches on upgrade.** All eight
-scalar BIR files, 18 mathematical module pairs and seven mathematical
-graph pairs from [0.3.3](https://github.com/komplexkonjugat/blood-oath/blob/v0.3.3/docs/PROGRESS.md)
-are byte-identical. Every linked subject changed. See the [cross-version
-replay results](#build-history-and-replay).
+**Regenerate linked proofs and proof caches on upgrade.** Linked subjects
+include the executable image and sealed standard library. The approved
+Claims and the mathematical proof pins carry over from 0.4.0. See the
+[cross-version replay results](#build-history-and-replay).
 
-## What changed since 0.3.3
+## What changed since 0.4.0
+
+- **[Short attachments](PROOFS.md#short-attachments).** Supply `attach entry`
+  and `attach live` for a positive proof, or `attach domain` and, for a
+  wrong result, `attach expected`. The consumer reconstructs each expected
+  type. Explicit signatures still work. Supporting lemmas remain ordinary
+  declarations and every delivered proof goes through the same checker.
+- **[Diagnostics](PROOFS.md#read-a-failed-conversion).** `E_GOAL_MISMATCH`
+  identifies the file, position, declaration, local assumptions, expected
+  and inferred terms and conversion site. A budget record distinguishes
+  a failed comparison from exhausted resources.
+- **[Cost reports](PROOFS.md#inspect-proof-costs).** `--costs` attributes
+  fuel, conversion, table sizes and remaining budgets to each declaration,
+  module and graph. The optional [observer](../proof/costs.blood) uses
+  existing checker operations. Reports stay local to the command.
+- **[Supported combinations](SUPPORT.md).** Examples distinguish proved
+  programs, execution tests and explicit refusals for scalars, calls,
+  loops, recursion, tuples and immutable slices. The supported BIR
+  fragment and the [formal semantics](#proved-in-lean) are unchanged.
+
+The [paired measurements](BENCHMARKS.md#attachment-size-and-cost) cover
+`binary_search`, `first_diff` and a new [counting loop](SLICES.md#count-matches-in-arbitrary-order).
+The three `entry`/`live` attachments went from 119 to 35 lines in total.
+For each pair the statement and certificate files were byte-identical.
+The [counting specification](../examples/slices/tally.proof) uses the length
+of a filtered list. The code counts in a single pass. Replacing `<` with
+`<=` returns `3` instead of `1` at `[[2,1,2],2]`.
+
+## Verified slice examples
 
 The [binary search walkthrough](SLICES.md) starts with one scalar
 certificate and uses it inside two loops over borrowed `[u32]` slices.
@@ -25,14 +52,15 @@ length. Only the exact insertion position depends on sortedness.
 | [Two midpoint substitutions](SLICES.md#substitute-a-helper) | Replacing `midpoint_u32` with `midpoint_alt` preserves each caller's result throughout the **whole** safety domain, including unordered inputs. |
 | [Three failed searches](SLICES.md#refute-a-slice-implementation) | With key `1` in `[1,1]`, the upper search returns `2` under a lower-bound claim requiring `0`. A missing length guard traps on `[]`. An adjacent-only helper denies the first call `(0,2)`. |
 | [`first_diff`](../examples/first_diff.blood) | Return the first unequal index or the shorter length. Each length fits `u64`; only the shorter must fit `u32`. On `[1,3]` and `[1,2]`, a one-sided comparison misses the mismatch and returns `2` instead of `1`. |
+| [`count_lt`](../examples/slices/count_lt.blood) | For any `u32` slice whose length fits `u32`, return the number of elements strictly below the key. The [reference](../examples/slices/tally.proof) counts by filtering, with no sortedness assumption. |
 
-Both searches and the two-slice comparison use the same verifier. Each
-adds Blood source, a manifest, a reference and proof attachments. The
-[proof kernel](../kernel/core/), its checking limits, the [49-line compiler
+Both searches, the two-slice comparison and the counting loop use the
+same verifier. Each adds Blood source, a manifest, a reference and proof
+attachments. The [proof kernel](../kernel/core/), its checking limits, the [49-line compiler
 patch](../integration/blood-0.0.23.patch) and the [standalone mathematical
 manifest](../integration/proofs.sha256) are unchanged.
 
-Independent verification now separates the [general soundness proofs](#proved-in-lean)
+Independent verification separates the [general soundness proofs](#proved-in-lean)
 from compiled checks of the distributed artifacts. Expensive reductions
 of individual certificates are [available on demand](#per-artifact-certification).
 
@@ -115,7 +143,7 @@ These are **local** clean-checkout results on Linux x86-64 with Blood
 for source and artifact identities, timings and resource limits.
 
 - **Blood.** The [verification driver](../integration/verify.blood) reported
-  zero lint findings, **105/105 VM** and **289/289 native** tests. No cached,
+  zero lint findings, **111/111 VM** and **299/299 native** tests. No cached,
   skipped, refused or omitted tests. All 49 proof benchmark samples and 56
   replay samples passed the work and size checks.
 - **Independent replay.** The [compiled Lean checker](../lean/Verify.lean)
@@ -138,11 +166,34 @@ for source and artifact identities, timings and resource limits.
   The eight BIR observations have separate caps of 512 steps and 8,192
   bytes in aggregate. With only `Quot.sound`, `propext` and `Classical.choice`
   allowed, [the external checker](../lean/README.md#independent-kernel-check)
-  `nanoda` checked **201 theorem roots / 7,226 declarations** by default
-  and **280 roots / 8,436 declarations** with `--full-artifacts`. Both
-  exports were rejected when `Classical.choice` was withheld. All 19
-  [metered replay units](BENCHMARKS.md#kernel-replay) in the optional run
-  stayed below 3.5 GiB peak RSS.
+  `nanoda` checked **201 theorem roots / 7,226 declarations**. It rejected
+  the export when `Classical.choice` was withheld. The latest optional
+  `--full-artifacts` measurement is from **0.4.0**: 280 roots and 8,436
+  declarations, with all 19 [metered replay units](BENCHMARKS.md#kernel-replay)
+  below 3.5 GiB peak RSS. The 0.4.1 run used the default mode.
+- **Attachment checking.** [Contract](../integration/attachment_tests.blood),
+  [frozen](../integration/frozen_tests.blood) and [slice](../integration/slice_tests.blood)
+  proofs produced identical evidence with explicit and short forms.
+  In a separate check, we used shorthand for three contract proofs, four
+  frozen scalar proofs, five slice proofs and four slice refutations.
+  All 16 results and the four comparisons reproduced the packaged
+  evidence byte for byte.
+  Missing, duplicate or out-of-order roles, invalid references, false
+  pointwise answers and an absent substitution theorem were refused.
+  [Conversion failures](../proof/diagnostic_tests.blood) retain their local
+  context. The [cost tests](../proof/cost_tests.blood) check a permuted
+  import closure; the [boundary cases](../integration/graph_budget_tests.blood)
+  exercise 2,000,000 ticks per module, 16,000,000 per graph, 32,768 and
+  262,144 table nodes and a shared 65,536-node arena.
+- **Counting loop.** The [authoring tests](../integration/authoring_tests.blood)
+  compare both forms, cold replay and zero-budget cache hits. Separate
+  checks refused a changed implementation, specification or witness and
+  identified a type error in an imported helper. Stock Blood VM and native
+  runs compared both loops against counts computed by subtraction on
+  1,364 cases each: all lengths 0–4 over `{0, 1, 2, 2³²−1}` and all four
+  keys. Standalone Lean replayed the mathematical graph. This source
+  exercise has no independent Lean BIR validation and adds no files to
+  the 111-artifact proof corpus.
 - **Read-only inputs.** [Blood tests](../integration/slice_tests.blood)
   checked new, cold and zero-budget cached proofs and refutations for all
   eleven slice cases. The stock compiler passed four tests each in VM and
@@ -158,7 +209,9 @@ for source and artifact identities, timings and resource limits.
   the 52 top-level [library files](../math/) as a graph root, including
   the [immutable library](../math/views.proof). All 52 graphs passed
   Blood replay from source and bytes and the compiled Lean checker.
-  The eight shipped mathematical graphs matched byte for byte.
+  The eight shipped mathematical graphs matched byte for byte. Across
+  all 45 distributed pairs, `--costs` reproduced the checking totals;
+  declaration fuel and node counts summed to the corresponding module totals.
   The [incorrect vector length](../math/rejected/append_length.proof) failed
   type checking as expected.
 - **Compatibility.** The [CLI tests](../integration/cli_tests.blood)
@@ -231,7 +284,7 @@ Use the [same archive checks as CI](../.github/workflows/verify.yml):
 (
   set -eu
   cd build
-  archive=blood-oath-0.4.0-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz
+  archive=blood-oath-0.4.1-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz
   sha256sum -c "$archive.sha256"
   tar -xzf "$archive" blood-oath/proofs
   cd blood-oath
@@ -292,15 +345,20 @@ There are three separate kinds of stored state:
   entry usable. Oath still reconstructs the obligations and checks all
   proof terms on every hit.
 
-We exchanged the 12 shared linked pairs between Blood Oath 0.3.3 and 0.4.0.
-Their ordered imports, statement terms, definitions and proof terms were
-identical. Only the `entry_`, `live_` and `equiv_` labels and the digests
-that depend on them changed. Each verifier used its own source, manifest
-and sealed store. Raw replay accepted all 12 pairs from the other build.
-Linked replay refused all 12 explicitly and again under the local cache
-keys with `--budget 0`. Restoring each verifier's own pairs restored all
-12 hits. Each verifier also rejected the other's `naive` counterexample
-and standard library.
+We exchanged **all 23 linked results** between the local 0.4.0 and 0.4.1
+builds: six contract pairs, 13 graph pairs and four OCV3 records. All 17
+BIR files, 18 mathematical module pairs and eight mathematical graph pairs
+were byte-identical across builds. In the linked proofs we compared the
+ordered imports, statement terms, definitions and proof terms, including
+the four enclosed pointwise graphs. All matched. Subject labels and the
+digests that depend on them changed.
+
+Each verifier used its own source, manifest and sealed store. Raw Blood
+and standalone Lean replay accepted the mathematics from both builds.
+Linked replay refused each of the 23 foreign results explicitly and again
+under the local cache keys with `--budget 0`. Restoring the local files
+restored all 23 hits, including the four refutations. Each verifier also
+rejected the other's `naive` counterexample and standard library.
 
 We repeated the exchange with two [frozen counterexamples](FROZEN.md#refute-a-wrong-result)
 at input 5: a return of 6 instead of 10, and a failed `requires x < 5`.

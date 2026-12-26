@@ -58,7 +58,8 @@ test "a translator erasing a discarded read or substituting a verified but unlin
             assert observe_library(q,trace(q)?,xs)? is .Normal(1)
             faulty.leaf = .Some(leaf_goals(q.leaf(q.leaves[0].id)?,lib[0])?)
         }
-        let artifact = faulty.attachment(p,"$VIEW_FIXTURE/$name.proof",MAX_SEARCH)?
+        let meter = Meter {}
+        let artifact = faulty.attachment(p,"$VIEW_FIXTURE/$name.proof",MAX_SEARCH,mut meter)?
         let graph = artifact.decode()?
         let root = graph.len()-1
         faulty.check(graph,root)?

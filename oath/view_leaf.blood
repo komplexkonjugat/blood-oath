@@ -52,7 +52,7 @@ fn LeafGoals.portable(a: LeafGoals) -> Goals {
     g
 }
 
-fn LeafGoals.segment(a: LeafGoals, q: Program, machine: oath.core.Segment, budget: u64, file: Option<str>)
+fn LeafGoals.segment(a: LeafGoals, q: Program, machine: oath.core.Segment, budget: u64, file: Option<str>, mut meter: Meter)
     -> oath.core.Segment needs { std.sys.Fs } fails { Problem }
 {
     let proofs: Vec<oath.core.Terms> = []
@@ -69,7 +69,7 @@ fn LeafGoals.segment(a: LeafGoals, q: Program, machine: oath.core.Segment, budge
             let bytes = std.sys.Fs.read_regular_bounded(path,oath.proof.MAX_BYTES)
                 ?? fail Problem { why: "cannot read scalar attachment at $path" }
             let text = std.bytes.to_str(bytes.view_of()) ?? fail Problem { why: "invalid scalar attachment" }
-            proofs.append_move(attached(a.portable(),a.body,text,false)?)
+            proofs.append_move(meter.attached(a.portable(),a.body,text,false,path,"callee")?)
         } else {
             if budget == 0 || budget < a.body.events.len() || budget > MAX_SEARCH {
                 fail Problem { why: "scalar proof search budget exhausted; supply --callee-proof or replay a linked graph" }

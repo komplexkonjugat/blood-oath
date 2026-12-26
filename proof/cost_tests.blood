@@ -1,0 +1,94 @@
+namespace oath.proof
+
+priv fn totals(p: CostPass, dag: bool) {
+    let remaining = if dag { oath.core.GRAPH_FUEL } else { oath.core.MODULE_FUEL }
+    let nodes = if dag { oath.core.GRAPH_NODES } else { oath.core.MAX_MODULE_NODES }
+    let conversion = 0u64
+    let peak = 0u64
+    for i in 0..p.modules.len() {
+        let m = p.modules[i]
+        assert m.index == i
+        let w = m.work
+        let fuel = 0u64
+        let size = m.reserved_nodes
+        let equal = 0u64
+        let high = 0u64
+        for j in 0..m.declarations.len() {
+            let d = m.declarations[j]
+            assert d.name != "" && d.index == j
+            let charge = d.work
+            assert charge.nodes == d.statement_nodes+d.definition_nodes+d.proof_nodes
+            assert charge.fuel == charge.synthesis_fuel+charge.conversion_fuel+charge.traversal_fuel
+            assert charge.arena_nodes_remaining+charge.peak_nodes == oath.core.MAX_NODES
+            fuel += charge.fuel
+            size += charge.nodes
+            equal += charge.conversion_fuel
+            high = std.num.max(high,charge.peak_nodes)
+            assert fuel+charge.fuel_remaining == std.num.min(remaining,oath.core.MODULE_FUEL)
+            assert size+charge.nodes_remaining == std.num.min(nodes,oath.core.MAX_MODULE_NODES)
+        }
+        assert fuel == w.fuel && equal == w.conversion_fuel && high == w.peak_nodes && size == w.nodes
+        assert w.fuel_remaining+fuel == std.num.min(remaining,oath.core.MODULE_FUEL)
+        assert w.nodes_remaining+size == std.num.min(nodes,oath.core.MAX_MODULE_NODES)
+        conversion += equal
+        peak = std.num.max(peak,high)
+        remaining -= fuel
+        nodes -= size
+    }
+    let w = p.work
+    assert w.fuel_remaining == remaining && w.nodes_remaining == nodes
+    assert w.fuel+remaining == (if dag { oath.core.GRAPH_FUEL } else { oath.core.MODULE_FUEL })
+    assert w.nodes+nodes == (if dag { oath.core.GRAPH_NODES } else { oath.core.MAX_MODULE_NODES })
+    assert w.conversion_fuel == conversion && w.peak_nodes == peak
+    assert w.fuel == w.conversion_fuel+w.synthesis_fuel+w.traversal_fuel
+}
+
+test "costs account for every table and separate source traversal from core conversion" {
+    let text = "def step(n: Nat) -> Nat { induction n { Zero => 0 Succ(k,ih) => Succ(ih) } }
+                theorem two -> step(2) == 2 { refl }"
+    let plain = elaborate(text)?
+    let c = elaborate_sources([text.clone()],true)?
+    let certified = c.certify()?
+    assert c.elaboration == plain.elaboration && c.nodes == plain.nodes && certified == plain.certify()?
+    assert plain.profile.declarations.len() == 0
+    let authoritative = c.replay_cost(certified.view_of())?
+    let costs = module_costs(c.statements,c.proofs,authoritative)?
+    totals(costs,false)
+    assert costs.work.conversion_fuel > 0 && costs.work.traversal_fuel == 0
+    assert costs.modules[0].declarations[0].definition_nodes > 0 && costs.modules[0].declarations[1].proof_nodes > 0
+    let profile = ModuleCost.single(move c.profile,"source")
+    totals(profile,false)
+    assert profile.work.fuel == c.elaboration.fuel && profile.work.peak_nodes == c.elaboration.peak_nodes
+    assert profile.work.nodes == c.nodes && profile.work.traversal_fuel > 0
+    assert (try module_costs(c.statements,c.proofs,oath.core.Usage {})) is .Err(Diagnostic { code: "costs" })
+    let spec = statement_sources([text],true)?
+    assert spec.profile.declarations[1].proof_nodes == 0 && spec.profile.work.nodes < c.nodes
+}
+
+test "cost attribution respects permuted shared closures and the authoritative graph budget" {
+    let imports: Vec<Imports> = [
+        Imports { name: "a" },Imports { name: "b" },Imports { name: "x", deps: [0,1] },
+        Imports { name: "y", deps: [1,0] },Imports { name: "root", deps: [2,3] }
+    ]
+    let files: Vec<str> = ["def n -> Nat { 0 }","def t -> Bool { True }","theorem p -> n == 0 { refl }",
+        "theorem q -> t == True { refl } theorem r -> n == n { refl }","theorem done -> n == n { trans(p,r) }"]
+    let plain = elaborate_graph(imports,files)?
+    let c = elaborate_graph(imports,files,false,.None,.None,.None,.None,oath.core.Module {},ElabOptions { costs: true })?
+    let direct = oath.core.check_graph(c.graph)?
+    let frames = encode_graph(c.graph)?
+    let old = encode_graph(plain.graph)?
+    assert frames.statements == old.statements && frames.evidence == old.evidence
+    let graph = decode_graph(frames.statements.view_of(),frames.evidence.view_of())?
+    let cost = graph_costs(graph,direct)?
+    totals(cost,true)
+    totals(c.profile,true)
+    assert c.elaboration == plain.elaboration && c.profile.work.fuel == plain.elaboration.fuel
+    assert c.profile.work.peak_nodes == plain.elaboration.peak_nodes && c.profile.work.nodes == direct.nodes
+    assert cost.work.conversion_fuel == direct.conversion_fuel && cost.work.fuel == direct.fuel
+    assert cost.modules[3].declarations[0].name == "q" && cost.modules[3].declarations[1].name == "r"
+    assert oath.core.check_graph(graph,direct.fuel)? == direct
+    assert (try oath.core.check_graph(graph,direct.fuel-1)) is .Err(oath.core.Rejection { reason: .Limit })
+    let altered = direct
+    altered.conversion_fuel += 1
+    assert (try graph_costs(graph,altered)) is .Err(Diagnostic { code: "costs" })
+}

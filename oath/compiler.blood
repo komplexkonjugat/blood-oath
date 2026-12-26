@@ -2,7 +2,7 @@
 /// own tools. All temporary state belongs to this invocation.
 namespace oath
 
-struct Problem { why: str, site: Option<Site> = .None }
+struct Problem { why: str, site: Option<Site> = .None, diagnostic: Option<oath.proof.Diagnostic> = .None }
 pub struct Source {
     definition: blood_core.DefName
     name: str

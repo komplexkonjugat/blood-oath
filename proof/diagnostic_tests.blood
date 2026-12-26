@@ -1,0 +1,40 @@
+namespace oath.proof
+
+test "mismatches preserve the local context and identify the failed conversion" {
+    let prefix = "theorem mistake(n: Nat) -> n == n {\n  let alias = n;\n  "
+    for (body,site,expected,inferred) in [
+        ("refl(True)","goal","n == n","True == True"),
+        ("refl(Succ(True))","function argument","Nat","Bool"),
+        ("trans(refl(n),refl(0))","trans endpoint","n","0"),
+        ("let x: Nat = True; refl","let annotation","Nat","Bool")
+    ] {
+        let .Err(d) = try elaborate("$prefix$body }") else { assert false; return }
+        assert d.code == "E_GOAL_MISMATCH" && d.declaration == "mistake"
+        assert d.at.line == 3 && d.at.column >= 3 && d.conversion_site == site
+        assert d.expected == expected && d.inferred == inferred
+        let .Some(b) = d.budget else { assert false; return }
+        assert b.cause == "none" && b.fuel_remaining > 0 && b.arena_nodes_remaining > 0
+        assert d.assumptions.len() == 2 && d.assumptions[0].name == "n" && d.assumptions[1].name == "alias"
+        assert d.describe().contains("alias: Nat") && d.describe().contains(site)
+    }
+}
+
+test "fuel exhaustion during conversion is distinct from a failed equality or node export" {
+    // Two weak-head checks for the parameter and result sorts leave
+    // exactly zero ticks for the conversion of the body.
+    let e = Elab { k: oath.core.Kernel { sig: oath.core.signature(), fuel: 2 } }
+    let tight = parse("theorem tight(n: Nat) -> Nat { 0 }",false)?
+    let .Err(Diagnostic { code, declaration, budget, assumptions, conversion_site, expected, inferred }) =
+        try e.compile_items(tight,oath.core.MAX_MODULE_NODES) else { assert false; return }
+    assert code == "limit" && declaration == "tight" && conversion_site == "goal"
+    assert assumptions.len() == 1 && expected == "Nat" && inferred == "Nat"
+    let .Some(b) = budget else { assert false; return }
+    assert b.cause == "fuel" && b.fuel_remaining == 0 && b.arena_nodes_remaining > 0
+    let tree = parse("theorem small -> Nat { 1 }",false)?
+    let full = Elab { k: oath.core.Kernel { sig: oath.core.signature() } }
+    let .Err(d) = try full.compile_items(tree,3) else { assert false; return }
+    assert d.declaration == "small" && d.code == "limit"
+    let .Some(cap) = d.budget else { assert false; return }
+    assert cap.cause == "export_nodes" && cap.fuel_remaining > 0 && cap.export_nodes_remaining == .Some(0)
+    assert d.describe().contains("0 export nodes")
+}

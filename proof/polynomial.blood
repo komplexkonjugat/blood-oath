@@ -36,7 +36,7 @@ priv fn apply2(mut e: Elab, op: u32, a: u32, b: u32) -> u32 fails { oath.core.Re
 priv fn Polynomial.merge(mut p: Polynomial, mut e: Elab, op: u32, x: u32, y: u32, depth: u64)
     -> Normal fails { Diagnostic, oath.core.Refusal }
 {
-    e.k.tick(depth)?
+    e.walk(depth)?
     let add = op == p.plus
     let unit = if add { p.zero } else { p.one }
     if e.matches(x,unit,0,0,0)? {
@@ -72,7 +72,7 @@ priv fn Polynomial.merge(mut p: Polynomial, mut e: Elab, op: u32, x: u32, y: u32
 priv fn Polynomial.distribute(mut p: Polynomial, mut e: Elab, x: u32, y: u32, depth: u64)
     -> Normal fails { Diagnostic, oath.core.Refusal }
 {
-    e.k.tick(depth)?
+    e.walk(depth)?
     if x == p.zero { return Normal { term: p.zero, proof: e.lemma("product.zero_mul",[y])? } }
     if y == p.zero { return Normal { term: p.zero, proof: e.lemma("product.mul_zero",[x])? } }
     if operands(e,x,p.plus) is .Some((a,b)) {
@@ -92,7 +92,7 @@ priv fn Polynomial.distribute(mut p: Polynomial, mut e: Elab, x: u32, y: u32, de
 priv fn Polynomial.reduce(mut p: Polynomial, mut e: Elab, id: u32, depth: u64)
     -> Normal fails { Diagnostic, oath.core.Refusal }
 {
-    e.k.tick(depth)?
+    e.walk(depth)?
     if e.k.at(id) is .Const(.Zero) { return Normal { term: p.zero, proof: e.same_nat(p.zero)? } }
     if e.matches(id,p.one,0,0,0)? { return Normal { term: p.one, proof: e.same_nat(p.one)? } }
     let op = p.plus

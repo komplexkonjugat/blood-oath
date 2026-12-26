@@ -19,7 +19,8 @@ priv fn translator_fault(dir: str, name: str, opt: Options, p: Program, t: Trace
     let good = frozen_roots(a,trace(p)?,key)?
     let bad = frozen_roots(a,t,key)?
     for role in 0..2 { assert good.spec.entries[role].statement != bad.spec.entries[role].statement }
-    let artifact = Artifact { frames: attachment_graph(a,bad,"$dir/goal.proof")? }
+    let meter = Meter {}
+    let artifact = Artifact { frames: meter.attachment_graph(a,bad,"$dir/goal.proof")? }
     let graph = artifact.decode()?
     require_roots(a,bad,graph)?
     let _ = checked_graph(graph)?
@@ -168,7 +169,8 @@ test "a translator omitting an arithmetic guard can still produce a valid raw gr
         .replace("sum_ok(x,h),","")
     std.sys.Fs.write_atomic("$dir/bounds.proof",std.sys.Fs.read_text("examples/frozen/bounds.proof")?)?
     std.sys.Fs.write_atomic("$dir/missing.proof",proof)?
-    let artifact = Artifact { frames: attachment_graph(a,bad,"$dir/missing.proof")? }
+    let meter = Meter {}
+    let artifact = Artifact { frames: meter.attachment_graph(a,bad,"$dir/missing.proof")? }
     let graph = artifact.decode()?
     require_roots(a,bad,graph)?
     let _ = checked_graph(graph)?

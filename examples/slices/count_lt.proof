@@ -1,0 +1,39 @@
+import spec
+import count_inv
+
+theorem entry(xs: List<Nat>, key: Nat) ->
+    let n = length(Nat,xs);
+    let C = And(Nat,Nat);
+    Terminates(both(both(both(words32(xs),le(n,capacity(64))),both(le(key,capacity(32)),True)),FitsCount(xs,key)),
+        fn(r) => And(Le(r,Size(xs,key)),Holds(Always(xs,key)) -> r == CountLT(xs,key)),
+        fn(k) => visits(C,fn(s: C, more: C -> machine.Run) =>
+            let i = fst(s);
+            let hits = snd(s);
+            let safe = le(i+1,capacity(32));
+            branch(lt(i,n),guard(lt(i,n),branch(lt(read32(xs,i),key),
+                guard(le(hits+1,capacity(32)),guard(safe,more(pair(i+1,hits+1)))),
+                guard(safe,more(pair(i+1,hits))))),returned(hits)),k,pair(0,0))) {
+    fn(h) =>
+    let legal = both(both(words32(xs),le(length(Nat,xs),capacity(64))),both(le(key,capacity(32)),True));
+    let fit = both_right(legal,FitsCount(xs,key),h);
+    loop_total(Cursor,Counting(xs,key),Remaining(xs),CountResult(xs,key),count_step(xs,key),
+        count_progress(xs,key,fit),pair(0,0),pair(refl,pair(refl,refl)))
+}
+
+theorem live ->
+    let xs = Link(Nat,2,Link(Nat,1,Link(Nat,2,Empty(Nat))));
+    let n = length(Nat,xs);
+    let C = And(Nat,Nat);
+    Live(both(both(both(both(words32(xs),le(n,capacity(64))),both(le(2,capacity(32)),True)),FitsCount(xs,2)),
+              Always(xs,2)),
+        fn(k) => visits(C,fn(s: C, more: C -> machine.Run) =>
+            let i = fst(s);
+            let hits = snd(s);
+            let safe = le(i+1,capacity(32));
+            branch(lt(i,n),guard(lt(i,n),branch(lt(read32(xs,i),2),
+                guard(le(hits+1,capacity(32)),guard(safe,more(pair(i+1,hits+1)))),
+                guard(safe,more(pair(i+1,hits))))),returned(hits)),k,pair(0,0))) {
+    let xs = Link(Nat,2,Link(Nat,1,Link(Nat,2,Empty(Nat))));
+    let ok = goal.entry(xs,2,refl);
+    pair(fst(ok),pair(refl,fst(snd(ok))))
+}

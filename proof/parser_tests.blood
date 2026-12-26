@@ -6,11 +6,13 @@ test "operators bind to earlier slots; arrows and equality have different preced
     assert tree.items.len() == 2
     assert tree.items[1].name.at.line == 4
     assert tree.items[1].name.at.column == 9
-    let .Equality { left, .. } = tree.nodes[tree.items[1].result].form else { assert false; return }
+    let .Some(result) = tree.items[1].result else { assert false; return }
+    let .Equality { left, .. } = tree.nodes[result].form else { assert false; return }
     let .Apply { callee, args } = tree.nodes[left].form else { assert false; return }
     assert args.len() == 2 && tree.nodes[callee].form is .Operator(0)
     let decl = parse("def k -> Nat -> Nat -> Nat { fn (x,y) => x }", false)?
-    let .Bind { body, .. } = decl.nodes[decl.items[0].result].form else { assert false; return }
+    let .Some(arrow) = decl.items[0].result else { assert false; return }
+    let .Bind { body, .. } = decl.nodes[arrow].form else { assert false; return }
     assert decl.nodes[body].form is .Bind { lambda: false }
 }
 

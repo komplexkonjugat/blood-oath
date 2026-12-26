@@ -155,7 +155,7 @@ fn archive_name(json: str, target: str) -> str fails { Error } {
            report.get("proof")?.get("admitted")?.as_str() != .Some(admitted) ||
            report.get("proof")?.get("excluded")?.as_str() != .Some(excluded) ||
            report.get("proof")?.get("total")?.as_str() != .Some(total) ||
-           version != "0.4.0" || platform == "" || name.contains("/") || name.contains("\\") {
+           version != "0.4.1" || platform == "" || name.contains("/") || name.contains("\\") {
             fail Error { message: "unexpected $target verification report" }
         }
         name
@@ -362,6 +362,9 @@ fn copy_slice_sources(root: str) needs { std.sys.Fs } fails { std.sys.IoError } 
     std.sys.Fs.make_dir_all("$root/examples/slices")?
     for file in ["search.proof","ranges.proof","replace.proof","interval.proof","midpoint_alt.proof",
                  "lower.oath","upper.oath","lower_alt.oath","upper_alt.oath","lower.proof","upper.proof",
+                 "lower_short.proof","first_diff_short.proof",
+                 "count_lt.blood","count_lt.oath","tally.proof","count_inv.proof","count_lt.proof","count_lt_short.proof",
+                 "count_lt_bug.oath","count_lt_bug.proof",
                  "tie.oath","tie.proof","bounds.oath","bounds.proof","adjacent.oath","adjacent.proof",
                  "prefix.proof","suffix.proof","first_diff.oath","first_diff.proof","first_diff_bug.oath","first_diff_bug.proof"] {
         std.sys.Fs.write("$root/examples/slices/$file", std.sys.Fs.read("examples/slices/$file")?)?

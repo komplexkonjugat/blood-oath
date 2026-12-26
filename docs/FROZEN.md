@@ -116,8 +116,12 @@ the universal result to discharge the normal-return part of `live`.
 Using a lemma such as `within(x,h)` keeps conversion symbolic even at a
 large admission point.
 
-Keep the final module's theorem names, order and signatures exactly as
-printed. Bound variables can be renamed. Qualify names like `machine.add`,
+For explicit theorems, keep the names, order and signatures as printed.
+Bound variables can be renamed. Alternatively use
+[short attachments](PROOFS.md#short-attachments) in the final module.
+For `double`, keep both imports, start with `attach entry := fn(x,h) =>`
+and reuse the `rw` expression. Write `attach live :=` before the `let h`
+expression. Qualify names like `machine.add`,
 `spec.S` and `goal.entry` to resolve collisions. Private lemmas must
 type-check, including their proofs and transitive imports. Put these
 lemmas in imported modules. Only `entry` and `live` belong in the root.
@@ -327,6 +331,14 @@ theorem domain -> Holds(D(5)) { num_le(5,1000000) }
 theorem expected -> S(5) == 10 { num_mul(2,5) }
 ```
 
+The following supplies the same terms against the consumer's two goals:
+
+```text
+import spec
+attach domain := num_le(5,1000000)
+attach expected := num_mul(2,5)
+```
+
 For `INPUT[,INPUT...]:trap`, provide only `domain`. An in-domain entry
 precondition failure counts as a trap because the implementation owes a
 normal return there. The verifier requires the same trap kind, function
@@ -376,7 +388,7 @@ Changing only a private proof can preserve every statement and change
 the evidence ID. Changing the private lemmas can also change the OGS
 digest. Changing the compiler image requires fresh linked evidence.
 
-For example, upgrading from Blood Oath 0.3.3 to 0.4.0 preserves the approved
+For example, upgrading from Blood Oath 0.4.0 to 0.4.1 preserves the approved
 doubling Claim above. The executable and its sealed library change, so the four
 Implementations and both ordered comparisons need new certificates.
 Reuse the reviewed `.proof` sources with the new executable, then replay

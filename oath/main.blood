@@ -1,6 +1,6 @@
 namespace oath
 
-priv const USAGE: str = "Blood Oath verification:\n  blood-oath prove PATH FUNCTION --dump-obligations [--json]\n  blood-oath prove PATH FUNCTION [--proof FILE.proof] [--out FILE.ocp [--emit-bir]] [--cache DIR] [--budget N] [--dump] [--json]\n  blood-oath prove [PATH] [--cache DIR] [--budget N] [--dump] [--json]\n  blood-oath replay PATH FUNCTION EVIDENCE [--dump] [--json]\n  blood-oath claim FILE.oath [--json]\nFor a frozen claim add --frozen FILE.oath --expect-claim DIGEST to named prove or replay.\nUse an independently approved digest. The claim command only computes a candidate.\nFor a frozen refutation add --counterexample INPUT[,INPUT...]:EXPECTED or :trap to prove.\nSlice manifests use a JSON argument list, e.g. --counterexample '[[1,1],1]:0'.\nSupply --proof FILE.proof for the pointwise goals, or inspect them with --dump-obligations.\nFor a slice caller, --dump-obligations --dump-callee shows the selected scalar contract.\nAdd --callee-proof FILE.proof or FILE.ocp to --proof to bypass scalar proof search.\nPATH is a Blood file, package or workspace (default: current directory).\nOmit FUNCTION to select every @oath function. --budget bounds proof search (0 to 200000).\n--dump-obligations prints a proof template without verification. --proof bypasses cache reads.\nContract proofs use .ocs/.ocp, frozen proofs .ogs/.ogp, counterexamples .ocv. --dump prints the checked linked goals.\n--emit-bir writes the linked .bir beside a proved .ocp or .ogp or a slice counterexample .ocv.\nExit: 0 proved or template printed, 1 refuted, 2 unknown or invalid usage.\n"
+priv const USAGE: str = "Blood Oath verification:\n  blood-oath prove PATH FUNCTION --dump-obligations [--json]\n  blood-oath prove PATH FUNCTION [--proof FILE.proof] [--out FILE.ocp [--emit-bir]] [--cache DIR] [--budget N] [--dump] [--costs] [--json]\n  blood-oath prove [PATH] [--cache DIR] [--budget N] [--dump] [--costs] [--json]\n  blood-oath replay PATH FUNCTION EVIDENCE [--dump] [--costs] [--json]\n  blood-oath claim FILE.oath [--costs] [--json]\nFor a frozen claim add --frozen FILE.oath --expect-claim DIGEST to named prove or replay.\nUse an independently approved digest. The claim command only computes a candidate.\nFor a frozen refutation add --counterexample INPUT[,INPUT...]:EXPECTED or :trap to prove.\nSlice manifests use a JSON argument list, e.g. --counterexample '[[1,1],1]:0'.\nSupply --proof FILE.proof for the pointwise goals, or inspect them with --dump-obligations.\nFor a slice caller, --dump-obligations --dump-callee shows the selected scalar contract.\nAdd --callee-proof FILE.proof or FILE.ocp to --proof to bypass scalar proof search.\nPATH is a Blood file, package or workspace (default: current directory).\nOmit FUNCTION to select every @oath function. --budget bounds proof search (0 to 200000).\n--costs reports checked fuel, conversion, nodes and remaining budgets per declaration.\n--dump-obligations prints a proof template without verification. --proof bypasses cache reads.\nContract proofs use .ocs/.ocp, frozen proofs .ogs/.ogp, counterexamples .ocv. --dump prints the checked linked goals.\n--emit-bir writes the linked .bir beside a proved .ocp or .ogp or a slice counterexample .ocv.\nExit: 0 proved or template printed, 1 refuted, 2 unknown or invalid usage.\n"
 
 struct Options {
     file: str
@@ -17,6 +17,7 @@ struct Options {
     output: Option<str> = .None
     cache: Option<str> = .None
     budget: u64 = MAX_SEARCH
+    costs: bool = false
     json: bool = false
     dump: bool = false
     emit_bir: bool = false
@@ -47,6 +48,7 @@ fn options(args: Vec<str>) -> Option<Options> {
         let flag = args[i]
         i += 1
         if flag == "--json" && !opt.json { opt.json = true; continue }
+        if flag == "--costs" && !opt.costs { opt.costs = true; continue }
         if flag == "--dump" && !opt.dump { opt.dump = true; continue }
         if flag == "--dump-callee" && !opt.dump_callee { opt.dump_callee = true; continue }
         if flag == "--emit-bir" && !opt.emit_bir { opt.emit_bir = true; continue }
@@ -84,7 +86,7 @@ fn options(args: Vec<str>) -> Option<Options> {
         let suffix = if opt.counter is .Some { ".ocv" } else if opt.frozen is .Some { ".ogp" } else { ".ocp" }
         if !out.ends_with(suffix) { return .None }
     }
-    if opt.obligations && (opt.dump || opt.output is .Some || opt.attachment is .Some ||
+    if opt.obligations && (opt.dump || opt.costs || opt.output is .Some || opt.attachment is .Some ||
                            opt.cache is .Some || has_budget) { return .None }
     .Some(move opt)
 }
@@ -136,7 +138,9 @@ priv fn check_file(p: Program, opt: Options, path: str, mut report: Report) -> V
         let spec = load(peer(path))?
         e.spec = [b for b in spec.view_of()]
     }
-    let verdict = replay(p,e)?
+    let meter = Meter { enabled: opt.costs }
+    let verdict = meter.replay(p,e)?
+    report.costs = cost_report(move meter)
     if opt.dump && verdict is .Proved { report.goals = dump(e.spec.view_of())? }
     if opt.output is .Some(dest) { store(opt.file,dest,e)? }
     report.evidence = opt.output.clone() ?? path.clone()
@@ -159,8 +163,10 @@ fn run(p: Program, opt: Options, mut report: Report) -> Verdict needs { std.sys.
             return verdict
         }
     }
-    let e = generate(p,opt.budget,opt.attachment)?
-    let verdict = replay(p,e)?
+    let meter = Meter { enabled: opt.costs }
+    let e = meter.generate(p,opt.budget,opt.attachment)?
+    let verdict = meter.replay(p,e)?
+    report.costs = cost_report(move meter)
     if opt.dump && verdict is .Proved { report.goals = dump(e.spec.view_of())? }
     if opt.cache is .Some(dir) {
         try { std.sys.Fs.make_dir_all(dir)? }
@@ -222,15 +228,19 @@ priv fn verify_target(tool: Compiler, mut batch: Checkout, input: Capture, opt: 
             return report
         }
         let verdict = try { run(p, opt, mut report)? } catch {
-            Problem { why, site } => {
+            Problem { why, site, diagnostic } => {
                 if site is .Some(at) { report.unknown_at = .Some(locate(p, at)) }
+                report.diagnostic = move diagnostic
                 report.reason = why
                 return report
             }
         }
         finish(p,opt,move verdict,mut report)?
     } catch {
-        Problem { why } => report.reason = why
+        Problem { why, diagnostic } => {
+            report.reason = why
+            report.diagnostic = move diagnostic
+        }
     }
     report
 }

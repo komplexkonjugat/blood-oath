@@ -73,12 +73,14 @@ struct Comparison {
     equality: Equation
 }
 
-fn comparison(p: Program, q: Program, opt: EquivOptions, graph: Vec<oath.core.Segment>) -> Comparison
+fn comparison(p: Program, q: Program, opt: EquivOptions, graph: Vec<oath.core.Segment>, mut meter: Meter) -> Comparison
     needs { std.sys.Fs } fails { Problem }
 {
     let machine = if graph.len() == 0 { machine_library(p.base)? } else { graph[0].clone() }
-    let a = specification(opt.left.manifest,machine)?
-    let b = specification(opt.right.manifest,machine)?
+    meter.side = "left "
+    let a = meter.specification(opt.left.manifest,machine)?
+    meter.side = "right "
+    let b = meter.specification(opt.right.manifest,machine)?
     if a.claim != opt.expected || b.claim != opt.expected {
         fail Problem { why: "frozen specification differs from --expect-claim" }
     }
@@ -169,21 +171,23 @@ priv fn Comparison.prove(c: Comparison, graph: Vec<oath.core.Segment>, i: u64, j
                         spec: e.spec.clone(), proofs: [g.close(proof)?] }
 }
 
-priv fn Side.evidence(s: Side, path: str) -> Vec<oath.core.Segment> needs { std.sys.Fs } fails { Problem } {
+priv fn Side.evidence(s: Side, path: str, mut meter: Meter) -> Vec<oath.core.Segment> needs { std.sys.Fs } fails { Problem } {
     let artifact = if path.ends_with(".ogp") { read_artifact(path)? } else {
-        Artifact { frames: attachment_graph(s.approved,s.roots,path)? }
+        Artifact { frames: meter.attachment_graph(s.approved,s.roots,path)? }
     }
     let graph = artifact.decode()?
     require_roots(s.approved,s.roots,graph)?
     graph
 }
 
-fn Comparison.compose(c: Comparison, left: str, right: str) -> Artifact needs { std.sys.Fs } fails { Problem } {
+fn Comparison.compose(c: Comparison, left: str, right: str, mut meter: Meter) -> Artifact needs { std.sys.Fs } fails { Problem } {
     let prefix = c.left.approved.prefix.clone()
     prefix.push(c.extra.clone())
     if c.recursion is .Some(extra) { prefix.push(extra.clone()) }
-    let a = c.left.evidence(left)?
-    let b = c.right.evidence(right)?
+    meter.side = "left "
+    let a = c.left.evidence(left,mut meter)?
+    meter.side = "right "
+    let b = c.right.evidence(right,mut meter)?
     try {
         let (graph,i,j) = oath.proof.compose(prefix,a,b)?
         let final = c.prove(graph,i,j)?

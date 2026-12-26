@@ -103,7 +103,8 @@ test "slice replay checks every role and the scalar proof even without an instal
     let q = p.leaf(p.leaves[0].id)?
     let leaf = leaf_goals(q,m)?
     let ps = [m.proofs[i].clone() for i in 0..leaf.prefix_proofs]
-    ps.append_move(attached(leaf.portable(),leaf.body,std.sys.Fs.read_text("$VIEW_FIXTURE/mid.proof")?,false)?)
+    let meter = Meter {}
+    ps.append_move(meter.attached(leaf.portable(),leaf.body,std.sys.Fs.read_text("$VIEW_FIXTURE/mid.proof")?,false)?)
     let spec = leaf.goal.spec
     std.sys.Fs.write_atomic("$dir/mid.ocs",statements(spec)?.view_of())?
     std.sys.Fs.write_atomic("$dir/mid.ocp",spec.certificate(ps)?.view_of())?

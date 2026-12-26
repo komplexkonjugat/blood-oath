@@ -83,6 +83,39 @@ fn Elab.issue(e: Elab, at: Position, code: str, message: str, expected: Option<u
     d
 }
 
+fn Elab.headroom(e: Elab, cause: str, remaining: Option<u64> = .None) -> Budget {
+    Budget { cause: cause.clone(), fuel_remaining: e.k.fuel,
+             arena_nodes_remaining: oath.core.MAX_NODES-e.k.sig.terms.nodes.len(), export_nodes_remaining: remaining }
+}
+
+// Snapshot the active context before unwinding a binder. Rendering reads
+// the bounded term tables and never retries conversion with a larger budget.
+fn Elab.exhausted(e: Elab, at: Position, message: str, cause: str = "", goal: Option<u32> = .None,
+                  remaining: Option<u64> = .None) -> Diagnostic {
+    let d = e.issue(at,"limit",message,goal,.None)
+    let reason = if cause != "" { cause.clone() }
+        else if e.k.fuel == 0 { "fuel" }
+        else if e.k.sig.terms.nodes.len() >= oath.core.MAX_NODES { "arena_nodes" }
+        else { "depth_or_term_limit" }
+    d.budget = .Some(e.headroom(reason,remaining))
+    d
+}
+
+pub fn Diagnostic.describe(d: Diagnostic) -> str {
+    let label = if d.declaration == "" { "" } else { " in ${d.declaration}" }
+    let out = "${d.file}:${d.at.line}:${d.at.column}$label [${d.code}]: ${d.message}"
+    if d.conversion_site != "" { out = "$out at ${d.conversion_site}" }
+    for a in d.assumptions { out = "$out\n  ${a.name}: ${a.ty}" }
+    if d.expected != "" { out = "$out\n  expected  ${d.expected}" }
+    if d.inferred != "" { out = "$out\n  inferred  ${d.inferred}" }
+    if d.budget is .Some(b) {
+        let label = if b.cause == "none" { "" } else { "limit ${b.cause}; " }
+        out = "$out\n  ${label}remaining: ${b.fuel_remaining} fuel, ${b.arena_nodes_remaining} arena nodes"
+        if b.export_nodes_remaining is .Some(n) { out = "$out, $n export nodes" }
+    }
+    out
+}
+
 pub fn refusal(reason: oath.core.Refusal) -> str {
     match reason {
         .Malformed => "malformed term table or incorrect proof count"

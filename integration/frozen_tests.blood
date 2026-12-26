@@ -38,8 +38,22 @@ test "OCV2 CLI binds a checked expectation or domain-only trap and repeats the e
     assert c.get("observed")?.as_u64() == .Some(6u64) && c.get("trap")?.as_str() == .Some("")
     let body = std.sys.Fs.read("$dir/bad.ocv")?
     assert std.bytes.eq(body.view_of()[0..4],"OCV2") && !std.sys.Fs.exists("$dir/bad.ogs")?
+    let short = "import spec\nattach domain := num_le(5,1000000)\nattach expected := num_mul(2,5)"
+    std.sys.Fs.write_atomic("$dir/five.proof",short)?
+    produce.push("--costs")
+    let measured = checked_costs(linked(exe,dir,produce.clone(),1)?,["specification","attachment"])?
+    assert std.sys.Fs.read("$dir/bad.ocv")? == body
+    for bad in ["import spec\nattach domain := num_le(5,1000000)",short.replace("2,5","2,6"),
+                short.replace("attach expected","attach live")] {
+        std.sys.Fs.write_atomic("$dir/five.proof",bad)?
+        assert linked(exe,dir,produce.clone(),2)?.get("verdict")?.as_str() == .Some("UNKNOWN")
+        assert std.sys.Fs.read("$dir/bad.ocv")? == body
+    }
     std.sys.Fs.remove("$dir/five.proof")?
+    replay.push("--costs")
+    hit.push("--costs")
     for result in [linked(exe,dir,replay.clone(),1)?,linked(exe,dir,hit.clone(),1)?] {
+        assert checked_costs(result,["specification"])? == measured
         for field in ["verdict","claim","implementation","subject","witness","evidence_id","graph","goals","counterexample"] {
             assert result.get(field)? == v.get(field)?
         }
@@ -99,6 +113,9 @@ test "a separately approved frozen claim governs source, explicit and zero-budge
     let _ = invoke("blood",dir,["check","."],0)?
     let claim = report(exe,dir,["claim","double.oath"],0)?
     assert claim.get("claim")?.as_str() == .Some(APPROVED_DOUBLE)
+    let inspected = report(exe,dir,["claim","double.oath","--costs"],0)?
+    assert inspected.get("claim")? == claim.get("claim")?
+    assert inspected.get("costs")?.get("elaboration")?.at(0)?.get("phase")?.as_str() == .Some("specification")
     // A manifest has no required suffix. Reject a colliding companion
     // before replacing either of the two graph files.
     let manifest = std.sys.Fs.read_text("$dir/double.oath")?
@@ -125,6 +142,34 @@ test "a separately approved frozen claim governs source, explicit and zero-budge
     let key = fresh.get("subject")?.as_str() ?? ""
     assert key.len == 64 && fresh.get("evidence_id")?.len() == 64
     let _ = invoke(exe,dir,["proof","replay","accepted.ogs","accepted.ogp","--dag"],0)?
+    let short = "import spec\nimport bounds\nattach entry := fn(x,h) =>
+        rw(input_ok(x,h),sum_ok(x,h),pair(refl,twice_value(x)))
+        attach live := let h = within(5,num_le(5,1000000)); pair(h,fst(goal.entry(5,h)))"
+    std.sys.Fs.write_atomic("$dir/short.proof",short)?
+    let attached: Vec<str> = ["prove","double.blood","demo.double","--proof","short.proof",
+                               "--budget","0","--cache","cache","--out","short.ogp","--costs"]
+    let same = linked(exe,dir,attached.clone(),0)?
+    let checked = checked_costs(same,["specification","attachment"])?
+    let measured = hit.clone()
+    measured.push("--costs")
+    let same_hit = linked(exe,dir,move measured,0)?
+    assert same_hit.get("cached")?.as_bool() == .Some(true) && checked_costs(same_hit,["specification"])? == checked
+    assert same.get("evidence_id")? == fresh.get("evidence_id")? && same.get("cached")?.as_bool() == .Some(false)
+    for ext in ["ogs","ogp"] { assert std.sys.Fs.read("$dir/accepted.$ext")? == std.sys.Fs.read("$dir/short.$ext")? }
+    for bad in [short.replace("input_ok","missing"),short.replace("goal.entry","bounds.entry"),
+                short.replace("attach live","attach entry"),short.replace("attach live","attach domain"),
+                "$short\nattach expected := 0",short.replace("import bounds","")] {
+        std.sys.Fs.write_atomic("$dir/short.proof",bad)?
+        let err = linked(exe,dir,attached.clone(),2)?
+        assert err.get("verdict")?.as_str() == .Some("UNKNOWN") && err.get("cached")?.as_bool() == .Some(false)
+    }
+    std.sys.Fs.write_atomic("$dir/short.proof",short.replace("twice_value(x)","True"))?
+    let failure = linked(exe,dir,attached.clone(),2)?.get("diagnostic")?
+    assert failure.get("code")?.as_str() == .Some("E_GOAL_MISMATCH")
+    assert failure.get("file")?.as_str() == .Some("short.proof") && failure.get("at")?.get("line")?.as_u64() == .Some(4u64)
+    assert failure.get("declaration")?.as_str() == .Some("entry")
+    assert failure.get("assumptions")?.at(1)?.get("name")?.as_str() == .Some("h")
+    std.sys.Fs.remove("$dir/short.proof")?
     for name in ["double.proof","bounds.proof"] { std.sys.Fs.remove("$dir/$name")? }
     for result in [linked(exe,dir,replay.clone(),0)?,linked(exe,dir,hit.clone(),0)?] {
         for field in ["verdict","claim","implementation","subject","evidence_id","graph","proof","witness"] {
@@ -151,6 +196,16 @@ test "a separately approved frozen claim governs source, explicit and zero-budge
     // to use an opaque value as part of the mathematical specification.
     copy_double(dir)?
     let spec = std.sys.Fs.read_text("$dir/spec.proof")?
+    // Computing a candidate Claim can itself fail during elaboration.
+    // Preserve the source diagnostic without emitting a digest or costs.
+    std.sys.Fs.write_atomic("$dir/spec.proof",spec.replace("2*x","True"))?
+    let invalid = report(exe,dir,["claim","double.oath","--costs"],2)?
+    assert (try invalid.get("claim")) is .Err && (try invalid.get("costs")) is .Err
+    let d = invalid.get("diagnostic")?
+    assert d.get("code")?.as_str() == .Some("E_GOAL_MISMATCH") && d.get("declaration")?.as_str() == .Some("S")
+    assert (d.get("file")?.as_str() ?? "").ends_with("/spec.proof") && d.get("at")?.get("line")?.as_u64() == .Some(4u64)
+    assert d.get("expected")?.as_str() == .Some("Nat") && d.get("inferred")?.as_str() == .Some("Bool")
+    assert d.get("assumptions")?.at(0)?.get("name")?.as_str() == .Some("x")
     let hidden = "import machine\ntheorem n -> Nat { 2 }\ndef scale -> Nat { n }\n"
     std.sys.Fs.write_atomic("$dir/hidden.proof",hidden)?
     for bad in [spec.replace("def S","theorem S"),

@@ -1,5 +1,64 @@
 namespace integration
 
+@timeout(secs: 180)
+test "consumer-typed slice, scalar and point attachments preserve the explicit evidence bytes" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-roles")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    bootstrap.copy_slice_sources(dir)?
+    let s = "$dir/examples/slices"
+    std.sys.Fs.make_dir_all("$dir/proofs")?
+    let cases = bootstrap.diff_cases()
+    cases.push(bootstrap.search_cases()[1].clone())
+    for c in cases {
+        let name = c.name
+        let args = bootstrap.slice_args(c,false)
+        let code = if c.recipe is .Refute { 1u8 } else { 0u8 }
+        let _ = invoke(exe,dir,args.clone(),code)?
+        let out = "$dir/proofs/$name"
+        let ext = if code == 0 { "ogp" } else { "ocv" }
+        let body = std.sys.Fs.read("$out.$ext")?
+        let spec = if code == 0 { std.sys.Fs.read("$out.ogs")? } else { std.sys.Fs.read("$out.bir")? }
+        if name == "lower_alt" {
+            let caller = std.sys.Fs.read_text("$s/lower_short.proof")?
+            let explicit = std.sys.Fs.read_text("$s/lower.proof")?
+            let swap = std.text.split_once(explicit,"theorem swap")?
+            std.sys.Fs.write_atomic("$s/lower.proof","$caller\ntheorem swap${swap.after}")?
+            let leaf = std.sys.Fs.read_text("$s/midpoint_alt.proof")?
+            let parts = std.text.split_once(leaf,"theorem entry")?
+            std.sys.Fs.write_atomic("$s/midpoint_alt.proof","${parts.before}attach entry := fn(lo,hi,hl,hh) =>
+                all_widths(32,refl,lo,hi,hl,hh)\nattach live := pair(refl,refl)")?
+        } else if name == "first_diff" {
+            std.sys.Fs.write_atomic("$s/$name.proof",std.sys.Fs.read_text("$s/${name}_short.proof")?)?
+        } else {
+            std.sys.Fs.write_atomic("$s/$name.proof","import spec\nattach domain := refl\nattach expected := refl")?
+        }
+        std.sys.Fs.remove("$out.$ext")?
+        if code == 0 { std.sys.Fs.remove("$out.ogs")? } else { std.sys.Fs.remove("$out.bir")? }
+        args.push("--costs")
+        let measured = std.json.Value.parse(invoke(exe,dir,move args,code)?.stdout)?
+        let phases: Vec<str> = ["specification","attachment"]
+        if name == "lower_alt" { phases.push("callee") }
+        let checked = checked_costs(measured,phases)?
+        assert std.sys.Fs.read("$out.$ext")? == body
+        let same = if code == 0 { std.sys.Fs.read("$out.ogs")? } else { std.sys.Fs.read("$out.bir")? }
+        assert spec == same
+        let replay = bootstrap.slice_args(c,true)
+        replay.push("--costs")
+        let cold = std.json.Value.parse(invoke(exe,dir,move replay,code)?.stdout)?
+        assert checked_costs(cold,["specification"])? == checked
+    }
+    // The short caller alone suffices for a positive verdict. The additional
+    // all-domain swap is still compulsory on the left of a substitution.
+    let _ = invoke(exe,dir,["prove","examples","example.midpoint_u32","--out","proofs/midpoint_u32.ocp"],0)?
+    std.sys.Fs.write_atomic("$s/lower.proof",std.sys.Fs.read_text("$s/lower_short.proof")?)?
+    let search = bootstrap.search_cases()
+    let _ = invoke(exe,dir,bootstrap.slice_args(search[0],false),0)?
+    let err = invoke(exe,dir,bootstrap.slice_args(search[2],false),2)?
+    assert err.stdout.contains("missing all-domain swap theorem")
+}
+
 // Use a clean consumer directory. No proof input or explicit point is
 // supplied on a cache hit; cold replay has no cache to consult.
 fn slice_replay(exe: str, dir: str, c: bootstrap.SliceCase) -> std.json.Value

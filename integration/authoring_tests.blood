@@ -1,0 +1,112 @@
+namespace integration
+
+// Keep the policy independent of the manifest and both implementations.
+priv const COUNT_LT: str = "cc04f940b0e87f9d2578962b0c13e5157ead280836235a5e8912e34d66d271d8"
+
+priv fn goal_cost(r: std.json.Value) -> std.json.Value fails { std.NotFound } {
+    let ms = r.get("costs")?.get("elaboration")?.at(1)?.get("modules")?
+    let root = ms.at(ms.len()-1)?
+    assert root.get("name")?.as_str() == .Some("goal")
+    let ds = root.get("declarations")?
+    assert ds.len() == 2 && ds.at(0)?.get("name")?.as_str() == .Some("entry")
+    assert ds.at(1)?.get("name")?.as_str() == .Some("live")
+    root.get("work")?
+}
+
+@timeout(secs: 180)
+test "paired slice attachments reduce authoring and elaboration work with identical checked graphs" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-authoring")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    bootstrap.copy_slice_sources(dir)?
+    let s = "examples/slices"
+    let _ = invoke(exe,dir,["prove","examples","example.midpoint_u32","--out","mid.ocp"],0)?
+    for (name,target,claim,fuel,nodes) in [
+        ("lower","example.binary_search",bootstrap.LOWER,1221641u64,41519u64),
+        ("first_diff","example.first_diff",bootstrap.FIRST_DIFF,1045589,37096),
+        ("count_lt","audit.count_lt",COUNT_LT,1108274,36782)
+    ] {
+        let file = if name == "count_lt" { "$s/count_lt.blood" } else { "examples" }
+        let flags: Vec<str> = ["--frozen","$s/$name.oath","--expect-claim",claim.clone(),"--costs"]
+        let args: Vec<str> = ["prove",file.clone(),target.clone(),"--budget","0","--cache","cache"]
+        args.append_move(flags.clone())
+        let explicit = std.sys.Fs.read_text("$dir/$s/$name.proof")?
+        if name == "lower" {
+            // Compare exactly entry and live. Substitution has a separate
+            // regression that keeps the explicit swap theorem on both sides.
+            explicit = std.text.split_once(explicit,"theorem swap")?.before.clone()
+            args.append_move(["--callee-proof","mid.ocp"])
+        }
+        let short = std.sys.Fs.read_text("$dir/$s/${name}_short.proof")?
+        assert short.len*3 < explicit.len && std.text.lines(short).len() < std.text.lines(explicit).len()
+        std.sys.Fs.write_atomic("$dir/$s/explicit.proof",explicit)?
+        let original = args.clone()
+        original.append_move(["--proof","$s/explicit.proof","--out","old.ogp"])
+        let a = report(exe,dir,move original,0)?
+        args.append_move(["--proof","$s/${name}_short.proof","--out","new.ogp"])
+        let b = report(exe,dir,move args,0)?
+        assert a.get("cached")?.as_bool() == .Some(false) && b.get("cached")?.as_bool() == .Some(false)
+        for ext in ["ogs","ogp"] { assert std.sys.Fs.read("$dir/old.$ext")? == std.sys.Fs.read("$dir/new.$ext")? }
+        let checked = checked_costs(a,["specification","attachment"])?
+        assert checked == checked_costs(b,["specification","attachment"])?
+        let w = checked.get("work")?
+        assert w.get("fuel")?.as_u64() == .Some(fuel) && w.get("nodes")?.as_u64() == .Some(nodes)
+        assert w.get("fuel_remaining")?.as_u64() == .Some(oath.core.GRAPH_FUEL-fuel)
+        for key in ["fuel","conversion_fuel"] {
+            let before = goal_cost(a)?.get(key)?.as_u64() ?? 0
+            let after = goal_cost(b)?.get(key)?.as_u64() ?? 0
+            assert after > 0 && after < before
+        }
+        let cold: Vec<str> = ["replay",file.clone(),target.clone(),"new.ogp"]
+        let hit: Vec<str> = ["prove",file.clone(),target.clone(),"--cache","cache","--budget","0"]
+        cold.append_move(flags.clone())
+        hit.append_move(flags.clone())
+        let replay = report(exe,dir,move cold,0)?
+        let cache = report(exe,dir,move hit,0)?
+        assert replay.get("cached")?.as_bool() == .Some(false) && cache.get("cached")?.as_bool() == .Some(true)
+        for r in [replay,cache] {
+            assert checked_costs(r,["specification"])? == checked
+            for k in ["subject","claim","evidence_id","graph"] { assert r.get(k)? == b.get(k)? && b.get(k)? == a.get(k)? }
+        }
+    }
+}
+
+@timeout(secs: 120)
+test "count_lt needs strict comparison and a checked point even on a cache hit" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
+    let temp = std.r#test.TempDir.with_prefix("oath-count")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    bootstrap.copy_slice_sources(dir)?
+    let s = "examples/slices"
+    let file = "$s/count_lt.blood"
+    let flags: Vec<str> = ["--frozen","$s/count_lt_bug.oath","--expect-claim",COUNT_LT,"--costs"]
+    let hit: Vec<str> = ["prove",file.clone(),"audit.count_lt_bug","--budget","0","--cache","cache"]
+    hit.append_move(flags.clone())
+    let make = hit.clone()
+    make.append_move(["--proof","$s/count_lt_bug.proof","--counterexample","[[2,1,2],2]:1","--out","bad.ocv"])
+    let r = report(exe,dir,move make,1)?
+    let checked = checked_costs(r,["specification","attachment"])?
+    assert r.get("structured")?.get("values")? == std.json.Value.parse("[[2,1,2],2]")?
+    let point = r.get("counterexample")?
+    assert point.get("expected")?.as_u64() == .Some(1u64) && point.get("observed")?.as_u64() == .Some(3u64)
+    let cold: Vec<str> = ["replay",file.clone(),"audit.count_lt_bug","bad.ocv"]
+    cold.append_move(flags.clone())
+    let cache = report(exe,dir,hit.clone(),1)?
+    assert cache.get("cached")?.as_bool() == .Some(true)
+    for replay in [cache,report(exe,dir,move cold,1)?] {
+        assert checked_costs(replay,["specification"])? == checked
+        assert replay.get("evidence_id")? == r.get("evidence_id")? && replay.get("counterexample")? == point
+    }
+    let invalid: Vec<Vec<str>> = [
+        ["--proof","$s/count_lt_short.proof"],
+        ["--proof","$s/count_lt_bug.proof","--counterexample","[[2,1,2],2]:0"]
+    ]
+    for extra in invalid {
+        let bad = hit.clone()
+        bad.append_move(extra.clone())
+        let err = report(exe,dir,move bad,2)?
+        assert err.get("verdict")?.as_str() == .Some("UNKNOWN") && err.get("cached")?.as_bool() == .Some(false)
+    }
+}

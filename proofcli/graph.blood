@@ -69,7 +69,8 @@ fn execute_graph(r: Request, mut sources: Sources, mut result: Summary) needs { 
     let heap = std.perf.heap_bytes()
     let start = std.perf.now_ns()
     let c = if raw { oath.proof.GraphCandidate {} }
-        else { oath.proof.elaborate_graph(sources.imports,sources.texts,replay)? }
+        else { oath.proof.elaborate_graph(sources.imports,sources.texts,replay,.None,.None,.None,.None,
+                                          oath.core.Module {},oath.proof.ElabOptions { costs: r.costs })? }
     let elaborated = std.perf.now_ns()
     let direct: Option<oath.core.GraphUsage> =
         if r.action == "bench" { .Some(check(c.graph,c.locations)?) } else { .None }
@@ -100,6 +101,14 @@ fn execute_graph(r: Request, mut sources: Sources, mut result: Summary) needs { 
         })
     }
     describe(graph,frames.statements.view_of(),cost,mut result)
+    if r.costs {
+        let detail = oath.proof.Costs { checking: oath.proof.graph_costs(graph,cost)? }
+        if !raw {
+            c.profile.phase = if replay { "statements" } else { "source" }
+            detail.elaboration.push(move c.profile)
+        }
+        result.costs = .Some(move detail)
+    }
     if r.action == "certify" { sources.write(r.path,".ogp",frames.evidence.view_of())? }
     if r.action == "export" { sources.write(r.path,".ogs",frames.statements.view_of())? }
     result.certificate_bytes = frames.evidence.len()

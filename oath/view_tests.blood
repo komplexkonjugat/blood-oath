@@ -1,5 +1,12 @@
 namespace oath
 
+fn approve_views(path: str, move request: ViewRequest, library: Vec<oath.core.Segment>)
+    -> ViewSpec needs { std.sys.Fs } fails { Problem }
+{
+    let meter = Meter {}
+    meter.approve_views(path,move request,library)?
+}
+
 fn compile_view(source: str, target: str) -> Program
     needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem }
 {
@@ -41,7 +48,8 @@ fn linked_view_case() needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Proc
     assert observe_library(p,t,[ViewArg { ty: .Slice }])? is .Fault { kind: .Some(.RequiresViolation), caller: .Some, .. }
     let library = view_library("build/bin/bridge")?
     let l = leaf_goals(r,library[0])?
-    let leaf = l.segment(r,library[0],MAX_SEARCH,.None)?
+    let meter = Meter {}
+    let leaf = l.segment(r,library[0],MAX_SEARCH,.None,mut meter)?
     assert leaf.spec.entries.len() == 4 && leaf.proofs.len() == 3
     let graph: Vec<oath.core.Segment> = [library[0].clone(),leaf]
     let _ = checked_graph(graph)?
@@ -154,7 +162,8 @@ test "immutable arrays, slices and mixed scalars keep their parameter positions 
     let a = approve_views(path,view_manifest(path)?,view_library("build/bin/bridge")?)?
     assert a.claim == "e8c53d031c0e4204ba4bd6ec0b132dfb77488b869627c71691e12b68de374173"
     let side = view_side(p,a,t.clone())?
-    let graph = side.attachment(p,"$VIEW_FIXTURE/mixed.proof",0)?.decode()?
+    let meter = Meter {}
+    let graph = side.attachment(p,"$VIEW_FIXTURE/mixed.proof",0,mut meter)?.decode()?
     side.check(graph,graph.len()-1)?
     let cost = checked_graph(graph)?
     assert cost.declarations == 398 && cost.nodes == 35333 && cost.fuel == 968474

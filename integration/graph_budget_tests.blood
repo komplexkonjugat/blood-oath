@@ -22,6 +22,9 @@ test "graph serialized nodes and declarations reach their independent aggregate 
     }
     let exact = oath.core.check_graph(g)?
     assert exact.declarations == 4096 && exact.nodes == 262144
+    let costs = oath.proof.graph_costs(g,exact)?
+    assert costs.work.nodes_remaining == 0 && costs.modules[8].work.nodes_remaining == 0
+    assert costs.modules[8].declarations[255].work.nodes_remaining == 0
     g[8].proofs[255].nodes.push(.Const(.Zero))
     assert (try oath.core.check_graph(g)) is .Err(oath.core.Rejection { slot: 4095, reason: .Limit })
     g[8].proofs[255].nodes.truncate(1)
@@ -45,7 +48,11 @@ priv fn definitions(i: u64, size: u64) -> oath.core.Segment {
 test "graph retains one shared arena across transparent prefixes" {
     let base = oath.core.check_graph([definitions(0,2)])?.peak_nodes-2
     let g: Vec<oath.core.Segment> = [definitions(0,32768),definitions(1,32768-base)]
-    assert oath.core.check_graph(g)?.peak_nodes == 65536
+    let exact = oath.core.check_graph(g)?
+    assert exact.peak_nodes == 65536
+    let costs = oath.proof.graph_costs(g,exact)?
+    assert costs.work.arena_nodes_remaining == 0 && costs.modules[1].work.arena_nodes_remaining == 0
+    assert costs.modules[0].work.nodes_remaining == 0 && costs.modules[0].work.arena_nodes_remaining > 0
     g[1] = definitions(1,32769-base)
     assert (try oath.core.check_graph(g)) is .Err(oath.core.Rejection { reason: .Limit })
 }
@@ -73,7 +80,11 @@ test "graph fuel debits actual work at both the two and sixteen million boundari
     let g: Vec<oath.core.Segment> = []
     for i in 0..8 { g.push(expensive(i,2,16)) }
     assert oath.core.check_graph([g[0].clone()])?.fuel == 2000000
-    assert oath.core.check_graph(g)?.fuel == 16000000
+    let exact = oath.core.check_graph(g)?
+    assert exact.fuel == 16000000
+    let costs = oath.proof.graph_costs(g,exact)?
+    assert costs.work.fuel_remaining == 0 && costs.work.conversion_fuel == exact.conversion_fuel
+    for m in costs.modules { assert m.work.fuel_remaining == 0 && m.declarations[23].work.fuel_remaining == 0 }
     let too_much = expensive(0,1,21)
     assert (try oath.core.check_graph([too_much])) is .Err(oath.core.Rejection { reason: .Limit })
     // Split the final allowance between two segments, leaving four
