@@ -46,7 +46,7 @@
   <div class="ink-grain" aria-hidden="true"></div>
 
   <div class="topstrip">
-    <span>blood-oath <b>0.4.0</b> · blood 0.0.23 · bir v31</span>
+    <span>blood-oath <b>0.4.1</b> · blood 0.0.23 · bir v31</span>
     <nav class="links" aria-label="Primary">
       <a href="#why">why</a>
       <a href="#midpoint">midpoint</a>
@@ -55,7 +55,7 @@
       <a href="#install">install</a>
       <a href="#trust">trust</a>
       <a href="#docs">docs</a>
-      <a class="accent" href="https://github.com/komplexkonjugat/blood-oath/releases/tag/v0.4.0">release v0.4.0</a>
+      <a class="accent" href="https://github.com/komplexkonjugat/blood-oath/releases/tag/v0.4.1">release v0.4.1</a>
       <a class="accent" href="https://github.com/komplexkonjugat/blood-oath">github</a>
     </nav>
   </div>
@@ -72,14 +72,14 @@
     </p>
 
     <p class="links">
-      <a href="#install">install v0.4.0</a>
-      <a href="https://github.com/komplexkonjugat/blood-oath/releases/tag/v0.4.0">linux x86-64 release</a>
+      <a href="#install">install v0.4.1</a>
+      <a href="https://github.com/komplexkonjugat/blood-oath/releases/tag/v0.4.1">linux x86-64 release</a>
       <a href="https://github.com/komplexkonjugat/blood-oath">source on github</a>
       <a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/PROGRESS.md">verification report</a>
     </p>
 
     <p class="caveat">
-      <b>experimental pre-alpha.</b> version <code>0.4.0</code> targets Blood <code>0.0.23</code> and verifies a pure subset of Blood with scalars and read-only slices. proofs establish properties of linked BIR v31; source lowering, LLVM, and WebAssembly codegen remain <a href="#trust">outside the formal proof</a>.
+      <b>experimental pre-alpha.</b> version <code>0.4.1</code> targets Blood <code>0.0.23</code> and verifies a pure subset of Blood with scalars and read-only slices. proofs establish properties of linked BIR v31; source lowering, LLVM, and WebAssembly codegen remain <a href="#trust">outside the formal proof</a>.
     </p>
 
     <p class="aside">
@@ -92,8 +92,8 @@
         <div class="fact-desc">dependent-type proof kernel in pure Blood. zero dependencies. zero capabilities. zero user axioms.</div>
       </div>
       <div class="fact">
-        <div class="fact-num">1.4<span>–</span>7.8 <span>ms</span></div>
-        <div class="fact-desc">raw certificate replay from scratch — 5.1–8.0&times; faster than standalone compiled Lean on the exact same bytes.</div>
+        <div class="fact-num">1.4<span>–</span>8.1 <span>ms</span></div>
+        <div class="fact-desc">raw certificate replay from scratch — 5.0–7.0&times; faster than standalone compiled Lean on the exact same bytes.</div>
       </div>
       <div class="fact">
         <div class="fact-num"><span>equiv</span></div>
@@ -163,7 +163,7 @@
 <span class="ok">PROVED</span>   example.midpoint_u32
   admitted  9,223,372,034,707,292,160 pairs (lo &lt; hi)
   excluded  9,223,372,039,002,259,456 pairs (lo &gt;= hi)
-  cert      15,362 B (.ocp) · 1.40 ms raw replay</code></pre>
+  cert      15,362 B (.ocp) · 1.45 ms raw replay</code></pre>
 
         <p>the range clause alone would allow returning <code>lo</code> every time. the second clause pins the exact floor average across all <b>2<sup>64</sup></b> <code>u32</code> input pairs.</p>
       </div>
@@ -225,77 +225,77 @@ blood-oath equiv "$f/repeated.blood" demo.repeated "$f/double.blood" demo.double
                 <td class="dim">linked u8</td>
                 <td class="num">7,803</td>
                 <td class="num">15,218 B</td>
-                <td class="num">1.36 ms</td>
-                <td class="num">7.23 ms</td>
+                <td class="num">1.39 ms</td>
+                <td class="num">7.18 ms</td>
               </tr>
               <tr>
                 <td><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/goals/midpoint_u32.txt">midpoint_u32</a></td>
                 <td class="dim">linked u32 (2<sup>64</sup>)</td>
                 <td class="num">7,947</td>
                 <td class="num">15,362 B</td>
-                <td class="num">1.40 ms</td>
-                <td class="num">7.22 ms</td>
+                <td class="num">1.45 ms</td>
+                <td class="num">7.32 ms</td>
               </tr>
               <tr>
                 <td><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/goals/first.txt">first</a></td>
                 <td class="dim">linked scan loop</td>
                 <td class="num">9,140</td>
                 <td class="num">17,731 B</td>
-                <td class="num">1.54 ms</td>
-                <td class="num">7.81 ms</td>
+                <td class="num">1.55 ms</td>
+                <td class="num">8.18 ms</td>
               </tr>
               <tr>
                 <td><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/examples/frozen/repeated.blood">equiv</a></td>
                 <td class="dim">loop &harr; O(1) (10<sup>6</sup>+1)</td>
                 <td class="num">17,409</td>
                 <td class="num">36,943 B</td>
-                <td class="num">2.62 ms</td>
-                <td class="num">18.47 ms</td>
+                <td class="num">2.63 ms</td>
+                <td class="num">17.41 ms</td>
               </tr>
               <tr>
                 <td><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/examples/frozen/bisect.blood">bisect-split</a></td>
                 <td class="dim">recursion &harr; pair</td>
                 <td class="num">20,317</td>
                 <td class="num">40,845 B</td>
-                <td class="num">3.27 ms</td>
-                <td class="num">21.98 ms</td>
+                <td class="num">3.29 ms</td>
+                <td class="num">21.92 ms</td>
               </tr>
               <tr>
                 <td><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/math/combined.proof">combined</a></td>
                 <td class="dim">pure math DAG (27 mods)</td>
                 <td class="num">33,502</td>
                 <td class="num">77,168 B</td>
-                <td class="num">5.74 ms</td>
-                <td class="num">37.07 ms</td>
+                <td class="num">6.57 ms</td>
+                <td class="num">37.90 ms</td>
               </tr>
               <tr>
                 <td><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/examples/first_diff.blood">first_diff</a></td>
                 <td class="dim">two slices</td>
                 <td class="num">37,096</td>
                 <td class="num">80,050 B</td>
-                <td class="num">6.30 ms</td>
-                <td class="num">46.60 ms</td>
+                <td class="num">6.41 ms</td>
+                <td class="num">44.22 ms</td>
               </tr>
               <tr>
                 <td><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/examples/binary_search.blood">lower</a></td>
                 <td class="dim">binary search</td>
                 <td class="num">42,451</td>
                 <td class="num">89,856 B</td>
-                <td class="num">7.10 ms</td>
-                <td class="num">54.07 ms</td>
+                <td class="num">7.86 ms</td>
+                <td class="num">54.19 ms</td>
               </tr>
               <tr>
                 <td><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/SLICES.md#substitute-a-helper">lower_swap</a></td>
                 <td class="dim">midpoint substitution</td>
                 <td class="num">44,159</td>
                 <td class="num">91,742 B</td>
-                <td class="num">7.76 ms</td>
-                <td class="num">62.17 ms</td>
+                <td class="num">8.08 ms</td>
+                <td class="num">56.33 ms</td>
               </tr>
             </tbody>
           </table>
         </div>
-        <p class="footnote">medians on Ryzen 9 9950X3D Linux x86-64 (<code>PATH=/nonexistent</code>, 1 warm-up + 7 fresh processes). raw replay checks the full certificate against a chosen <code>.ocs</code>/<code>.ogs</code> statement file. full linked source replay in Blood also invokes the compiler/linker, reconstructs BIR obligations, and confirms a concrete admission witness in <code>blood.eval</code> (511 ms for <code>binary_search</code>, 876 ms for <code>lower_swap</code>; see <a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/BENCHMARKS.md">docs/BENCHMARKS.md</a>).</p>
+        <p class="footnote">medians on Ryzen 9 9950X3D Linux x86-64 (<code>PATH=/nonexistent</code>, 1 warm-up + 7 fresh processes). raw replay checks the full certificate against a chosen <code>.ocs</code>/<code>.ogs</code> statement file. full linked source replay in Blood also invokes the compiler/linker, reconstructs BIR obligations, and confirms a concrete admission witness in <code>blood.eval</code> (477 ms for <code>binary_search</code>, 795 ms for <code>lower_swap</code>; see <a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/BENCHMARKS.md">docs/BENCHMARKS.md</a>).</p>
       </div>
     </section>
 
@@ -306,12 +306,12 @@ blood-oath equiv "$f/repeated.blood" demo.repeated "$f/double.blood" demo.double
         <p>linux x86-64 prebuilt archive or clean build from source. no Lean or solver needed at runtime.</p>
       </div>
       <div>
-        <h3>prebuilt release (v0.4.0)</h3>
+        <h3>prebuilt release (v0.4.1)</h3>
         <p>bundles <code>bin/blood-oath</code>, sealed <code>bin/std-store-oath</code>, and all 111 proof, counterexample, and BIR artifacts for zero-build offline replay (<a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/OFFLINE.md">docs/OFFLINE.md</a>):</p>
-        <pre class="box"><code>curl -fsSLO https://github.com/komplexkonjugat/blood-oath/releases/download/v0.4.0/blood-oath-0.4.0-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz
-curl -fsSLO https://github.com/komplexkonjugat/blood-oath/releases/download/v0.4.0/blood-oath-0.4.0-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz.sha256
-sha256sum -c blood-oath-0.4.0-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz.sha256
-tar -xzf blood-oath-0.4.0-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz</code></pre>
+        <pre class="box"><code>curl -fsSLO https://github.com/komplexkonjugat/blood-oath/releases/download/v0.4.1/blood-oath-0.4.1-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz
+curl -fsSLO https://github.com/komplexkonjugat/blood-oath/releases/download/v0.4.1/blood-oath-0.4.1-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz.sha256
+sha256sum -c blood-oath-0.4.1-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz.sha256
+tar -xzf blood-oath-0.4.1-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz</code></pre>
 
         <h3>build from source (blood 0.0.23)</h3>
         <p>requires <a href="https://github.com/anomalyco/blood/tree/v0.0.23#get-started">Blood 0.0.23</a> (<code>blood-0.0.23-linux-x86_64.tar.gz</code> SHA-256 <code>22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a</code>), Git, and Clang/LLD 21:</p>
@@ -363,9 +363,9 @@ blood-oath prove examples</code></pre>
         </div>
 
         <ul class="spec">
-          <li><b>supported fragment (0.4.0):</b> pure scalar entries (&le; 64 input bits), branches, guarded arithmetic, direct calls, one structured <code>while</code> loop, a restricted Boolean scan, or direct recursion (including 2-scalar tuple returns); plus read-only slice entries (<code>[u32]</code>, <code>[u32; N]</code>, <code>u32</code>/<code>u64</code>) with one optional loop and one verified midpoint helper. mutable arrays, nested loops, mutual recursion, and effects return <code>UNKNOWN</code>.</li>
+          <li><b>supported fragment (0.4.1):</b> pure scalar entries (&le; 64 input bits), branches, guarded arithmetic, direct calls, one structured <code>while</code> loop, a restricted Boolean scan, or direct recursion (including 2-scalar tuple returns); plus read-only slice entries (<code>[u32]</code>, <code>[u32; N]</code>, <code>u32</code>/<code>u64</code>) with one optional loop and one verified midpoint helper (<a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/SUPPORT.md">docs/SUPPORT.md</a>). mutable arrays, nested loops, mutual recursion, and effects return <code>UNKNOWN</code>.</li>
           <li><b>proved in Lean 4 + <code>nanoda</code>:</b> calculus consistency, checker soundness, modular DAG relocation, and universal BIR v31 operational semantics, adequacy, substitution &amp; refusal theorems across scalars, loops, recursion, and slices (<b>201 roots / 7,226 declarations</b> by default; <b>280 roots / 8,436 declarations</b> with opt-in <code>--full-artifacts</code>; only <code>Quot.sound</code>, <code>propext</code>, <code>Classical.choice</code>).</li>
-          <li><b>compiled Lean validation &amp; tests:</b> standalone compiled Lean validates every distributed certificate plus <b>17 BIR files</b>, 4 substitutions, and 4 slice counterexamples; <b>1,786 Blood&harr;Lean differential pairs</b>, 8 deliberately altered translations, and full native sweeps (<code>105/105</code> VM, <code>289/289</code> native, <code>0</code> lint).</li>
+          <li><b>compiled Lean validation &amp; tests:</b> standalone compiled Lean validates every distributed certificate plus <b>17 BIR files</b>, 4 substitutions, and 4 slice counterexamples; <b>1,786 Blood&harr;Lean differential pairs</b>, 8 deliberately altered translations, and full native sweeps (<code>111/111</code> VM, <code>299/299</code> native, <code>0</code> lint).</li>
           <li><b>still trusted:</b> ordinary CLI runs rely on Blood's source lowering, BIR translation, evaluator, Blood <code>oath.core</code> implementation, and runtime. independent Lean BIR checks trust the formal BIR v31 model, chosen inputs, and Lean/<code>nanoda</code> kernels. LLVM and WebAssembly codegen remain outside the proof (<a href="https://github.com/komplexkonjugat/blood-oath/blob/main/DESIGN.md#trust-boundaries">DESIGN.md</a>).</li>
         </ul>
 
@@ -386,6 +386,7 @@ blood run integration/verify.blood
         <ul class="spec">
           <li><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/DESIGN.md">DESIGN.md</a> — architecture, verification boundaries, and trust analysis.</li>
           <li><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/kernel/RULES.md">kernel/RULES.md</a> — complete typing, reduction, and certificate rules of the 704-line kernel.</li>
+          <li><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/SUPPORT.md">docs/SUPPORT.md</a> — supported combinations matrix across scalars, loops, recursion, tuples, and slices.</li>
           <li><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/SLICES.md">docs/SLICES.md</a> — read-only slices, <code>binary_search</code>, helper substitution, and <code>first_diff</code>.</li>
           <li><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/BRIDGE.md">docs/BRIDGE.md</a> — linked BIR translation, loops, direct recursion, and independent validation.</li>
           <li><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/FROZEN.md">docs/FROZEN.md</a> — frozen Claims, <code>equiv</code> substitution, and wrong-value refutations.</li>
