@@ -1,0 +1,24 @@
+import spec
+import words
+
+theorem low_bit(n: Nat) -> bit_zip(both,64,bit_zip(either_bit,64,n,2),1) == S(n) {
+    let m = bit_zip(either_bit,64,n,2);
+    let keep: bit_at(0,m) == low(n) = zip_bit(either_bit,64,n,2,0,refl);
+    let e: band(64,m,1) == Choose(Nat,bit_at(0,m),1,0) = and_power(64,m,0,refl);
+    trans(e,cong(fn(b: Bool) => Choose(Nat,b,1,0),keep))
+}
+theorem in_range(n: Nat) -> Holds(I64NatBool(S(n))) {
+    let b = low(n);
+    let bound: I64Nat(Choose(Nat,b,1,0)) = cases b {
+        True(t) => rw(t,i64_bound(1,num_bound(1,63)))
+        False(f) => rw(f,i64_bound(0,num_bound(0,63)))
+    };
+    bound
+}
+theorem flag_total(n: Nat) -> OnDomain(D(n),fn(x) => x == S(n),
+    guard(I64NatBool(n),guard(I64NatBool(bit_zip(both,64,bit_zip(either_bit,64,n,2),1)),
+        returned(bit_zip(both,64,bit_zip(either_bit,64,n,2),1))))) {
+    fn(h) =>
+    let ok: Holds(I64NatBool(n)) = h;
+    rw(ok,low_bit(n),in_range(n),pair(refl,refl))
+}

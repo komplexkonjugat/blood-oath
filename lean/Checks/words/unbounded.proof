@@ -1,0 +1,14 @@
+import spec
+
+// Without its guard the right shift returns zero at either invalid count.
+attach entry := fn(n,h) =>
+    let d = Succ(capacity(8));
+    let small = rewrite(capacity_power(8),Lt(POINT),num_bound(POINT,8));
+    let keep = snd(divmod_unique(POINT,d,0,POINT,refl,rw(mul_zero(d),refl),small));
+    let limit = Succ(capacity(POINT));
+    let below = rewrite(capacity_power(POINT),Lt(1),num_bound(1,POINT));
+    let q = fst(divmod_unique(1,limit,0,1,refl,rw(mul_zero(limit),refl),below));
+    let fit: Holds(I64NatBool(POINT)) = i64_bound(POINT,num_bound(POINT,63));
+    rw(same_eq(n,POINT,h),fit,keep,q,pair(refl,refl))
+
+attach live := pair(same_refl(POINT),fst(goal.entry(POINT,same_refl(POINT))))

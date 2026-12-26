@@ -16,6 +16,7 @@
 !/examples/slices/*.oath
 !/lean/Checks/views/*.oath
 !/lean/Checks/owned/*.oath
+!/lean/Checks/words/*.oath
 *.ocp
 *.ocs
 *.ocv

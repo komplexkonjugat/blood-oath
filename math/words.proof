@@ -168,3 +168,23 @@ theorem test_bit(w: Nat, x: Nat, k: Nat, h: Lt(k,w)) ->
     };
     rw(m,cases bit_at(k,x) { True(t) => rw(t,nz) False(f) => rw(f,refl) })
 }
+
+// Match the closed instruction terms before comparing whole runs. The
+// width is a variable in each proof, so even rw(band_fold(64),...) never
+// needs to unroll the fold. Both equalities are by conversion alone.
+theorem band_fold(w: Nat) ->
+    NatElim(fn(_: Nat) => Nat -> Nat -> Nat,fn(_: Nat,_: Nat) => 0,
+        fn(j: Nat, more: (fn(_: Nat) => Nat -> Nat -> Nat)(j), x: Nat, y: Nat) =>
+            Choose(Nat,both(same(remainder(x,2),1),same(remainder(y,2),1)),
+                Succ(more(quotient(x,2),quotient(y,2))+more(quotient(x,2),quotient(y,2))),
+                more(quotient(x,2),quotient(y,2))+more(quotient(x,2),quotient(y,2))),w) == bit_zip(both,w) {
+    refl
+}
+theorem bor_fold(w: Nat) ->
+    NatElim(fn(_: Nat) => Nat -> Nat -> Nat,fn(_: Nat,_: Nat) => 0,
+        fn(j: Nat, more: (fn(_: Nat) => Nat -> Nat -> Nat)(j), x: Nat, y: Nat) =>
+            Choose(Nat,Choose(Bool,same(remainder(y,2),1),True,same(remainder(x,2),1)),
+                Succ(more(quotient(x,2),quotient(y,2))+more(quotient(x,2),quotient(y,2))),
+                more(quotient(x,2),quotient(y,2))+more(quotient(x,2),quotient(y,2))),w) == bit_zip(either_bit,w) {
+    refl
+}

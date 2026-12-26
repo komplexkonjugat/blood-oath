@@ -1,0 +1,11 @@
+import spec
+
+attach entry := fn(n,h) =>
+    let d = Succ(capacity(8));
+    let small = rewrite(capacity_power(8),Lt(16),num_bound(16,8));
+    let keep = snd(divmod_unique(16,d,0,16,refl,rw(mul_zero(d),refl),small));
+    let fit: Holds(I64NatBool(16)) = i64_bound(16,num_bound(16,63));
+    let nonzero: Fails(same(16*16,0)) = refl;
+    rw(same_eq(n,16,h),fit,keep,nonzero,pair(refl,refl))
+
+attach live := pair(same_refl(16),fst(goal.entry(16,same_refl(16))))

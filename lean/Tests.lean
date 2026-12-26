@@ -4,6 +4,7 @@ import Checks.Computation
 import Checks.Graph
 import Checks.Calls
 import Checks.Owned
+import Checks.Words
 import Checks.PrimeTests
 import Checks.Immutable
 import Checks.SearchTests
@@ -227,6 +228,7 @@ def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
     loopTests r path
     callTests r path
     Owned.tests r path
+    WordCases.tests r path
     Primes.tests r path
     Views.immutableTests r path
     Search.tests r path

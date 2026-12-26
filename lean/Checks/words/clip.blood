@@ -1,0 +1,6 @@
+namespace demo
+
+// The low byte vanishes, but the next byte belongs to the result.
+pub fn clip(n: i64) -> i64 {
+    (n.to_u64() << 8).to_u16().to_i64()
+}

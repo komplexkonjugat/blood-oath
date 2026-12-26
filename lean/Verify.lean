@@ -72,7 +72,7 @@ def main (args : List String) : IO Unit := do
     for name in ["Replay","ChunkReplay","LinkReplay","MachineReplay","KernelReplay","ScalarReplay",
                   "LoopReplay","LoopSemantics","FaultReplay","CallContract","CallReplay",
                   "PairReplay","CallSemantics","CallFaults","ViewPrefix","ViewTrace",
-                  "ViewAccess","ViewReplay"] do
+                  "ViewAccess","ViewReplay","WordReplay"] do
       kernelUnit name args.head?
   if opts.contains "--external" then
     let mode := if full then #["--full-artifacts"] else #[]

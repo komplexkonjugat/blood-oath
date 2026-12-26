@@ -1,4 +1,5 @@
 import Oath.BIR.Counter
+import Oath.BIR.Equiv
 
 /- A consumer's specification of inclusive prime counting. No divisor
    cutoff, sieve state or instruction from either implementation occurs
@@ -134,11 +135,32 @@ theorem adequate (target : String) (limit : Nat) (ok : checkGraph fuel g = true)
     ∃ p, decode bytes = some p ∧ (claim target limit).Adequate (fun n => decide (n ≤ limit)) count p :=
   (claim target limit).checkGraph_adequate (interprets target limit) ok valid
 
+-- Both ordered implementations have to meet the full domain. No proof
+-- about the restricted byte sieve supplies either premise.
+def fullPair (a b : String) : Oath.BIR.Equiv :=
+  let l := claim a 10000000
+  let r := claim b 10000000
+  ⟨l.domain,l.function,l.name,r.name,l.witness,r.witness⟩
+
+theorem substitution (a b : String) (ok : checkGraph fuel g = true)
+    (valid : (fullPair a b).validate first second g = true) :
+    ∃ p q, decode first = some p ∧ decode second = some q ∧
+      (fullPair a b).Adequate p q (fun n => decide (n ≤ 10000000)) count :=
+  (fullPair a b).checkGraph_adequate (interprets a 10000000) ok valid
+
 theorem refuted (target : String) (ok : checkGraph fuel g = true)
     (valid : (claim target 1000000).validateCounter 6 (.mismatch 3 4) bytes g steps = true) :
     count 6 = 3 ∧ (∃ p, decode bytes = some p ∧ Completes p .frozen (inputs 6 0) (.normal 4)) ∧
     ∀ k candidate, checkGraph k candidate = true → (claim target 1000000).validate bytes candidate = false := by
   obtain ⟨⟨p,dec,_,run,_⟩,refusal⟩ := (claim target 1000000).checkGraph_refutes
+    (interprets target _) ok valid
+  exact ⟨by decide +kernel,⟨p,dec,run⟩,refusal⟩
+
+theorem mask_refuted (target : String) (ok : checkGraph fuel g = true)
+    (valid : (claim target 10000000).validateCounter 9 (.mismatch 4 5) bytes g steps = true) :
+    count 9 = 4 ∧ (∃ p, decode bytes = some p ∧ Completes p .frozen (inputs 9 0) (.normal 5)) ∧
+    ∀ k candidate, checkGraph k candidate = true → (claim target 10000000).validate bytes candidate = false := by
+  obtain ⟨⟨p,dec,_,run,_⟩,refusal⟩ := (claim target 10000000).checkGraph_refutes
     (interprets target _) ok valid
   exact ⟨by decide +kernel,⟨p,dec,run⟩,refusal⟩
 

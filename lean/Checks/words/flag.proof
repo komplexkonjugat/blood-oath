@@ -1,0 +1,7 @@
+import spec
+import flag_rule
+
+attach entry := rw(band_fold(64),bor_fold(64),flag_total)
+attach live :=
+    let h: Holds(D(3)) = i64_bound(3,num_bound(3,63));
+    pair(h,fst(goal.entry(3,h)))

@@ -242,7 +242,7 @@ def graphFuel (r : Runner) (name : String) (g : Graph) (cost : Nat)
 def graphCorpus (r : Runner) (dir : System.FilePath) : IO Unit := do
   for (name,count,cost) in [("unsigned",6,118376),("mergesort",8,219544),("index",22,895940),
       ("examples",23,905541),("combined",27,1003600),("compute",14,1079494),
-      ("transfer",16,320650),("views",25,923175),("primes",15,475342),("words",15,399012),
+      ("transfer",16,320650),("views",25,923175),("primes",15,475342),("words",15,407692),
       ("trial",9,1130608),("sieve",12,1223090),
       ("double",4,333995),("repeated",6,402754),("equiv",8,417621),
       ("bisect",8,444367),("split",8,458461),("bisect-split",11,539899),
@@ -259,8 +259,8 @@ def graphCorpus (r : Runner) (dir : System.FilePath) : IO Unit := do
     if name == "combined" then require name (ns == 33502 && (g.map (·.spec.length)).sum == 365)
     if name == "words" || name == "primes" || name == "trial" || name == "sieve" then
       let (nodes,decls,edits) := match name with
-        | "words" => (17033,233,[(14,0,"narrow_small"),(14,3,"one_hot"),(14,4,"shr_one"),
-            (14,11,"zip_bit"),(14,14,"set_bit"),(14,20,"test_bit")])
+        | "words" => (17272,235,[(14,0,"narrow_small"),(14,3,"one_hot"),(14,4,"shr_one"),
+            (14,11,"zip_bit"),(14,14,"set_bit"),(14,20,"test_bit"),(14,21,"band_fold"),(14,22,"bor_fold")])
         | "primes" => (17610,235,[(14,4,"sorted_factors"),(14,14,"exact_factor"),
             (14,17,"skip_composite"),(14,19,"adjacent_multiples"),(14,20,"prime_step")])
         | "trial" => (25332,304,[(6,2,"found"),(6,5,"trial_progress"),(7,1,"trial_total"),
