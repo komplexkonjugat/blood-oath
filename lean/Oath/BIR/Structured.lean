@@ -90,6 +90,13 @@ def walk (p : Program) (mode : Mode) : Nat → Frame Cell → Option Path
     | .copy d src take =>
       walk p mode n (s.write d (← s.get src) (if take then some src else none))
     | .extend d src _ _ => walk p mode n (s.write (.reg d) (← s.get (.reg src)))
+    | .trunc d src _ t =>
+      let .num a ← s.get (.reg src) | none
+      guard (a.depth < 10)
+      walk p mode n (s.write (.reg d) (.num (.narrow t.width a)))
+    | .toSigned d src _ =>
+      let .num a ← s.get (.reg src) | none
+      return .guard (.fits .i64 a) (← walk p mode n (s.write (.reg d) (.num a)))
     | .binary d t op _ i j _ =>
       let .num a ← s.get (.reg i) | none
       let .num b ← s.get (.reg j) | none

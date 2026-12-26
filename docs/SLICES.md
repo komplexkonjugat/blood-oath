@@ -12,8 +12,9 @@ ready-made certificates see the [offline guide](OFFLINE.md#search-and-compare-im
 
 ## Separate safety from sortedness
 
-The [lower-bound manifest](../examples/slices/lower.oath) selects an entry,
-an optional scalar callee, a typed witness and four independently reviewed
+An **Oath** pins the search specification outside the implementation.
+The [lower-bound Oath manifest](../examples/slices/lower.oath) selects an entry,
+an optional scalar callee, a typed admission witness and four independently reviewed
 definitions in [search.proof](../examples/slices/search.proof):
 
 ```json
@@ -39,16 +40,16 @@ unsorted input only safety and the bound apply. For example, on
 `[4294967295,0,1]` with key `1` both linear counts are zero, while
 binary search returns `2` and `3` respectively.
 
-The strict [manifest reader](../oath/view_inputs.blood) takes UTF-8 JSON
+The strict [Oath manifest reader](../oath/view_inputs.blood) takes UTF-8 JSON
 up to 16 KiB, with exactly the fields above. Use one to 64 arguments,
 including at least one `[u32]` or `[u32;N]`. Other inputs and the single
 result can be `u32` or `u64`. Each definition takes the inputs in order:
 `List<Nat>` for a view, `Nat` for a word. The consumer adds representation
 checks for every element, each `u64` length, each static dimension and
-each scalar width. A witness is a JSON argument list, with one nested
-array per view. Choose a small witness: each element adds a constructor
+each scalar width. An admission witness is a JSON argument list, with one nested
+array per view. Choose a small input: each element adds a constructor
 to the quoted list, which must fit the [term limits](../kernel/RULES.md#ordered-modules).
-These limits apply to the concrete evidence. The proof still quantifies
+These limits apply to that concrete input. The proof still quantifies
 over every represented input in the domain.
 
 ```bash
@@ -59,11 +60,11 @@ lower=5d5303db771ba803f3838d6caf732a8b542292f74e4b81808c5a531a2ca32d8a
 upper=ccdd741c5fe3bc8eb9502088804d674dee189f2bcc99dec465a17ef1e39d7577
 ```
 
-Review the candidate digests before keeping them in your own policy.
-The [Claim](../oath/view_claim.blood) binds the model, representation,
+Review the candidate Oath hashes before keeping them in your own policy.
+The [Oath hash](../oath/view_claim.blood) binds the model, representation,
 observation rules, library pin, input and result types, and the transparent
 dependencies of all four definitions. The target and callee belong to
-the implementation. The concrete witness belongs to the evidence.
+the implementation. The certificate binds the admission witness separately.
 
 ## Reuse a scalar proof
 
@@ -134,7 +135,7 @@ finite visits. The final graph binds the two implementations in order.
 
 [`first_diff`](../examples/first_diff.blood) returns the first unequal
 index, or the shorter length when the two slices agree that far. The
-[manifest](../examples/slices/first_diff.oath) sets `"callee": ""`.
+[Oath manifest](../examples/slices/first_diff.oath) sets `"callee": ""`.
 Only the **shorter** length has to fit `u32`. The
 [specification](../examples/slices/prefix.proof) compares list heads
 recursively. The [proof](../examples/slices/suffix.proof) relates the
@@ -213,9 +214,9 @@ the outcome. The [OCV3 record](../kernel/RULES.md#structured-counterexamples)
 preserves the argument types, boundaries and order. In JSON, inspect
 `structured.inputs` and `structured.values`.
 
-| Manifest and attachment | Target | Point | Observation |
+| Oath manifest and attachment | Target | Point | Observation |
 |---|---|---|---|
-| [tie](../examples/slices/tie.oath) · [proof](../examples/slices/tie.proof) | `example.upper_bound` | `[[1,1],1]:0` | Returns `2` under the lower-bound Claim |
+| [tie](../examples/slices/tie.oath) · [proof](../examples/slices/tie.proof) | `example.upper_bound` | `[[1,1],1]:0` | Returns `2` under the lower-bound Oath |
 | [bounds](../examples/slices/bounds.oath) · [proof](../examples/slices/bounds.proof) | `example.missing_bounds` | `[[],0]:trap` | `xs[0]` on an empty slice |
 | [adjacent](../examples/slices/adjacent.oath) · [proof](../examples/slices/adjacent.proof) | `example.binary_search_adjacent` | `[[1,1],1]:trap` | First call `(0,2)` violates `hi - lo == 1` |
 
@@ -233,9 +234,9 @@ Its [proof](../lean/Checks/views/mixed.proof) uses the array dimension to
 justify `a[0]` and `a[1]`. It needs `i < b.len` only on the branch that
 reads `b[i]`. On the other branch the result is the low 32 bits of `i`.
 
-1. Put the [manifest](../lean/Checks/views/mixed.oath) next to the
+1. Put the [Oath manifest](../lean/Checks/views/mixed.oath) next to the
    [specification](../lean/Checks/views/pick.proof). Start the specification
-   with `import views`. Review all four selections and pin the Claim.
+   with `import views`. Review all four selections and pin the Oath hash.
    Here `Safe` is both the domain and the exactness condition, and
    `Ref` is both the upper bound and the exact result.
 2. Run `prove` with the function name, `--frozen`, `--expect-claim` and
@@ -246,7 +247,7 @@ reads `b[i]`. On the other branch the result is the low 32 bits of `i`.
    template also includes `swap`. Keep that theorem on the left side of
    a substitution; you can omit it for an individual proof.
 4. Replace `--dump-obligations` with `--proof FILE.proof --out FILE.ogp`.
-   Replay with the same manifest and approved Claim. For a counterexample,
+   Replay with the same Oath manifest and approved Oath hash. For a counterexample,
    add `--counterexample 'ARGS:EXPECTED'` or `--counterexample 'ARGS:trap'`
    to the template command to get `domain` and, for a mismatch, `expected`.
 

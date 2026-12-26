@@ -10,11 +10,11 @@ blood-oath proof bench math/sorting.proof --json
 ```
 
 Each command checks a complete ordered collection of definitions and theorems.
-Proofs concern the pure functions defined in these files. The mathematical
-checker makes no claim about a similarly named Blood function or its compiled
-code. The [linked verifier](BRIDGE.md) uses the same calculus. You can
-[attach derivations](#attaching-a-proof-to-a-blood-function) for an ordinary
-contract or supply a [frozen specification](FROZEN.md) and a proof graph.
+Proofs concern the pure functions defined in these files. To connect a
+proof to a Blood function, use the [linked verifier](BRIDGE.md). It uses
+the same calculus. You can [attach derivations](#attaching-a-proof-to-a-blood-function)
+for an inline contract or supply an [Oath](FROZEN.md), a specification
+pinned outside the function, and a proof graph.
 For an example shared by two algorithms, see the [prime library](../math/primes.proof)
 and its use in [trial division and a sieve](PRIMES.md).
 
@@ -201,13 +201,14 @@ blood-oath proof replay build/combined.ogs build/combined.ogp --dag --json
 blood-oath proof bench math/combined.proof --dag --json
 ```
 
-Source replay reconstructs all dependencies, statements and transparent
-definitions. It skips balanced theorem bodies in **every** file; you can
-also write `;` in their place. Raw replay needs the independently selected
-`.ogs` and the matching `.ogp`. Both routes check the entire graph from
+With a `.proof` input, `proof replay` reconstructs all dependencies,
+statements and transparent definitions. It skips balanced theorem bodies
+in **every** file; you can also write `;` in their place.
+Standalone Check needs the independently selected `.ogs` and the
+matching `.ogp`. Both routes check the entire graph from
 scratch. The default `.ocs`/`.ocp` mode and `--dag` are explicit choices;
 there is no retry in another mode. Ordinary contract attachments use the
-exact ordered suffix described below. Frozen attachments can import
+exact ordered suffix described below. Oath attachments can import
 [private modules](FROZEN.md#writing-an-attachment).
 
 In the JSON report, `subject` is the digest of the complete `.ogs`,
@@ -216,7 +217,7 @@ zero-based module index in dependency postorder. The graph contains no
 file names. The example checks **365 declarations in 27 modules** with
 33,502 serialized nodes, exceeding the single-module limit of 32,768.
 See the [wire format](../kernel/RULES.md#graph-framing) and
-[independent replay costs](../lean/README.md#graph-replay).
+[independent graph checking costs](../lean/README.md#graph-replay).
 
 ### Large naturals
 
@@ -288,7 +289,7 @@ This keeps the quotient and remainder symbolic throughout checking.
 ## Attaching a proof to a Blood function
 
 This section covers ordinary contracts. For a proof against a separately
-approved function and domain, see [frozen attachments](FROZEN.md#writing-an-attachment).
+approved function and domain, see [Oath attachments](FROZEN.md#writing-an-attachment).
 For a caller with read-only inputs, see [reuse a scalar proof](SLICES.md#reuse-a-scalar-proof)
 and [compare two slices](SLICES.md#compare-two-slices). Both use the same
 proof language and kernel.
@@ -351,10 +352,10 @@ an explicit signature.
 
 | Request | Short roles in order | Other obligations |
 |---|---|---|
-| Ordinary or frozen positive proof | `entry`, `live` | Keep `theorem progress` for the Boolean scan or `theorem all_widths` for the published mean when printed. |
+| Contract or Oath proof | `entry`, `live` | Keep `theorem progress` for the Boolean scan or `theorem all_widths` for the published mean when printed. |
 | Slice caller | `entry`, `live` | Keep explicit `theorem swap` for the left caller of a [substitution](SLICES.md#substitute-a-helper). |
-| Frozen wrong result | `domain`, `expected` | Prove the requested input and answer. See the [point example](FROZEN.md#refute-a-wrong-result). |
-| Frozen trap | `domain` | The evaluator must confirm the trap. |
+| Wrong result under an Oath | `domain`, `expected` | Prove the requested input and answer. See the [point example](FROZEN.md#refute-a-wrong-result). |
+| Trap under an Oath | `domain` | The evaluator must confirm the trap. |
 
 Use the shorthand only in the attachment itself. For a graph this means
 the final `goal` module. Its imports and earlier roles are in scope;
@@ -377,7 +378,7 @@ On the `x + y ≤ 60` branch, show `x ≤ 60` and `y ≤ 60 - x`, then restore
 both subtractions to prove `(result + x) + y = 60`. The other branch must
 exclude the pair safely. The `live_` theorem uses the entry proof at
 `(0,0)`. The [restricted version](../examples/restricted.blood) requires
-`x ≥ 5` first; its witness is `(5,0)`.
+`x ≥ 5` first; its admission witness is `(5,0)`.
 
 For a new function, save the template, replace each `?` with a derivation
 and pass the file to `--proof`. Four worked derivations
@@ -409,8 +410,9 @@ root to copy the names from your build and check all four proofs:
 
 `--proof` takes one UTF-8 `.proof` file for one named `prove` target. It
 bypasses cache reads and automatic proof and counterexample search. A missing,
-unfinished or mismatched proof gives `UNKNOWN`. Only successful replay
-can populate the cache. `--proof` with `replay`, a marked batch or
+unfinished or mismatched proof gives `UNKNOWN`. The verifier checks the
+attachment against the linked program before caching the certificate.
+`--proof` with `replay`, a marked batch or
 `--dump-obligations` is a usage error (exit 2).
 
 The [attachment elaborator](../proof/module.blood) starts with the
@@ -426,14 +428,14 @@ For a [scalar loop](BRIDGE.md#scalar-loops), the comments identify
 the header and the live slots. `entry` has an `Exact` goal; `live` asks
 for an admission proof at some finite number of visits. In `countdown`,
 the state is one natural, the invariant is `Unit` and the decreasing
-measure is the state itself. A witness of 2 visits suffices at input 1:
+measure is the state itself. A bound of 2 visits suffices at input 1:
 one subtraction, then an exit test. The step must also satisfy the
-linked `ensures` branch on exit. The separate [frozen loop example](FROZEN.md#prove-a-loop)
+linked `ensures` branch on exit. The separate [loop under an Oath](FROZEN.md#prove-a-loop)
 uses a two-cell state and an imported proof of progress.
 
 For [direct recursion](BRIDGE.md#direct-recursion), see
 [recede](../examples/recede.proof) for a contract attachment and
-[two frozen implementations](FROZEN.md#prove-a-recursive-function) for
+[two implementations under one Oath](FROZEN.md#prove-a-recursive-function) for
 modular proofs. Two optional libraries support divide-and-conquer proofs:
 [parity](../math/parity.proof) proves strict decrease for `n/2` when
 `n > 0` and reconstructs the even and odd indices using `n%2`.
@@ -452,8 +454,8 @@ refuses goals that cannot be printed in full.
 
 Only the proof tables are taken from the attachment. The consumer builds
 the entire `.ocs` and checks every proof in the `.ocp` from scratch, then
-confirms the witness in Blood's evaluator. Keep the two files together for
-source replay. The `entry_` and `live_` labels each bind half the subject
+confirms the admission witness in Blood's evaluator. Keep the two files together for
+source Replay. The `entry_` and `live_` labels each bind half the subject
 digest, which covers the compiler image. Regenerate the template after
 rebuilding or changing the program and review any statement changes before
 reusing a derivation. For explicit signatures use the commands above
@@ -461,7 +463,7 @@ to instantiate `entry_KEY` and `live_KEY` again. Short attachments derive
 the new names from the reconstructed statements. The distribution
 includes explicit attachments with the labels for its bundled executable.
 
-## Checking separate evidence
+## Checking a standalone certificate
 
 ```sh
 blood-oath proof certify math/sorting.proof --out build/sorting.ocp
@@ -472,14 +474,14 @@ blood-oath proof replay build/sorting.ocs build/sorting.ocp --json
 
 The consumer chooses the statements and definitions. Review the `.proof`
 source and imports or obtain the `.ocs` specification from a trusted source.
-Replay against source skips theorem bodies; they can be replaced by `;`.
-`check`, `export` and `certify` require actual bodies. Replay against `.ocs` uses
+Checking against `.proof` source skips theorem bodies; they can be replaced by `;`.
+`check`, `export` and `certify` require actual bodies. Checking against `.ocs` uses
 only that file, the certificate and the checker. A digest identifies the
 exact ordered statement graphs, including names and definitions. A checksum
 detects corruption. The [kernel](../kernel/RULES.md#ordered-modules) checks
 every term even if both digests match.
 
-For example, certify the completed `next_right` from the tutorial. Then
+For example, run `proof certify` on the completed `next_right` from the tutorial. Then
 replace its entire body, including braces, with `;` to make a specification:
 
 ```text
@@ -487,16 +489,17 @@ import foundations
 theorem next_right(n: Nat) -> n + 1 == Succ(n);
 ```
 
-Both the induction proof and the proof using `add_succ` replay against this
-file. They produce different evidence for the same statement. `proof check`
-on the specification alone reports an open goal. Changing `1` to `2` in
-the specification makes both certificates fail replay.
+The induction proof and the proof using `add_succ` produce different
+certificates for the same theorem. Both certificates check against this
+file. `proof check` on the specification alone reports an open goal.
+Changing `1` to `2` in the specification invalidates both certificates.
 
 Use `--json` last. Exit `0` means success, `1` means a refused judgment,
 malformed proof or open goal, and `2` means a usage or file error. A refusal
 may indicate a resource limit; it does not prove a negation. `goals` stops
-at the first unsolved obligation. `bench` checks, encodes and independently
-replays, reporting nanoseconds, sizes and process memory. See the
+at the first unsolved obligation. `bench` checks the proof, encodes the
+certificate and checks it again from scratch. It reports nanoseconds,
+sizes and process memory. See the
 [benchmark procedure and results](BENCHMARKS.md).
 
 ## Inspect proof costs
@@ -516,10 +519,10 @@ Use `--costs` with `proof` commands, `claim`, `prove`, `replay` or `equiv`.
   `definition_nodes` and `proof_nodes`. For a successful `claim` the graph
   is the specification. An OCV1 violation has no proof tables to profile.
 - `elaboration` is an array of passes. `source` includes bodies;
-  `statements` skips theorem bodies in source replay. Raw replay against
+  `statements` skips theorem bodies in `.proof` sources. Standalone Check against
   `.ocs` or `.ogs` has an empty array. Linked checks label the passes
   they actually run: `specification`, `attachment`, `callee`, with `left `
-  or `right ` prefixes for comparisons. Linked replay can still elaborate
+  or `right ` prefixes for comparisons. Source Replay can still elaborate
   the specification. Source module names identify files or reserved roles
   such as `spec` and `goal`. Checked graph indices identify the final
   order after composition. Supplied prefixes use `reserved_nodes` without
@@ -540,7 +543,7 @@ The [observer](../proof/costs.blood) rechecks declarations in order after
 ordinary verification and compares the totals with that check. The
 numbers describe proof work, excluding linking, proof search, the evaluator
 and the observer's own extra pass. Whole-process timings with `--costs`
-include additional work. Reports stay out of statements, certificates, Claims and caches.
+include additional work. Reports stay out of statements, certificates, Oath hashes and caches.
 See [three measured attachments](BENCHMARKS.md#attachment-size-and-cost).
 
 ## Following the sorting proof
@@ -568,8 +571,8 @@ See [three measured attachments](BENCHMARKS.md#attachment-size-and-cost).
 
 [Ties](../math/ties.proof) checks distinct payloads at one key across a run
 boundary. [Paths](../math/paths.proof) illustrates a separate use of the
-language: a dependent equality motive that varies with both endpoint and
-witness, and congruence between different fibers.
+language: a dependent motive that varies with both the endpoint and the
+proof of equality, and congruence between different fibers.
 
 ## Reading the binary search and index proofs
 
@@ -617,14 +620,14 @@ It returns a rank together with the visited intervals and outcomes.
   [tie examples](../math/probes.proof) cost two and one respectively.
   Computing lengths, walking linked lists, evaluating keys, unary arithmetic,
   materializing traces and extracting the slice are outside this metric.
-  **There is no logarithmic running-time claim.**
+  **The logarithmic bound applies only to comparisons.**
 - [Slice](../math/slice.proof) uses only sortedness and the partitions to
   identify `[lower, upper)` with the equal-key bucket. [Index](../math/index.proof)
   stores the key and a sorted run. `lookup_build_index` and `lookup_insertion`
   compose this result with stability. Both return the exact filtered list
   of **original records**, including repeated keys in input order.
   `index_substitution` proves equality of lookup results for each query
-  without comparing sortedness witnesses inside the two dependent pairs.
+  without comparing the proofs of sortedness inside the two dependent pairs.
   See the [worked example](../math/examples.proof) with two different payloads.
 
 ## Checking defective implementations
@@ -634,7 +637,7 @@ code, checks what the code computes, and proves a specific requested law
 would imply `Void`. A [separate test](../proofcli/counter_tests.blood)
 then attempts to pass the observation off as a proof of that law. It
 requires a source type error and a kernel type error even after rebuilding
-the specification, evidence and both digests. A timeout, malformed file
+the specification, certificate and both digests. A timeout, malformed file
 or fuel refusal fails this test.
 
 | Module | Examples and failed obligations |
@@ -648,10 +651,10 @@ blood test proofcli --engine native --timeout 120
 blood-oath proof check math/counter_index.proof
 ```
 
-There are 14 constructive `refute_*` theorems for these 13 defective
-claims: hiding the probes violates both `honest_count` and the execution
+There are 14 constructive `refute_*` theorems for these 13 false
+propositions: hiding the probes violates both `honest_count` and the execution
 relation (`refute_hidden_trace`). The [Lean tests](../lean/Tests.lean)
-also rebuild the 13 false claims as valid frames and check for a conversion
+also encode all 13 in valid frames and check for a conversion
 mismatch with fuel left.
 
 ## Boundaries of the proof language

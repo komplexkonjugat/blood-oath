@@ -14,8 +14,8 @@ establish a judgment.
 ## What the consumer checks
 
 For mathematics, the consumer supplies a proof source, a standalone OCS
-or a [module graph](#checked-imports) in OGS. Source replay uses declarations
-and transparent definitions, skipping theorem bodies. Raw replay establishes
+or a [module graph](#checked-imports) in OGS. Checking `.proof` source uses declarations
+and transparent definitions, skipping theorem bodies. Standalone Check establishes
 precisely the statements in the selected specification.
 
 For a Blood contract, the consumer [links](../oath/link.blood) the selected
@@ -25,7 +25,7 @@ including the definitions. Two declaration labels bind the complete subject
 digest. [Replay](../oath/replay.blood) compares the whole expected OCS byte
 for byte and checks every definition and proof, including the prefix.
 The core checks terms. Source lowering and [BIR translation](../oath/trace.blood)
-are separate assumptions of linked Blood replay. A separate [Lean check](#independent-certification)
+are separate assumptions of linked Blood replay. A separate [Lean check](#independent-soundness-proofs)
 relates selected judgments to the scalar and immutable BIR machines.
 See the [linked goals](../docs/BRIDGE.md) for the precise subject fields,
 prefix digests and examples of the generated terms.
@@ -36,12 +36,12 @@ when it fails. Only an entry precondition can exclude an input. An arithmetic
 fault during a check, a failed promise or a failed callee precondition can
 do neither. [Correct](../math/bridge.proof) also constrains the actual
 returned value on admitted inputs. A separate `Admitted` theorem and
-agreement with Blood's evaluator on that witness guard against vacuity.
+agreement with Blood's evaluator on that admission witness guard against vacuity.
 
-For a [scalar frozen specification](../docs/FROZEN.md), the consumer separately
+For a [scalar Oath](../docs/FROZEN.md), the consumer separately
 approves the typed domain and result function. It rejects every opaque
 dependency of these definitions, including dependencies in their types.
-The [frozen entry](../oath/frozen.blood) quantifies over naturals with
+The [Oath entry](../oath/frozen.blood) quantifies over naturals with
 input representation checks inside the run. `OnDomain(d,P,t)` requires
 normal return and `P(value(t))` wherever `d` holds. Here `P(r)` is
 `r == S(x)`. There is no obligation outside the domain. `Admitted` and
@@ -82,7 +82,7 @@ requires some count giving a normal return and the requested result.
 Contract exclusion is checked at zero, before any visit. The admission
 theorem packages a count and `Admitted` for the chosen input. These
 are [definitions and theorems](../math/loops.proof) in the existing
-calculus. Contract replay pins 219 declarations. A frozen loop root
+calculus. Contract replay pins 219 declarations. A loop root under an Oath
 imports `spec` first and the 17-declaration extension of `machine` second.
 For nested or sequential loops the same initial count is available at
 each preheader. Each latch resumes its own continuation. A live local
@@ -96,21 +96,27 @@ bounds call depth. At zero a recursive call fails; at successor depth
 its body binds successive results using the same smaller depth for each
 sibling. The [library](../math/recursion.proof) uses ordinary induction
 and dependent pairs. The measure and decrease proof stay private.
-Contract replay pins 240 declarations. A recursive frozen root imports
+Contract replay pins 240 declarations. A recursive Oath root imports
 `spec`, `loops`, then the 21 additional declarations in `recursion`.
 
 An [equivalence graph](../docs/FROZEN.md#check-a-substitution) has an
 additional root. Linked replay reconstructs both pairs of `entry` and
 `live` declarations, the ordered imports and the equality statement
 before checking the graph. The equality quantifies over the approved
-domain, with independent visit or call-depth witnesses and both normality proofs.
+domain, with independent visit or call-depth bounds and both normality proofs.
 Both concrete admission points are replayed in the evaluator.
 
-The bridge represents unsigned words by bounded naturals. Frozen mode
+The bridge represents unsigned words by bounded naturals. A scalar Oath
 also admits `i64` in `0..2^63-1`. Scalar division requires a positive
-constant in frozen mode; scalar remainder permits a variable divisor.
+constant under an Oath; scalar remainder permits a variable divisor.
 Checked and inferred addition, subtraction, multiplication, division and
 remainder impose the same [path-specific guards](../docs/BRIDGE.md#control-flow-and-arithmetic).
+For [unsigned word operations](../docs/BRIDGE.md#fixed-width-words),
+`IntTrunc` and left shift reduce modulo the result capacity plus one.
+Right shift is unsigned division by a power of two. Both shifts require
+an in-range count even for inferred opcodes. AND and OR are closed
+width-recursive terms over the pinned prefix. The kernel has no special
+word rules. A read and a subsequent `Proved` store each have a bound.
 Only contract mode permits unsigned wrapping addition and subtraction
 using `wrap_add` and `wrap_sub`. The bridge checks both successors, the order and sites
 of contract failures and coverage at returns. It trusts Blood's lowering
@@ -145,10 +151,10 @@ ASCII bytes, a 32-byte subject, a packed `Violation` with unsigned arguments
 and SHA-256 of the preceding bytes. The file is limited to 16 KiB. Replay
 requires the exact trap kind, function and site in Blood's evaluator,
 including caller blame for failed preconditions. Evaluator gaps and the
-100,000-step limit leave either kind of witness unconfirmed. Refusing
+100,000-step limit leave the concrete input unconfirmed. Refusing
 a proof never establishes a counterexample.
 
-### Frozen counterexamples
+### Scalar Oath counterexamples
 
 The [OCV2 codec](../oath/counterexample.blood) accepts a single negative
 record, at most 4,194,304 bytes including framing. `L(x)` is the canonical
@@ -160,7 +166,7 @@ file = body || SHA256(body)
 ```
 
 `header` is at most 1,024 bytes. Its `bind.Pack` fields in order are
-the Claim and Implementation digests (64 hexadecimal characters each),
+the Oath hash and implementation digest (64 hexadecimal characters each),
 the vector of one to eight typed inputs, the result word type, and an
 observation. A word type contains its bit width and signedness. An input
 contains the type followed by its natural value. A mismatch records the
@@ -170,7 +176,7 @@ and optional BIR origin. No trailing bytes are accepted. The embedded
 
 The consumer reconstructs `domain : Holds(D(x))` at the recorded input.
 A mismatch also requires `expected : S(x) == v`. Each root label appends
-the full Claim/Implementation binding in unpadded Base32. Only after
+the full Oath and implementation binding in unpadded Base32. Only after
 checking the graph does the consumer compare the model's observation
 with Blood's evaluator and the entire reproduced header with the supplied
 one. A normal result must differ from the checked `v`. A trap must match
@@ -185,7 +191,7 @@ parts and trailing SHA-256 as OCV2, with magic `OCV3`, a 16,384-byte
 header limit and the same 4,194,304-byte record limit. The header contains,
 in order:
 
-1. Claim and Implementation digests, result type, observation, then an
+1. Oath hash and implementation digest, result type, observation, then an
    optional `(function, optional origin)` for the failed callee requirement.
    The trap observation itself records the blame site.
 2. The argument count (1–64), followed by each type and value in order.
@@ -378,7 +384,7 @@ Substitution under local binders never changes global slot numbers.
 ```
 
 The consumer supplies names, types and all transparent bodies. Exactly one
-proof is consumed from the evidence for each theorem in order. The current
+proof is consumed from the certificate for each theorem in order. The current
 slot becomes available only after its whole judgment succeeds. Every edge
 must be in range on load, including globals in unused nodes. The last node
 is the root; each occurrence is typed under its own binders, even if it
@@ -401,7 +407,7 @@ Replay type-checks every declaration regardless of who produced either file.
 Consumers must establish that their chosen OCS expresses the intended claims.
 
 Module limits are 512 declarations, 64 bytes per nonempty unique name, 32,768
-nodes across statements, definitions and evidence, 8,192 per table, 512 KiB
+nodes across statements, definitions and proofs, 8,192 per table, 512 KiB
 per file, 65,536 arena nodes, depth 128 and two million traversal/reduction
 fuel units. Source parsing, elaboration and pretty-printing have additional
 limits. None of these restricts the length quantified by a theorem.
@@ -481,22 +487,22 @@ encoding; interpreting its globals can require the surrounding graph.
 Changing a label, statement, transparent value or dependency order changes
 the module identity and hence the identities of its dependents. Paths
 and opaque witnesses are absent from OGS. Replacing an opaque proof
-changes its evidence while preserving the specification. **Opacity only
+changes its certificate while preserving the specification. **Opacity only
 restricts conversion.** A theorem of type `Nat` can have witness `0` or
 `1`. A transparent function returning that theorem can reduce to the
 opaque slot; neither numeral is exposed. The graph digest identifies all
 the chosen syntax, including auxiliary declarations. The consumer uses
-a [separate Claim digest](../docs/FROZEN.md#what-identifies-the-result)
+a [separate Oath hash](../docs/FROZEN.md#what-identifies-the-result)
 to authorize the domain and function independently of those auxiliaries.
 
 #### Graph limits
 
 | Resource | Per module | Whole graph |
 |---|---:|---:|
-| Modules, direct dependency edges, longest path including root | — | 32, 128, 16 |
+| Modules, direct dependency edges, longest path including root | N/A | 32, 128, 16 |
 | Encoded bytes | 512 KiB per OCS or OCP | 4 MiB for OGS and OGP together |
 | Declarations | 512 | 4,096 |
-| Serialized nodes, including evidence | 32,768 | 262,144 |
+| Serialized nodes, including proofs | 32,768 | 262,144 |
 | Checking fuel | 2,000,000 | 16,000,000 |
 | Live Blood arena nodes | 65,536 | 65,536 shared |
 
@@ -523,7 +529,7 @@ types and transparent bodies, the current proof and checking scratch.
 Dropping scratch or an opaque body frees space without restoring fuel.
 The arena limit counts term nodes, not total process memory.
 
-## Independent certification
+## Independent soundness proofs
 
 The [Lean model](../lean/README.md) proves confluence, typed preservation
 and consistency for the empty environment and each valid extension. An
@@ -552,7 +558,9 @@ module, `countdown`, and the `repeated` and `equiv` graphs.
 `recede`. [CallReplay](../lean/CallReplay.lean) and [PairReplay](../lean/PairReplay.lean)
 check the `bisect`, `split` and `bisect-split` graphs.
 [ViewReplay](../lean/ViewReplay.lean) checks the three-segment immutable
-library used in linked proofs. The concrete prime programs, slice callers
+library used in linked proofs. [WordReplay](../lean/WordReplay.lean)
+closes the eight word refusals on their literal BIR fixtures.
+The concrete prime programs, slice callers
 and slice comparisons receive compiled validation. Both
 [segmented table expansion](../lean/Oath/Segments.lean) and
 [segmented synthesis](../lean/Oath/Chunks.lean) recover the original

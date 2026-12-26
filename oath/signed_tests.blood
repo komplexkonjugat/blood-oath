@@ -73,8 +73,15 @@ test "signedness follows slots, casts, calls and return registers; unsafe casts 
     let t = trace(p)?
     assert !t.values[0].signed && t.result_signed && t.values.any(|v| v.signed && v.expr is .Extend)
     confirm_return(p,t,[4294967295])?
-    for src in ["fn f(n: i64) -> i64 { -1 }","fn f(n: i64) -> u8 { n.to_u8() }",
-                "fn f(n: u64) -> i64 { n.to_i64() }","@overflow(wrap) fn f(n: i64) -> i64 { n * n }",
+    let cast = compile("fn f(n: i64) -> u8 { n.to_u8() }","f")?
+    assert normal_value(cast,trace(cast)?,[maximum(63)],"truncation",true)? == 255
+    let back = compile("fn f(n: u64) -> i64 { n.to_i64() }","f")?
+    let b = trace(back)?
+    assert normal_value(back,b,[maximum(63)],"sign bit clear",true)? == maximum(63)
+    assert b.observe([1u64 << 63],true)? is .Fault { kind: .None, .. }
+    assert (try confirm_trap(back,b,[1u64 << 63],true)) is .Err
+    for src in ["fn f(n: i64) -> i64 { -1 }","fn f(n: i64) -> i64 { n >> 1 }",
+                "@overflow(wrap) fn f(n: i64) -> i64 { n * n }",
                 "@overflow(wrap) fn f(n: i64) -> i64 { n + 1 }"] {
         let q = compile(src,"f")?
         assert (try trace(q)) is .Err

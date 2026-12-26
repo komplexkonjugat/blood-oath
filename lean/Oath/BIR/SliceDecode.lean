@@ -71,7 +71,9 @@ def envelope : Read Image := do
   let leaves ← (ids.tail.zip rest).mapM fun (id,b,name) => do
     guard (b.fn.params = [.u32,.u32] ∧ b.fn.result = .u32 ∧ b.plans.isEmpty ∧
       (targets b.fn.blocks).isEmpty)
-    return (id, program name b)
+    let leaf := program name b
+    guard (!leaf.wide && !leaf.wordOps)
+    return (id,leaf)
   return ⟨main,leaves⟩
 
 def decode (bytes : List Nat) : Option Image := do

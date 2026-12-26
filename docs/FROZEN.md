@@ -1,20 +1,22 @@
-# Checking a function against a frozen specification
+# Checking a function against a pinned Oath
 
 Suppose you want twice the input for every integer from 0 through
 1,000,000. A candidate function can return `x + 1` without trapping on
 any of those inputs. An overflow check alone would miss the error.
-Here the consumer chooses the mathematical function and its domain
-independently of the Blood source and the proof author.
+An **Oath** is a promise kept outside the implementation. The consumer
+chooses the mathematical function and its domain independently of the
+Blood source and the proof author. Pin the Oath hash once and require it
+on every rewrite.
 
 This guide covers scalar inputs. A scalar entry may keep local mutable
-bytes: see [prime counting](PRIMES.md) for a sieve with three loops.
+bytes: see [prime counting](PRIMES.md) for a byte sieve and a packed sieve.
 For read-only `[u32]` and `[u32;N]`
 arguments see [Verifying read-only slices](SLICES.md). Its version 2
-manifest keeps a safety domain and a result bound separate from the
+Oath manifest keeps a safety domain and a result bound separate from the
 condition for exactness. For example, an unsorted input still has to
 terminate and stay in bounds.
 
-## Review the claim
+## Review the Oath
 
 After [building](../README.md#get-started), run the examples below from
 the repository root with `build/bin` on `PATH`. The example has three
@@ -26,8 +28,9 @@ inputs to review:
   [machine library](../math/machine.proof). `D(x) = le(x,1000000)` and
   `S(x) = 2*x` are transparent definitions over mathematical naturals.
   The signed interpretation represents exactly `0..2^63-1`.
-- The [manifest](../examples/frozen/double.oath) selects the functions,
-  word types and an input at which the verifier must establish admission.
+- The [Oath manifest](../examples/frozen/double.oath) selects the functions,
+  word types and an admission witness: one permitted input on which the
+  verifier must establish a normal return.
 
 ```json
 {
@@ -44,27 +47,28 @@ inputs to review:
 }
 ```
 
-The manifest is strict UTF-8 JSON, at most 16 KiB, with exactly these
+The Oath manifest is strict UTF-8 JSON, at most 16 KiB, with exactly these
 fields. The specification is a sibling `name.proof`; `domain` and
 `function` name definitions in that module. Each takes one `Nat` per
 argument, in order, and returns `Bool` and `Nat` respectively. The
 interface accepts one or more `u8`, `u16`, `u32`, `u64` or nonnegative
 `i64` inputs totaling at most 64 bits, and one result of those word
-types. The witness supplies one representable natural per input.
+types. The admission witness supplies one representable natural per input.
 
 ```sh
 blood-oath claim examples/frozen/double.oath --json
 ```
 
-This checks the specification and prints a **candidate** digest.
+This checks the definitions and prints a **candidate Oath hash**.
 Approve it only after reviewing the definitions, domain, interface and
-interpretation. Keep the approved digest in a policy the producer cannot
+interpretation. Keep the approved Oath hash in a policy the producer cannot
 edit. Automatically using the output of `claim` on each submission would
 also approve changes such as `x ≤ 999999`.
 
-## Prove and replay
+## Prove and Replay
 
-Use the reviewed digest for this example. The following commands use Bash.
+Use `--frozen` for the Oath manifest and `--expect-claim` for the reviewed
+Oath hash. The following commands use Bash.
 
 ```bash
 src=examples/frozen/double.blood
@@ -79,7 +83,7 @@ blood-oath prove "$src" demo.double "${policy[@]}" --cache build/cache --budget 
 ```
 
 `--dump-obligations` gives a template with holes. For this function the
-consumer requires two statements, shown here with shorter names:
+consumer requires two obligations, shown here with shorter names:
 
 ```text
 entry(x : Nat) :
@@ -95,13 +99,13 @@ inside the run. A domain that includes an unrepresentable input cannot
 silently shrink to the machine range. On the approved domain the actual
 linked computation must return normally and equal `S`. This includes
 every intermediate [arithmetic guard](BRIDGE.md#control-flow-and-arithmetic)
-on the executed path. Outside `D` the claim imposes no conditions. A failed
-entry requirement is a trap in frozen mode. The [ordinary contract mode](BRIDGE.md#domain-safety-and-result)
+on the executed path. Outside `D` the Oath imposes no conditions. A failed
+entry requirement is a trap under an Oath. The [ordinary contract mode](BRIDGE.md#domain-safety-and-result)
 continues to require exact admission and exclusion.
 
-`Admitted` requires both `D` and normal return at the witness. The verifier
+`Admitted` requires both `D` and normal return at the admission witness. The verifier
 also runs Blood's evaluator at that input and compares the returned value
-to its own model. Counts for a frozen domain are reported as `unavailable`.
+to its own model. Counts for a pinned domain are reported as `unavailable`.
 
 ### Writing an attachment
 
@@ -129,27 +133,62 @@ type-check, including their proofs and transitive imports. Put these
 lemmas in imported modules. Only `entry` and `live` belong in the root.
 The [source and graph limits](PROOFS.md#modular-imports) still apply.
 
-`--proof` bypasses cache reads. Frozen mode does no proof search. Keep
-the two output files, `.ogs` and `.ogp`, together. Linked replay needs
-the Blood source, compiler and matching store, manifest, specification
-sources and approved digest. The producer's private sources can be
-removed. Raw `blood-oath proof replay build/double.ogs build/double.ogp --dag`
-checks only the supplied mathematics. Use linked `replay` to verify its
-connection to the selected program.
+`--proof` bypasses cache reads. Proving an Oath does no proof search.
+Keep the two output files, `.ogs` and `.ogp`, together. Replay needs
+the Blood source, compiler and matching store, Oath manifest, specification
+sources and approved Oath hash. The producer's private sources can be
+removed. Standalone Check (`blood-oath proof replay build/double.ogs build/double.ogp --dag`)
+checks the supplied mathematics. Use `replay` to verify its connection
+to the selected program.
 
 `--emit-bir` also writes `build/double.bir`. The [independent scalar
 check](../lean/README.md#scalar-bir-adequacy) uses the packaged example's
 v31 envelope and relocated graph. It pins the two definition bodies,
 proves their mathematical meanings and derives a normal return of `2*x`
-for every `x ≤ 1000000`, including `10` at the witness. The consumer still
-selects the intended specification and approves its Claim digest.
+for every `x ≤ 1000000`, including `10` at the admission witness. The
+consumer still selects the intended Oath and approves its hash.
+
+### Prove a bit test
+
+Setting bit 1 must leave bit 0 unchanged. The [function](../lean/Checks/words/flag.blood)
+computes `(n | 2) & 1` with unsigned words. The [Oath](../lean/Checks/words/odd.proof)
+asks for 1 on odd inputs and 0 on even inputs, across all nonnegative
+`i64` values. Place the [word library](../math/words.proof) beside the
+private proof modules. Only the Oath manifest and its specification need
+to stay beside the source for Replay.
+
+```bash
+w=lean/Checks/words
+mkdir -p build/flag
+cp math/words.proof "$w/flag.proof" "$w/flag_rule.proof" build/flag/
+pin=cc44a48152cce702d7da3ddc7319bb6f4afea9ae60ab93fce8f6ae363eac6719
+opts=(--frozen "$w/flag.oath" --expect-claim "$pin")
+blood-oath prove "$w/flag.blood" demo.flag "${opts[@]}" --dump-obligations
+blood-oath prove "$w/flag.blood" demo.flag "${opts[@]}" \
+  --proof build/flag/flag.proof --budget 0 --out build/flag.ogp
+blood-oath replay "$w/flag.blood" demo.flag build/flag.ogp "${opts[@]}"
+```
+
+The template spells out a width-dependent `NatElim` for each bitwise
+operation. The [attachment](../lean/Checks/words/flag.proof) starts with
+`rw(band_fold(64),bor_fold(64),flag_total)`. The first two equalities
+replace those expressions with `bit_zip` at the same width. The
+[proof](../lean/Checks/words/flag_rule.proof) can then reason about bit 0
+without expanding 64 steps.
+
+For a loop, keep the arguments inside `bit_zip` in the same form as in
+the template. For example, the [packed sieve](../examples/primes/packed_bits.proof)
+uses `a(quotient(t,16))` inside the fold. A helper that abbreviates the
+index can force the checker to unfold the entire bit operation to compare
+the two terms. For `x >> 1` on a positive word, `shr_decreases` supplies
+the strict decrease needed by the [loop proof](#prove-a-loop).
 
 ## Prove a loop
 
 The [second implementation](../examples/frozen/repeated.blood) starts
-at zero and adds two `x` times. The [manifest](../examples/frozen/repeated.oath)
-selects `demo.repeated` and witness 3. It uses exactly the same `D` and
-`S` as `demo.double`, so the approved Claim stays the same.
+at zero and adds two `x` times. The [Oath manifest](../examples/frozen/repeated.oath)
+selects `demo.repeated` and admission witness 3. It uses exactly the same
+`D` and `S` as `demo.double`, so the approved Oath hash stays the same.
 
 ```bash
 f=examples/frozen
@@ -174,7 +213,7 @@ visits available at the header. `entry` requires that for every `x` with
 with value `S(x)`. `live` requires `D(3)` and normal return at 3 for
 some visit count. The proof uses `x+1` visits, including the final test.
 The invariant, decreasing measure and choice of visit count occur only
-in the derivation. No loop fields are added to the manifest. For an
+in the derivation. No loop fields are added to the Oath manifest. For an
 in-domain wrong result, the [pointwise refutation](#refute-a-wrong-result)
 workflow works for loops too.
 
@@ -189,7 +228,8 @@ suffice for each invocation. A nested loop starts with the original `k`;
 on exit it can resume the enclosing loop with its remaining visits.
 The [byte sieve](PRIMES.md#what-each-byte-means) carries the current array
 through both transfers and into a separate counting pass. Its public
-interface and manifest are still scalar.
+interface and Oath manifest are still scalar. The [packed sieve](PRIMES.md#what-each-bit-means)
+counts during the outer loop and uses a separate bit for each odd number.
 
 ## Prove a recursive function
 
@@ -199,7 +239,7 @@ The [bisect](../examples/frozen/bisect.blood) implementation divides
 the sum. The [split](../examples/frozen/split.blood) implementation
 recursively computes `(m,2*m)`, uses the second component and `n%2`
 to recover `n`, and calls another helper to double it. The entry
-selects the second field. Both use the same Claim and witness `5`.
+selects the second field. Both use the same Oath and admission witness `5`.
 
 ```bash
 f=examples/frozen
@@ -226,7 +266,7 @@ and each successful result, using `rec_total` from the pinned
 [scalar proof](../examples/frozen/bisection.proof) for two uses of
 the induction hypothesis and the [pair proof](../examples/frozen/parts.proof)
 for an ordered result. Both derivations choose `n` as the measure.
-Neither the measure nor intermediate lemmas appear in the manifest.
+Neither the measure nor intermediate lemmas appear in the Oath manifest.
 
 The combined graph has 11 modules. Its final imports `[1,2,3,7,9]`
 select the specification, loop and recursion libraries, and the two
@@ -239,7 +279,7 @@ whole domain.
 `equiv` proves agreement on the entire approved domain. Here the left
 side counts up in a loop; the right side adds `x+x` in one block.
 The two functions may live in independent projects, even with identical
-qualified names. Omit `--right-frozen` to use the same manifest for both.
+qualified names. Omit `--right-frozen` to use the same Oath manifest for both.
 
 ```bash
 f=examples/frozen
@@ -264,9 +304,9 @@ cmp build/equiv.ogs build/composed.ogs
 cmp build/equiv.ogp build/composed.ogp
 ```
 
-Both manifest selections must match `--expect-claim` and have the same
+Both Oath manifests must match `--expect-claim` and select the same
 ordered specification modules, dependencies and declaration tables.
-Two different specification layouts can describe the same Claim; this
+Two different specification layouts can describe the same Oath; this
 command requires a common prefix. It accepts different private proof
 libraries on each side. [Composition](../proof/compose.blood) identifies
 each module by its ordered dependencies and local declarations, so two
@@ -274,7 +314,7 @@ different modules can share a filename. Conflicting proof streams for
 one module identity are refused.
 
 The [consumer](../oath/equiv.blood) reconstructs the following final
-statement, shown here with `L` and `R` standing for the two quoted runs:
+obligation, shown here with `L` and `R` standing for the two quoted runs:
 
 ```text
 ∀ x, Holds(D(x)) → EqualRuns(L(x), R(x))
@@ -285,7 +325,7 @@ EqualRuns(l, r) =
 
 The [proof](../math/loops.proof) takes the two entry proofs at `x` and
 uses equality to the same `S(x)` to derive equality to each other.
-Each side supplies its own visit or depth witness. A straight-line run ignores
+Each side supplies its own visit or depth bound. A straight-line run ignores
 the count and uses zero. This argument needs a functional specification:
 two results satisfying the same inequality need not be equal.
 
@@ -293,18 +333,18 @@ In the example, the eight modules in order are `machine`, `spec`,
 `loops`, `bounds`, `induction`, the two implementation roots and the
 equality. The last module imports `[1,2,5,6]` in that order. Identical
 roots need only one import. The equality label carries all 256 bits of
-the ordered `oath.equiv.v1` subject `(Claim, Implementation_left,
-Implementation_right)` in unpadded Base32. The evidence identity also
+the ordered `oath.equiv.v1` subject (Oath hash, left implementation,
+right implementation) in unpadded Base32. The `evidence_id` field also
 binds both admission inputs and both graph digests.
 
 Fresh, explicit and cached checks [relink both programs](../oath/equiv_cli.blood),
 reconstruct the specification, both `entry`/`live` pairs and the final
 equality, then check every reachable declaration from the fixed
-signature. Blood's evaluator must also confirm the witness on each
+signature. Blood's evaluator must also confirm the admission witness on each
 side, here `3 → 6` and `5 → 10`. `--replay` needs only the combined
 pair, the consumer inputs and a matching verifier installation. Missing
-or stale evidence yields `UNKNOWN`. Raw `proof replay … --dag` and
-the [standalone Lean checker](../lean/README.md#graph-replay) check the
+or stale certificates yield `UNKNOWN`. Standalone `proof replay … --dag` and
+the [independent Lean reference checker](../lean/README.md#graph-replay) check the
 graph tables alone. Linking, loop translation and the evaluator checks
 remain separate from that mathematical judgment.
 
@@ -313,11 +353,13 @@ uses the ordered pair `repeated.bir`, `double.bir`, the combined graph
 and a consumer interpretation of `D` and `S`. It checks both admissions
 and proves that both machines finish with the same `2*x` over the entire
 domain. This theorem concerns the serialized programs. It does not
-establish that a particular caller satisfies the domain.
+establish that a particular caller satisfies the domain. For a larger
+comparison, [replace trial division with a packed sieve](PRIMES.md#check-the-full-domain-substitution)
+on `0..10,000,000` while keeping the prime-counting Oath fixed.
 
 ## Refute a wrong result
 
-Use `src` and `policy` from [Prove and replay](#prove-and-replay) and
+Use `src` and `policy` from [Prove and Replay](#prove-and-replay) and
 leave the original example unchanged:
 
 ```bash
@@ -354,16 +396,17 @@ normal return there. The verifier requires the same trap kind, function
 and origin in the model and `blood.eval`. For a mismatch it requires
 agreement on a normal result and checks that this result differs from the
 proved expectation. Input and output widths and signedness must match.
-The [OCV2 file](../kernel/RULES.md#frozen-counterexamples) carries the
+The [counterexample file](../kernel/RULES.md#scalar-oath-counterexamples) carries the
 pointwise graph and observation for replay.
 Use `--emit-bir` with `--out NAME.ocv` to also export the linked
-`Report` envelope. The [stride example](PRIMES.md#the-wrong-stride)
-includes an independent Lean check of both the graph and the execution.
+`Report` envelope. Both the [stride](PRIMES.md#the-wrong-stride) and
+[mask](PRIMES.md#the-wrong-mask) examples include an independent Lean
+check of the graph and the execution.
 
 Without a checked domain theorem, even a genuine overflow is insufficient.
 Two unverified programs disagreeing, a failed proof, a negative intermediate
 outside the model, a false inferred guard, an evaluator gap or exhaustion
-of the 100,000-step limit all leave the claim `UNKNOWN` (exit 2).
+of the 100,000-step limit all give `UNKNOWN` (exit 2).
 
 ## What identifies the result
 
@@ -371,18 +414,18 @@ The [consumer](../oath/claim.blood) separates these identities in `--json`:
 
 | Field | What it covers |
 |---|---|
-| `claim` | Frozen mode, model, ordered input and result types, numeric interpretation, required observations and transparent dependency closures of `D` and `S`. |
+| `claim` | Oath hash: mode, model, ordered input and result types, numeric interpretation, required observations and transparent dependency closures of `D` and `S`. |
 | `implementation` | Selected target, reachable definitions and their text, platform, compiler image, store, BIR version and envelope digest, linking configuration and evaluator limit. |
 | `subject` | The binding of `claim` and `implementation`, computed before elaborating a proof. |
-| `evidence_id` | Both identities, kind of evidence, concrete input, digests of the full OGS and OGP, and the OCV2 digest for a refutation. |
+| `evidence_id` | Both identities, kind of evidence, concrete input, digests of the full `.ogs` and `.ogp`, and the `.ocv` digest for a refutation. |
 
 Each reachable definition is identified by its checked type and body,
 with local global references replaced by the corresponding declaration
 digests. The traversal includes types and discarded arguments. Any
 reachable opaque declaration is refused: a theorem of type `Nat` could
-have different witnesses under the same statement. Unrelated declarations,
+have different proofs of the same type. Unrelated declarations,
 paths, target names, admission witnesses and producer-private proofs are
-absent from the Claim. This is a syntactic identity; two extensionally
+absent from the Oath hash. This is a syntactic identity; two extensionally
 equal definitions can have different digests.
 
 The [replay path](../oath/frozen_replay.blood) always reconstructs the
@@ -393,16 +436,16 @@ carry the two halves of the binding in hexadecimal. Each counterexample
 role carries the full binding in unpadded Base32. All routes, including
 cache hits, check the entire graph from the fixed signature.
 
-The cache uses the binding and evidence kind. Changing only the witness
-preserves the Claim and Implementation but changes the required `live`
-statement. Supply a fresh attachment to replace the stale cache entry.
-Changing only a private proof can preserve every statement and change
-the evidence ID. Changing the private lemmas can also change the OGS
-digest. Changing the compiler image requires fresh linked evidence.
+The evidence cache distinguishes certificates from counterexamples for
+each binding. Changing only the admission witness changes the required
+`live` obligation. The Oath hash and implementation identity stay the
+same. Supply a fresh attachment to replace the stale cache entry.
+A different proof of the same obligations can change `evidence_id`.
+Different private lemmas can also change the `.ogs` digest.
 
-For example, upgrading from Blood Oath 0.4.1 to 0.4.2 preserves the approved
-doubling Claim above. The executable and its sealed library change, so the four
-Implementations and both ordered comparisons need new certificates.
-Reuse the reviewed `.proof` sources with the new executable, then replay
-the new `.ogp` pairs. An unchanged BIR digest alone cannot authorize an
-old certificate.
+For example, upgrading from Blood Oath 0.4.2 to 0.5.0 preserves the approved
+doubling and prime-counting Oath hashes. The word operations use the existing
+arithmetic definitions, so the pinned library prefix and `oath-bir-v4`
+stay the same. Regenerate linked certificates and counterexamples with
+the new compiler image. An unchanged BIR digest alone cannot authorize
+an old certificate.

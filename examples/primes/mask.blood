@@ -1,0 +1,21 @@
+namespace demo
+
+// Wrong write mask: the first strike at 9 sets bit 1 instead of bit 4.
+pub fn mask(n: i64) -> i64 {
+    if n < 2 { return 0 }
+    let a = [0u8; 625000]
+    let count = 1i64
+    let p = 3i64
+    while p <= n {
+        if (a[p.to_u64() / 16] & (1u8 << ((p.to_u64() / 2) % 8).to_u8())) == 0 {
+            count += 1
+            let m = p * p
+            while m <= n {
+                a[m.to_u64() / 16] = a[m.to_u64() / 16] | (1u8 << (m.to_u64() % 8).to_u8())
+                m += 2 * p
+            }
+        }
+        p += 2
+    }
+    count
+}

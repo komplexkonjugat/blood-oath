@@ -24,7 +24,7 @@ inductive Mode where
   deriving DecidableEq, Repr
 
 inductive Trap where
-  | overflow | divisionByZero | requiresClause | ensuresClause | bounds
+  | overflow | divisionByZero | requiresClause | ensuresClause | bounds | shiftOutOfBounds
   deriving DecidableEq, Repr
 
 inductive Loc where
@@ -33,6 +33,7 @@ inductive Loc where
 
 inductive Bin where
   | add | sub | mul | div | rem | eq | ne | lt | le | gt | ge
+  | bitAnd | bitOr | shl | shr
   deriving DecidableEq, Repr
 
 abbrev Origin := Option Nat
@@ -60,6 +61,8 @@ inductive Instr where
   | const (dst : Nat) (type : Ty) (value : Nat)
   | copy (dst src : Loc) (take : Bool)
   | extend (dst src : Nat) (fromTy toTy : Ty)
+  | trunc (dst src : Nat) (fromTy toTy : Ty)
+  | toSigned (dst src : Nat) (site : Origin)
   | binary (dst : Nat) (type : Ty) (op : Bin) (inferred : Bool) (x y : Nat) (site : Origin)
   | tuple (dst x y : Nat)
   | project (dst slot : Nat) (high : Bool)
@@ -111,6 +114,18 @@ def Program.loop (p : Program) := p.plans.head?
 
 def Program.owned (p : Program) := p.blocks.any fun b => b.any fun
   | .memory _ => true
+  | _ => false
+
+def Program.anyInstruction (p : Program) (pred : Instr → Bool) :=
+  p.blocks.any (·.any pred) || p.callees.any fun f => f.blocks.any (·.any pred)
+
+def Program.wide (p : Program) := p.anyInstruction fun
+  | .const _ _ n => 64 < n
+  | _ => false
+
+def Program.wordOps (p : Program) := p.anyInstruction fun
+  | .trunc .. | .toSigned .. => true
+  | .binary _ _ op .. => (op matches .bitAnd | .bitOr | .shl | .shr)
   | _ => false
 
 def Program.lookup (p : Program) : Nat → Option Function
@@ -219,6 +234,10 @@ def arithmetic (ty : Ty) (op : Bin) (inferred : Bool) (site : Origin)
   | .mul => if a * b < 2 ^ ty.bits then k (a*b) else fail .overflow
   | .div => if b = 0 then fail .divisionByZero else k (a/b)
   | .rem => if b = 0 then fail .divisionByZero else k (a%b)
+  | .bitAnd => k ((a &&& b) % 2^ty.width)
+  | .bitOr => k ((a ||| b) % 2^ty.width)
+  | .shl => if b < ty.width then k ((a <<< b) % 2^ty.width) else fail .shiftOutOfBounds
+  | .shr => if b < ty.width then k (a >>> b) else fail .shiftOutOfBounds
   | .lt => k (decide (a < b)).toNat
   | .le => k (decide (a ≤ b)).toNat
   | .gt => k (decide (b < a)).toNat
@@ -268,6 +287,15 @@ def step (p : Program) (mode : Mode) (depth : Nat) (s : State) : Move :=
     match s.frame.get (.reg src) with
     | none => .stop .stuck
     | some v => .more (s.write (.reg dst) v)
+  | some (.trunc dst src _ t) =>
+    match s.frame.get (.reg src) with
+    | some (.word v) => .more (s.write (.reg dst) (.word (v % 2^t.width)))
+    | _ => .stop .stuck
+  | some (.toSigned dst src site) =>
+    match s.frame.get (.reg src) with
+    | some (.word v) =>
+      if v < 2^63 then .more (s.write (.reg dst) (.word v)) else .stop (.outsideProfile site)
+    | _ => .stop .stuck
   | some (.binary dst t op inferred a b site) =>
     match s.frame.get (.reg a), s.frame.get (.reg b) with
     | some (.word x), some (.word y) =>

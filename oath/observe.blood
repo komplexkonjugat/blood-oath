@@ -43,6 +43,10 @@ fn compute(op: compiler.BirBinOp, a: u64, b: u64, w: u64) -> (u64,bool) fails { 
         .IntMulChecked | .IntMulNoWrap => (a.wrapping_mul(b) & mask,a == 0 || b <= mask/a)
         .IntDivChecked | .IntDivNonZero => (if b == 0 { 0u64 } else { a/b },b != 0)
         .IntRemChecked | .IntRemNonZero => (if b == 0 { 0u64 } else { a%b },b != 0)
+        .BitAnd => (a & b,true)
+        .BitOr => (a | b,true)
+        .ShlChecked | .ShlInRange => (if b < w { (a << b) & mask } else { 0u64 },b < w)
+        .ShrChecked | .ShrInRange => (if b < w { a >> b } else { 0u64 },b < w)
         _ => fail Problem { why: "unsupported arithmetic observation" }
     }
 }
@@ -104,7 +108,7 @@ fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64, frozen: bool, current: Ac
         let (v,valid) = match t.values[i].expr {
             .Input | .View => fail Problem { why: "unexpected input" }
             .Length(j) => (args[j].items.len(),true)
-            .Trunc(x) => (vs[x] & maximum(32),true)
+            .Trunc(x) => (vs[x] & maximum(t.values[i].width),true)
             .Indexed { input: j, index, bounds } => {
                 if bounds is .IndexMax { max } && vs[index] > max { (0u64,false) }
                 else if args[j].items.get_cloned(vs[index]) is .Some(n) { (n.to_u64(),true) }
@@ -142,6 +146,7 @@ fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64, frozen: bool, current: Ac
             .Read(i) => if vs[i] < input.len() { (input[vs[i]],true) } else { (0u64,false) }
             .Literal(n) => (n,true)
             .Extend(x) => (vs[x],true)
+            .ToSigned(x) => if vs[x] <= maximum(63) { (vs[x],true) } else { (0u64,false) }
             .Not(x) => (1u64-vs[x],true)
             .Binary { op, x, y } => compute(op,vs[x],vs[y],if t.values[x].signed { 63u64 } else { t.values[x].width })?
         }

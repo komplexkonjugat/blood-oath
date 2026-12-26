@@ -70,6 +70,26 @@ theorem walk_sound (h : walk p mode n s = some t) (a : Agrees x w s f)
       obtain ⟨c,e,body⟩ := Option.bind_eq_some_iff.mp rest
       apply (ih body (a.write _ c none) r ok).prepend
       simp only [step,Stack.top,Stack.write,pc,a.read e]
+    | trunc d src _ t =>
+      obtain ⟨v,e,tail⟩ := Option.bind_eq_some_iff.mp rest
+      cases v <;> try contradiction
+      rename_i u
+      obtain ⟨_,_,body⟩ := Option.bind_eq_some_iff.mp tail
+      apply (ih body (a.write _ (.num (.narrow t.width u)) none) r ok).prepend
+      simp only [step,Stack.top,Stack.write,pc,a.read e,Cell.atState,Expr.atState]
+    | toSigned d src site =>
+      obtain ⟨v,e,tail⟩ := Option.bind_eq_some_iff.mp rest
+      cases v <;> try contradiction
+      rename_i u
+      obtain ⟨_,body,q⟩ := Option.bind_eq_some_iff.mp tail
+      cases q
+      simp only [Path.eval,Test.atState,Ty.bits,ite_true,decide_eq_true_eq] at ok ⊢
+      split at ok
+      · rename_i good
+        rw [ite_eq_left good]
+        apply (ih body (a.write _ (.num u) none) r ok).prepend
+        simp only [step,Stack.top,Stack.write,pc,a.read e,Cell.atState,ite_eq_left good]
+      · contradiction
     | jump j =>
       have jump : step p mode 0 (.top f) = .more (.top (f.goto j)) := by
         simp only [step,Stack.top,Stack.goto,pc]

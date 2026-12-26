@@ -1,0 +1,5 @@
+namespace demo
+
+pub fn count(n: i64) -> i64 {
+    (1u8 >> n.to_u8()).to_i64()
+}

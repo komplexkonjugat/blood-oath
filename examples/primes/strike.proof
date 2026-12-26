@@ -1,0 +1,103 @@
+import odd_count
+import packed_rows
+
+// Keep the array field in the same form as the two loop products.
+def Candidates -> Type { And(Nat -> Nat,And(Nat,Nat)) }
+def Multiples -> Type { And(Nat -> Nat,And(Nat,And(Nat,Nat))) }
+def NextOdd(n: Nat, c: Nat, p: Nat, outer: Candidates -> Run) -> Type {
+    forall(a: Bytes) -> Packed(n,p+1,a) -> Returns(Answer(n),outer(pair(a,pair(c,p+2))))
+}
+def advance_odd_run(a: Bytes, c: Nat, p: Nat, outer: Candidates -> Run) -> Run {
+    guard(I64NatBool(p+2),outer(pair(a,pair(c,p+2))))
+}
+theorem resume_odd(n: Nat, a: Bytes, c: Nat, p: Nat, outer: Candidates -> Run, small: Small(p),
+                   again: NextOdd(n,c,p,outer), h: Packed(n,p+1,a)) ->
+    Returns(Answer(n),advance_odd_run(a,c,p,outer)) {
+    visit_guard(Answer(n),I64NatBool(p+2),outer(pair(a,pair(c,p+2))),next_odd_ok(p,small),again(a,h))
+}
+def access(t: Nat, r: Run) -> Run {
+    guard(lt(0,16),guard(lt(0,2),guard(lt(0,8),guard(lt(pos(t),8),guard(lt(addr(t),625000),r)))))
+}
+theorem access_ok(n: Nat, t: Nat, r: Run, o: Odd(t), small: Small(t), ok: Returns(Answer(n),r))
+    -> Returns(Answer(n),access(t,r)) {
+    visit_guard(Answer(n),lt(pos(t),8),guard(lt(addr(t),625000),r),pos_ok(t),
+        visit_guard(Answer(n),lt(addr(t),625000),r,addr_ok(t,o,small),ok))
+}
+
+// The continuation contains the count after accepting p. No write can
+// change c or p. Only the array and the next multiple change on a back edge.
+def Strikes(n: Nat, a: Bytes, c: Nat, p: Nat, j: Nat, outer: Candidates -> Run) -> Type {
+    And(Small(p),And(NextOdd(n,c,p,outer),And(Odd(p),And(Odd(j),And(Divisor(j,p),Striking(n,p,j,a))))))
+}
+def striking(n: Nat, outer: Candidates -> Run, s: Multiples) -> Type {
+    Strikes(n,fst(s),fst(snd(s)),fst(snd(snd(s))),snd(snd(snd(s))),outer)
+}
+def strikes_left(n: Nat, s: Multiples) -> Nat { left(n,snd(snd(snd(s)))) }
+def write(a: Bytes, c: Nat, p: Nat, j: Nat, more: Multiples -> Run) -> Run {
+    // The destination index is computed first. Its own bound is checked
+    // after the load, even for an inferred in-bounds store.
+    guard(lt(0,16),access(j,guard(lt(addr(j),625000),guard(I64NatBool(2*p),guard(I64NatBool(j+2*p),
+        more(pair(paint(a,j),pair(c,pair(p,j+2*p)))))))))
+}
+def strike(n: Nat, outer: Candidates -> Run, s: Multiples, more: Multiples -> Run) -> Run {
+    let a = fst(s);
+    let c = fst(snd(s));
+    let p = fst(snd(snd(s)));
+    let j = snd(snd(snd(s)));
+    branch(le(j,n),write(a,c,p,j,more),advance_odd_run(a,c,p,outer))
+}
+theorem writing(n: Nat, a: Bytes, c: Nat, p: Nat, j: Nat, more: Multiples -> Run,
+                oj: Odd(j), small: Small(j), sp: Small(p),
+                ok: Returns(Answer(n),more(pair(paint(a,j),pair(c,pair(p,j+2*p)))))) ->
+    Returns(Answer(n),write(a,c,p,j,more)) {
+    let r = more(pair(paint(a,j),pair(c,pair(p,j+2*p))));
+    let safe = stride_safe(j,p,small,sp);
+    let add_ok = visit_guard(Answer(n),I64NatBool(j+2*p),r,snd(safe),ok);
+    let inc = guard(I64NatBool(j+2*p),r);
+    let step = guard(I64NatBool(2*p),inc);
+    let stride = visit_guard(Answer(n),I64NatBool(2*p),inc,fst(safe),add_ok);
+    let store = visit_guard(Answer(n),lt(addr(j),625000),step,addr_ok(j,oj,small),stride);
+    access_ok(n,j,guard(lt(addr(j),625000),step),oj,small,store)
+}
+theorem strike_progress(n: Nat, outer: Candidates -> Run, cap: Small(n)) ->
+    Progress(Multiples,striking(n,outer),strikes_left(n),Answer(n),strike(n,outer)) {
+    fn(s,more,h,resume) =>
+    let a = fst(s);
+    let c = fst(snd(s));
+    let p = fst(snd(snd(s)));
+    let j = snd(snd(snd(s)));
+    let op = fst(snd(snd(h)));
+    let oj = fst(snd(snd(snd(h))));
+    let at = fst(snd(snd(snd(snd(h)))));
+    let rows = snd(snd(snd(snd(snd(h)))));
+    visit_branch(Answer(n),le(j,n),write(a,c,p,j,more),advance_odd_run(a,c,p,outer),
+        fn(go) =>
+            let next: Multiples = pair(paint(a,j),pair(c,pair(p,j+2*p)));
+            let data = write_bit(n,p,j,a,at,op,oj,rows);
+            let keep: striking(n,outer,next) = pair(fst(h),pair(fst(snd(h)),pair(op,
+                pair(odd_stride(j,p,oj),pair(next_multiple(j,p,at),data)))));
+            let step: Lt(j,j+2*p) = rw(two_steps(j,p),
+                le_trans(Succ(j),j+p,(j+p)+p,stride_positive(p,j,at),le_add(j+p,p)));
+            writing(n,a,c,p,j,more,oj,smaller(j,n,go,cap),fst(h),
+                resume(next,keep,decreases(n,j,j+2*p,go,step))),
+        fn(stop) => resume_odd(n,a,c,p,outer,fst(h),fst(snd(h)),
+            last_strike(n,p,j,a,not_le(j,n,stop),rows)))
+}
+def strike_run(n: Nat, a: Bytes, c: Nat, p: Nat, k: Nat, outer: Candidates -> Run) -> Run {
+    guard(I64NatBool(p*p),visits(Multiples,strike(n,outer),k,pair(a,pair(c,pair(p,p*p)))))
+}
+theorem strike_total(n: Nat, a: Bytes, c: Nat, p: Nat, outer: Candidates -> Run,
+                     cap: Small(n), go: Le(p,n), lo: Le(2,p), op: Odd(p),
+                     rows: Packed(n,p,a), again: NextOdd(n,c,p,outer)) ->
+    Returns(Answer(n),strike_run(n,a,c,p,Succ(Succ(n)),outer)) {
+    let small = smaller(p,n,go,cap);
+    let start: Multiples = pair(a,pair(c,pair(p,p*p)));
+    let at: Divisor(p*p,p) = pair(lo,pair(p,pair(le_refl(p),refl)));
+    let init: striking(n,outer,start) = pair(small,pair(again,pair(op,
+        pair(odd_square(p,op),pair(at,first_strike(n,p,a,rows))))));
+    let step = strike(n,outer);
+    let ok = loop_bound(Multiples,striking(n,outer),strikes_left(n),Answer(n),step,
+        strike_progress(n,outer,cap),Succ(n),start,init,sub_bound(p*p,Succ(n)));
+    let bound = le_trans(p,10000000,10000001,small,num_le(10000000,10000001));
+    visit_guard(Answer(n),I64NatBool(p*p),visits(Multiples,step,Succ(Succ(n)),start),square_ok(p,bound),ok)
+}

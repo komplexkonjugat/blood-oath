@@ -1,0 +1,22 @@
+import spec
+
+attach entry := fn(n,h) =>
+    let d = Succ(capacity(8));
+    let full = Succ(capacity(64));
+    let a: pow2(0) == bit1(0) = refl;
+    let b = trans(pow2_succ_bit0(0),cong(bit0,a));
+    let c = trans(pow2_succ_bit0(1),cong(bit0,b));
+    let e = trans(pow2_succ_bit0(2),cong(bit0,c));
+    let f = trans(pow2_succ_bit0(3),cong(bit0,e));
+    let g = trans(pow2_succ_bit0(4),cong(bit0,f));
+    let i = trans(pow2_succ_bit0(5),cong(bit0,g));
+    let j = trans(pow2_succ_bit0(6),cong(bit0,i));
+    let k = trans(pow2_succ_bit0(7),cong(bit0,j));
+    let small = rewrite(trans(symm(k),capacity_power(8)),fn(x) => Lt(x,full),
+        rewrite(capacity_power(64),Lt(256),num_bound(256,64)));
+    let keep = snd(divmod_unique(d,full,0,d,refl,rw(mul_zero(full),refl),small));
+    let drop = rem_exact(d,d,1,refl,mul_one(d));
+    let fit: Holds(I64NatBool(1)) = i64_bound(1,num_bound(1,63));
+    rw(same_eq(n,1,h),fit,one_mul(d),keep,drop,pair(refl,refl))
+
+attach live := pair(same_refl(1),fst(goal.entry(1,same_refl(1))))

@@ -27,6 +27,21 @@ test "byte arithmetic and its guards agree with wide arithmetic for every pair" 
             assert compute(.IntRemNonZero,a,b,8)? == (if b == 0 { 0u64 } else { a%b },b != 0)
             assert compute(.IntAddWrap,a,b,8)? == ((a+b)%256,true)
             assert compute(.IntSubWrap,a,b,8)? == ((a+256-b)%256,true)
+            let left = if b < 8 { (a * (1u64 << b)) % 256 } else { 0u64 }
+            let right = if b < 8 { a / (1u64 << b) } else { 0u64 }
+            assert compute(.ShlChecked,a,b,8)? == (left,b < 8)
+            assert compute(.ShlInRange,a,b,8)? == (left,b < 8)
+            assert compute(.ShrChecked,a,b,8)? == (right,b < 8)
+            assert compute(.ShrInRange,a,b,8)? == (right,b < 8)
+            let (intersection,_) = compute(.BitAnd,a,b,8)?
+            let (union,_) = compute(.BitOr,a,b,8)?
+            for i in 0..8 {
+                let bit = 1u64 << i
+                let x = (a/bit)%2 == 1
+                let y = (b/bit)%2 == 1
+                assert ((intersection/bit)%2 == 1) == (x && y)
+                assert ((union/bit)%2 == 1) == (x || y)
+            }
         }
     }
 }

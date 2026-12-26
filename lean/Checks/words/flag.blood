@@ -1,0 +1,6 @@
+namespace demo
+
+// A change to the second bit must leave the least significant bit intact.
+pub fn flag(n: i64) -> i64 {
+    ((n.to_u64() | 2u64) & 1u64).to_i64()
+}

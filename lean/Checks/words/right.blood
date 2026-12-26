@@ -1,0 +1,6 @@
+namespace demo
+
+// An arithmetic shift of the all-ones byte would preserve all its bits.
+pub fn right(n: i64) -> i64 {
+    if (255u8 >> n.to_u8()) == 255 { 1 } else { 0 }
+}

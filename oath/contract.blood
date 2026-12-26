@@ -85,6 +85,20 @@ priv fn binary(mut g: Tree, ws: Widths, op: std.meta.BinOp, a: ExpressionValue, 
         .Sub => g.call("sub",[x,y])
         .Div => if b.literal == .Some(2) { g.call("right_size",[x]) } else { g.call("quotient",[x,y]) }
         .Rem => g.call("remainder",[x,y])
+        .BitAnd | .BitOr => {
+            let size = g.num(w)
+            return ExpressionValue { width: w, value: g.word_zip(op is .BitOr,size,x,y), defined }
+        }
+        .Shl if g.slots.contains("mul") => {
+            let scale = g.power(y)
+            let shifted = g.call("mul",[x,scale])
+            let size = g.num(w)
+            g.narrow(size,shifted)
+        }
+        .Shr => {
+            let scale = g.power(y)
+            g.call("quotient",[x,scale])
+        }
         _ => fail Problem { why: "unsupported binary contract operator" }
     }
     // Contract arithmetic is checked even in a wrapping function.
@@ -96,6 +110,7 @@ priv fn binary(mut g: Tree, ws: Widths, op: std.meta.BinOp, a: ExpressionValue, 
         }
         .Sub => g.call("le",[y,x])
         .Div | .Rem => { let zero = g.num(0); g.call("lt",[zero,y]) }
+        .Shl | .Shr => { let size = g.num(w); g.call("lt",[y,size]) }
         _ => return ExpressionValue { width: 1, value, defined }
     }
     ExpressionValue { width: w, value, defined: conjunction(mut g,defined,guard) }
@@ -131,11 +146,13 @@ priv fn ClauseScope.lower(s: ClauseScope, mut g: Tree, tree: blood.Surface, id: 
         .DotCall { recv, member, type_args, args, .. } if type_args.len() == 0 && args.len() == 0 => {
             let x = s.lower(mut g,tree,recv,depth+1)?
             let w = match member {
-                "to_u16" => 16u64, "to_u32" => 32, "to_u64" => 64
+                "to_u8" => 8u64, "to_u16" => 16, "to_u32" => 32, "to_u64" => 64
                 _ => fail Problem { why: "unsupported contract call" }
             }
-            if x.width < 8 || x.width >= w { fail Problem { why: "expected a strictly widening unsigned cast" } }
-            ExpressionValue { width: w, value: x.value, defined: x.defined }
+            if x.width < 8 || x.width == w { fail Problem { why: "expected a width-changing unsigned cast" } }
+            let size = g.num(w)
+            let value = if x.width > w { g.narrow(size,x.value) } else { x.value }
+            ExpressionValue { width: w, value, defined: x.defined }
         }
         _ => fail Problem { why: "unsupported contract expression" }
     }

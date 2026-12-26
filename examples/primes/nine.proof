@@ -1,0 +1,5 @@
+import spec
+import small
+
+attach domain := num_le(9,10000000)
+attach expected := trans(same_count(9),nine_count)

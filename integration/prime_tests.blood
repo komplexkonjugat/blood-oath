@@ -6,7 +6,7 @@ priv const FULL_COUNT: str = "50f2ff71d46ba4babba4d3de760abe4215d2a88dea2b186131
 priv const BYTE_COUNT: str = "78745bfe9442c28e1417a9d7f6e57cd5b08ee91e1b125de6bc498030ec08343b"
 
 @timeout(secs: 180)
-test "prime solvers bind separate domains, both loop roots and checked stride refutation" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+test "prime solvers bind separate domains, both loop roots and checked stride and mask refutations" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
     let temp = std.r#test.TempDir.with_prefix("oath-pi")?
     defer std.r#test.TempDir.close_quiet(move temp)
@@ -14,23 +14,27 @@ test "prime solvers bind separate domains, both loop roots and checked stride re
     bootstrap.copy_prime_sources(dir)?
     assert std.sys.Fs.read_text("$dir/spec.proof")?.replace("10000000","1000000") == std.sys.Fs.read_text("$dir/million.proof")?
     assert std.sys.Fs.read("$dir/primes.proof")? == std.sys.Fs.read("math/primes.proof")?
+    assert std.sys.Fs.read("$dir/words.proof")? == std.sys.Fs.read("math/words.proof")?
     for (name,pin,modules,nodes,fuel,peak) in [
         ("trial",FULL_COUNT,9u64,25332u64,1013737u64,9042u64),
         ("sieve",BYTE_COUNT,12,30161,1089941,10803),
-        ("stride",BYTE_COUNT,3,13969,397929,24626)
+        ("stride",BYTE_COUNT,3,13969,397929,24626),
+        ("packed",FULL_COUNT,17,40983,2230945,16591),
+        ("mask",FULL_COUNT,5,18338,497422,7989)
     ] {
-        let bad = name == "stride"
+        let bad = name == "stride" || name == "mask"
+        let (point,answer) = if name == "mask" { (9u64,4u64) } else { (6u64,3u64) }
         let code = if bad { 1u8 } else { 0u8 }
-        let path = if bad { "stride.ocv" } else { "$name.ogp" }
+        let path = if bad { "$name.ocv" } else { "$name.ogp" }
         let policy: Vec<str> = ["--frozen","$name.oath","--expect-claim",pin.clone(),"--costs","--dump"]
         let cmd: Vec<str> = ["prove","$name.blood","demo.$name","--cache","cache","--budget","0"]
         cmd.append_move(policy.clone())
         let fresh = cmd.clone()
-        let proof = if bad { "six.proof" } else { "$name.proof" }
+        let proof = match name { "stride" => "six.proof", "mask" => "nine.proof", _ => "$name.proof" }
         fresh.append_move(["--proof",proof.clone(),"--out",path.clone(),"--emit-bir"])
-        if bad { fresh.append_move(["--counterexample","6:3"]) }
+        if bad { fresh.append_move(["--counterexample","$point:$answer"]) }
         let r = report(exe,dir,move fresh,code)?
-        assert r.get("claim")?.as_str() == .Some(pin.clone()) && r.get("witness")?.at(0)?.as_u64() == .Some(6)
+        assert r.get("claim")?.as_str() == .Some(pin.clone()) && r.get("witness")?.at(0)?.as_u64() == .Some(point)
         assert r.get("cached")?.as_bool() == .Some(false) && r.get("axioms")?.len() == 0
         let bytes = std.sys.Fs.read("$dir/$name.bir")?
         let id = std.enc.hex_str(std.hash.blake3_derive_key("oath.bir.v1",bytes.view_of()))
@@ -42,14 +46,18 @@ test "prime solvers bind separate domains, both loop roots and checked stride re
         if bad {
             let c = r.get("counterexample")?
             assert r.get("verdict")?.as_str() == .Some("REFUTED") && r.get("evidence_format")?.as_str() == .Some("OCV2")
-            assert c.get("input")?.at(0)?.get("value")?.as_u64() == .Some(6) && c.get("kind")?.as_str() == .Some("mismatch")
-            assert c.get("expected")?.as_u64() == .Some(3) && c.get("observed")?.as_u64() == .Some(4)
+            assert c.get("input")?.at(0)?.get("value")?.as_u64() == .Some(point) && c.get("kind")?.as_str() == .Some("mismatch")
+            assert c.get("expected")?.as_u64() == .Some(answer) && c.get("observed")?.as_u64() == .Some(answer+1)
         } else {
             assert r.get("verdict")?.as_str() == .Some("PROVED")
             let goals = r.get("goals")?.as_str() ?? ""
             assert goals.contains("loops.Terminates(") && goals.contains("loops.Live(")
             if name == "trial" {
                 assert goals.contains("machine.remainder(") && goals.contains("// loop header 5, preheader 3, latch 9")
+            } else if name == "packed" {
+                assert goals.contains("([u8; 625000])") && goals.contains("machine.remainder(")
+                assert goals.contains("// loop header 5, preheader 19, latch 17")
+                assert goals.contains("// loop header 12, preheader 10, latch 14")
             } else {
                 assert goals.contains("([u8; 1000001])") && goals.contains("machine.Choose(")
                 for n in [15u64,1,8] { assert goals.contains("// loop header $n,") }
@@ -69,11 +77,42 @@ test "prime solvers bind separate domains, both loop roots and checked stride re
         }
     }
     for pin in [FULL_COUNT,BYTE_COUNT] {
-        let wrong = report(exe,dir,["equiv","trial.blood","demo.trial","sieve.blood","demo.sieve",
-            "--frozen","trial.oath","--right-frozen","sieve.oath","--expect-claim",pin.clone(),
-            "--left-proof","trial.ogp","--right-proof","sieve.ogp","--budget","0"],2)?
-        assert (wrong.get("reason")?.as_str() ?? "").contains("differs from --expect-claim")
+        for side in ["trial","packed"] {
+            let wrong = report(exe,dir,["equiv","$side.blood","demo.$side","sieve.blood","demo.sieve",
+                "--frozen","$side.oath","--right-frozen","sieve.oath","--expect-claim",pin.clone(),
+                "--left-proof","$side.ogp","--right-proof","sieve.ogp","--budget","0"],2)?
+            assert (wrong.get("reason")?.as_str() ?? "").contains("differs from --expect-claim")
+        }
     }
+    let head: Vec<str> = ["equiv","trial.blood","demo.trial","packed.blood","demo.packed",
+        "--frozen","trial.oath","--right-frozen","packed.oath","--expect-claim",FULL_COUNT,"--costs","--dump"]
+    let fresh = head.clone()
+    fresh.append_move(["--left-proof","trial.ogp","--right-proof","packed.ogp","--out","pair.ogp","--cache","cache","--budget","0"])
+    let r = report(exe,dir,move fresh,0)?
+    let phases: Vec<str> = ["left specification","right specification"]
+    let costs = checked_costs(r,phases)?
+    let g = r.get("graph")?
+    assert g.get("modules")?.as_u64() == .Some(21) && g.get("nodes")?.as_u64() == .Some(45201)
+    assert g.get("fuel")?.as_u64() == .Some(2673657) && g.get("peak_nodes")?.as_u64() == .Some(17721)
+    assert r.get("claim")?.as_str() == .Some(FULL_COUNT) && r.get("cached")?.as_bool() == .Some(false)
+    assert (r.get("goals")?.as_str() ?? "").contains("loops.EqualRuns(")
+    for side in ["trial","packed"] {
+        for ext in ["ogs","ogp"] { std.sys.Fs.remove("$dir/$side.$ext")? }
+    }
+    let replay = head.clone()
+    replay.append_move(["--replay","pair.ogp"])
+    let hit = head.clone()
+    hit.append_move(["--cache","cache","--budget","0"])
+    for (request,cached) in [(replay,false),(hit,true)] {
+        let result = report(exe,dir,request.clone(),0)?
+        assert checked_costs(result,phases)? == costs && result.get("cached")?.as_bool() == .Some(cached)
+        for field in ["subject","claim","left","right","graph","goals","evidence_id"] {
+            assert result.get(field)? == r.get(field)?
+        }
+    }
+    let reversed = report(exe,dir,["equiv","packed.blood","demo.packed","trial.blood","demo.trial",
+        "--frozen","packed.oath","--right-frozen","trial.oath","--expect-claim",FULL_COUNT,"--replay","pair.ogp"],2)?
+    assert reversed.get("subject")? != r.get("subject")?
 }
 
 @timeout(secs: 180)
@@ -89,7 +128,13 @@ test "prime certificates reject altered squares, writes, stride, capacity and re
     let false_point = report(exe,dir,["prove","stride.blood","demo.stride","--frozen","stride.oath","--expect-claim",BYTE_COUNT,
         "--proof","six.proof","--counterexample","6:2","--budget","0"],2)?
     assert false_point.get("diagnostic")?.get("declaration")?.as_str() == .Some("expected")
-    for (name,pin) in [("trial",FULL_COUNT),("sieve",BYTE_COUNT)] {
+    let correct = report(exe,dir,["prove","packed.blood","demo.packed","--frozen","packed.oath","--expect-claim",FULL_COUNT,
+        "--proof","nine.proof","--counterexample","9:4","--budget","0"],2)?
+    assert (correct.get("reason")?.as_str() ?? "").contains("agrees with the implementation")
+    let bad_answer = report(exe,dir,["prove","mask.blood","demo.mask","--frozen","mask.oath","--expect-claim",FULL_COUNT,
+        "--proof","nine.proof","--counterexample","9:3","--budget","0"],2)?
+    assert bad_answer.get("diagnostic")?.get("declaration")?.as_str() == .Some("expected")
+    for (name,pin) in [("trial",FULL_COUNT),("sieve",BYTE_COUNT),("packed",FULL_COUNT)] {
         let src = "$dir/$name.blood"
         let original = std.sys.Fs.read_text(src)?
         let policy: Vec<str> = ["--frozen","$name.oath","--expect-claim",pin.clone()]
@@ -102,6 +147,10 @@ test "prime certificates reject altered squares, writes, stride, capacity and re
         let ok = report(exe,dir,fresh.clone(),0)?
         let edits: Vec<(str,str)> = if name == "trial" {
             [("d * d <= t","d * d < t"),("t % d","t % t")]
+        } else if name == "packed" {
+            [("625000","624999"),("p * p","p + p"),("2 * p","3 * p"),("p += 2","p += 4"),
+             ("(m.to_u64() / 2) % 8","m.to_u64() % 8"),("1u8 <<","1u8 >>"),("] | (","] & ("),
+             ("a[m.to_u64() / 16] =","a[m.to_u64() / 8] ="),("= a[m.to_u64() / 16]","= a[m.to_u64() / 8]")]
         } else {
             [("marked[p.to_u64()] == 0","marked[p.to_u64()] != 0"),("1000001","1000000"),
              ("j += p","j += p + 1"),("= 1u8","= 0u8"),("t <= n","t < n")]
@@ -121,18 +170,19 @@ test "prime certificates reject altered squares, writes, stride, capacity and re
         }
         std.sys.Fs.write_atomic(src,original)?
         assert report(exe,dir,hit.clone(),0)?.get("cached")?.as_bool() == .Some(true)
-        let spec = if name == "trial" { "$dir/spec.proof" } else { "$dir/million.proof" }
+        let spec = if name == "sieve" { "$dir/million.proof" } else { "$dir/spec.proof" }
         let text = std.sys.Fs.read_text(spec)?
         std.sys.Fs.write_atomic(spec,text.replace("Succ(total),total","total,Succ(total)"))?
         for cmd in [hit,replay] {
             let wrong = report(exe,dir,cmd.clone(),2)?
             assert (wrong.get("reason")?.as_str() ?? "").contains("differs from --expect-claim")
         }
+        std.sys.Fs.write_atomic(spec,text)?
     }
 }
 
 @timeout(secs: 180)
-test "stock prime solvers return the two domain endpoints and expose the stride error" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+test "stock prime solvers return both endpoints and expose the stride and mask errors" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let temp = std.r#test.TempDir.with_prefix("oath-native-primes")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
@@ -140,10 +190,12 @@ test "stock prime solvers return the two domain endpoints and expose the stride 
     std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"demo\", toolchain: \"0.0.23\" }")?
     std.sys.Fs.write_atomic("$dir/run.blood","namespace demo
 pub fn main() -> u8 {
-    for (n,expected) in [(0i64,0i64),(1,0),(2,1),(3,2),(4,2),(6,3),(9,4),(25,9),(49,15),(100,25),(1000000,78498)] {
-        if trial(n) != expected || sieve(n) != expected { return 1 }
+    for (n,expected) in [(0i64,0i64),(1,0),(2,1),(3,2),(4,2),(6,3),(9,4),(15,6),(16,6),(17,7),(25,9),
+                         (31,11),(32,11),(33,11),(49,15),(100,25),(1000000,78498)] {
+        if trial(n) != expected || sieve(n) != expected || packed(n) != expected { return 1 }
     }
     if trial(10000000) != 664579 || stride(6) != 4 || sieve(6) != 3 { return 2 }
+    if packed(9999999) != 664579 || packed(10000000) != 664579 || mask(9) != 5 || packed(9) != 4 { return 3 }
     0
 }")?
     let _ = invoke("blood",dir,["build","--release","demo.main","-o","run"],0)?

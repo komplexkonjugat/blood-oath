@@ -1,0 +1,49 @@
+import coordinates
+import marks
+
+def mask(t: Nat) -> Nat { shl(8,1,pos(t)) }
+// Keep the explicit quotient inside both folds. This lets conversion
+// compare the byte reads directly without expanding the eight digits.
+def seen(a: Bytes, t: Nat) -> Bool { bit_at(pos(t),a(quotient(t,16))) }
+def clear(a: Bytes, t: Nat) -> Bool { same(bit_zip(both,8,a(quotient(t,16)),mask(t)),0) }
+def paint(a: Bytes, j: Nat, i: Nat) -> Nat {
+    let b = quotient(j,16);
+    Choose(Nat,same(i,b),bit_zip(either_bit,8,a(b),mask(j)),a(i))
+}
+theorem clear_test(a: Bytes, t: Nat) -> clear(a,t) == neg(seen(a,t)) {
+    test_bit(8,a(quotient(t,16)),pos(t),pos_ok(t))
+}
+theorem hit_byte(a: Bytes, j: Nat, t: Nat, eq: Holds(same(addr(t),addr(j)))) ->
+    seen(paint(a,j),t) == Choose(Bool,same(pos(t),pos(j)),True,seen(a,t)) {
+    let b = quotient(j,16);
+    let v = bit_zip(either_bit,8,a(b),mask(j));
+    let e = choose_yes(Nat,same(quotient(t,16),b),v,a(quotient(t,16)),eq);
+    let hit = trans(cong(bit_at(pos(t)),e),set_bit(8,a(b),pos(j),pos(t),pos_ok(j),pos_ok(t)));
+    let read: seen(a,t) == bit_at(pos(t),a(b)) =
+        cong(bit_at(pos(t)),cong(a,same_eq(addr(t),b,eq)));
+    rw(read,hit)
+}
+theorem paint_here(a: Bytes, j: Nat) -> Holds(seen(paint(a,j),j)) {
+    trans(hit_byte(a,j,j,same_refl(addr(j))),
+        choose_yes(Bool,same(pos(j),pos(j)),True,seen(a,j),same_refl(pos(j))))
+}
+
+// Prove framing pointwise, including neighbors stored in the same byte.
+theorem paint_other(a: Bytes, j: Nat, t: Nat, oj: Odd(j), ot: Odd(t), diff: Fails(same(t,j))) ->
+    seen(paint(a,j),t) == seen(a,t) {
+    cases same(addr(t),addr(j)) {
+        True(eq) =>
+            let hit = hit_byte(a,j,t,eq);
+            cases same(pos(t),pos(j)) {
+                True(e) =>
+                    let same_t = same_location(t,j,ot,oj,same_eq(addr(t),addr(j),eq),same_eq(pos(t),pos(j),e));
+                    void(seen(paint(a,j),t) == seen(a,t),clash(same(t,j),eq_same(t,j,same_t),diff))
+                False(f) => trans(hit,choose_no(Bool,same(pos(t),pos(j)),True,seen(a,t),f))
+            }
+        False(miss) =>
+            let i = quotient(t,16);
+            let b = quotient(j,16);
+            let v = bit_zip(either_bit,8,a(b),mask(j));
+            cong(bit_at(pos(t)),choose_no(Nat,same(i,b),v,a(i),miss))
+    }
+}

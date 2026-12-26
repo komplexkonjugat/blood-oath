@@ -14,6 +14,7 @@ private def trapName : Trap → String
   | .ensuresClause => "ensures_violation"
   | .overflow => "integer_overflow"
   | .divisionByZero => "division_by_zero"
+  | .shiftOutOfBounds => "shift_out_of_bounds"
 
 private def word (n : Nat) : Wire.Read Unit := do
   guard ((← Wire.uint (2^64-1)) = n)

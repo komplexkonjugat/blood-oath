@@ -1,6 +1,7 @@
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 import Checks.Views
+import Checks.WordCases
 
 /- Each refusal is universal in the candidate proof. The small closed
    reductions fix the counterexample in the decoded BIR machine. The
@@ -48,9 +49,11 @@ theorem refuse_entry (diff : Frozen.entry real ≠ Frozen.entry bad)
     have b := (of_decide_eq_true (Bool.and_eq_true_iff.mp wrong).2).2.2.2.2.1
     exact diff (Option.some.inj (a.symm.trans b))
 
+def arithmeticLimit := 3
 def stepLimit := 40
-def cellLimit := 24
-def nestLimit := 64
+def callLimit := 32
+def cellLimit := 21
+def nestLimit := 60
 
 def sample (bytes : List Nat) (m : Mode) (x y : Nat) (steps := stepLimit) :=
   (decode bytes).bind fun p => runSteps p m 0 steps (start p (inputs x y))
@@ -65,7 +68,7 @@ theorem guard_refused :
       Completes p .frozen (inputs (2^62) 0) (.trap .overflow (some 0))) ∧
     ∀ g, faultMatches doubleBIR doubleClaim g (doubleRun true) (doubleRun false) = true →
       doubleClaim.validate doubleBIR g = false :=
-  ⟨observation (steps := stepLimit) (by decide +kernel),fun _ => refuse_entry (by decide +kernel)⟩
+  ⟨observation (steps := arithmeticLimit) (by decide +kernel),fun _ => refuse_entry (by decide +kernel)⟩
 
 theorem branch_refused :
     (∃ p, decode branchBIR = some p ∧ Completes p .contract (inputs 0 1) .denied) ∧
@@ -110,16 +113,16 @@ theorem mismatch (spec : c.Interprets dom value) (inside : dom x = true)
   exact ⟨⟨p,h,fin⟩,fun _ _ => c.refuse_mismatch spec h inside fin.1 wrong⟩
 
 theorem mul_refused : Disagrees squareClaim squareBIR (2^32) (.trap .overflow (some 0)) :=
-  mismatch square_interprets (by decide) (by decide) stepLimit (by decide +kernel)
+  mismatch square_interprets (by decide) (by decide) arithmeticLimit (by decide +kernel)
 
 theorem back_refused : Disagrees zeroClaim repeatedBIR 1 (.normal 2) :=
-  mismatch zero_interprets (by decide) (by decide) stepLimit (by decide +kernel)
+  mismatch zero_interprets (by decide) (by decide) callLimit (by decide +kernel)
 
 theorem rise_refused : Disagrees riseClaim riseBIR (2^63-1) (.trap .overflow (some 8)) :=
-  mismatch rise_interprets (by decide) (by decide) stepLimit (by decide +kernel)
+  mismatch rise_interprets (by decide) (by decide) callLimit (by decide +kernel)
 
 theorem field_refused : Disagrees fieldClaim fieldBIR 5 (.normal 2) :=
-  mismatch field_interprets (by decide) (by decide) stepLimit (by decide +kernel)
+  mismatch field_interprets (by decide) (by decide) callLimit (by decide +kernel)
 
 -- A singleton domain makes every mutation falsifiable by one machine
 -- run. Five faults share the same decoded array program.
@@ -155,6 +158,44 @@ theorem stale_refused : Disagrees (pointClaim "cells" 3 0) cellsBIR 3 (.normal 1
 theorem nest_refused : Disagrees (pointClaim "nest" 1 0) nestBIR 1 (.normal 1) :=
   point_mismatch nestLimit (by decide) (by decide +kernel)
 
+-- Factor at the decoder boundary. The kernel checks the actual typed
+-- instructions, both symbolic answers and the refusal for *any* encoding.
+-- The compiled test matches all eight linked envelopes to these programs;
+-- WordReplay also closes those decoder equations under --full-artifacts.
+open Checks.WordCases
+
+def WordRefusal (c : Case) :=
+  let x := inputs c.x 0
+  Computation.recover c.program .frozen = some c.real ∧
+  Completes c.program .frozen x c.actual ∧
+  (c.real.check Frozen.representation).run x 0 = c.actual.observe ∧
+  (c.bad.check Frozen.representation).run x 0 = .returned c.wrong ∧
+  c.actual ≠ .normal c.wrong ∧
+  (∀ bytes, decode bytes = some c.program → Disagrees c.claim bytes c.x c.actual) ∧
+  (∀ bytes g, faultMatches bytes c.claim g c.real c.bad = true → c.claim.validate bytes g = false)
+
+theorem word_refusal {c : Case}
+    (run : runSteps c.program .frozen 0 c.steps (start c.program (inputs c.x 0)) = some c.actual)
+    (recover : Computation.recover c.program .frozen = some c.real)
+    (real : (c.real.check Frozen.representation).run (inputs c.x 0) 0 = c.actual.observe)
+    (bad : (c.bad.check Frozen.representation).run (inputs c.x 0) 0 = .returned c.wrong)
+    (wrong : c.actual ≠ .normal c.wrong) (diff : Frozen.entry c.real ≠ Frozen.entry c.bad) :
+    WordRefusal c := by
+  refine ⟨recover,completes (runSteps_sound run),real,bad,wrong,?_,fun _ _ => refuse_entry diff⟩
+  intro bytes dec
+  apply point_mismatch c.steps wrong
+  rw [sample,dec,Option.bind_some]
+  exact run
+
+theorem width_refused : WordRefusal width := by apply word_refusal <;> decide +kernel
+theorem mask_refused : WordRefusal mask := by apply word_refusal <;> decide +kernel
+theorem arithmetic_refused : WordRefusal arithmetic := by apply word_refusal <;> decide +kernel
+theorem checked_refused : WordRefusal checked := by apply word_refusal <;> decide +kernel
+theorem inferred_refused : WordRefusal inferred := by apply word_refusal <;> decide +kernel
+theorem andOr_refused : WordRefusal andOr := by apply word_refusal <;> decide +kernel
+theorem neighbor_refused : WordRefusal neighbor := by apply word_refusal <;> decide +kernel
+theorem proved_refused : WordRefusal proved := by apply word_refusal <;> decide +kernel
+
 open Oath.BIR.Slice Checks.Views
 
 def viewSample (bytes : List Nat) (xs : Inputs) :=
@@ -183,7 +224,9 @@ theorem call_refused : Rejected callBIR (marked [0]) (.normal 0) :=
 
 theorem budget :
     let runs := [doubleBIR,branchBIR,squareBIR,repeatedBIR,riseBIR,fieldBIR,readBIR,callBIR]
-    runs.length * stepLimit + 5 * cellLimit + nestLimit ≤ 512 ∧
+    runs.length = 8 ∧ WordCases.all.length = 8 ∧
+    2 * arithmeticLimit + 3 * stepLimit + 3 * callLimit + 5 * cellLimit + nestLimit +
+      (WordCases.all.map Case.steps).sum ≤ 512 ∧
       ((cellsBIR :: nestBIR :: runs).map List.length).sum ≤ 8192 := by decide +kernel
 
 end Refusal
@@ -207,6 +250,15 @@ end Refusal
 #print axioms Refusal.index_refused
 #print axioms Refusal.stale_refused
 #print axioms Refusal.nest_refused
+#print axioms Refusal.word_refusal
+#print axioms Refusal.width_refused
+#print axioms Refusal.mask_refused
+#print axioms Refusal.arithmetic_refused
+#print axioms Refusal.checked_refused
+#print axioms Refusal.inferred_refused
+#print axioms Refusal.andOr_refused
+#print axioms Refusal.neighbor_refused
+#print axioms Refusal.proved_refused
 #print axioms Refusal.budget
 
 open Lean in
@@ -217,7 +269,10 @@ run_cmd
               ``Refusal.field_refused, ``Refusal.read_refused, ``Refusal.call_refused,
               ``Refusal.point_mismatch, ``Refusal.rem_refused, ``Refusal.store_refused,
               ``Refusal.load_refused, ``Refusal.index_refused, ``Refusal.stale_refused,
-              ``Refusal.nest_refused, ``Refusal.budget] do
+              ``Refusal.nest_refused, ``Refusal.word_refusal, ``Refusal.width_refused,
+              ``Refusal.mask_refused, ``Refusal.arithmetic_refused, ``Refusal.checked_refused,
+              ``Refusal.inferred_refused, ``Refusal.andOr_refused, ``Refusal.neighbor_refused,
+              ``Refusal.proved_refused, ``Refusal.budget] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
         throwError "{thm} depends on forbidden axiom {ax}"

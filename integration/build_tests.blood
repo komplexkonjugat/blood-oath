@@ -93,7 +93,8 @@ test "distribution proof and replay require the bundled standard library" provid
     assert version.get("version")? == mid.get("oath_version")?
     assert version.get("compiler_image")? == mid.get("compiler_image")?
     assert mid.get("compiler_image")?.len() == 64 && mid.get("std_store")?.len() == 64
-    let names: Vec<str> = ["midpoint_u32","first","remaining","countdown","recede","double","repeated","equiv","bisect","split","bisect-split"]
+    let names: Vec<str> = ["midpoint_u32","first","remaining","countdown","recede","double","repeated","equiv",
+                           "bisect","split","bisect-split","trial-packed"]
     for c in slice_cases() { names.push(c.name.clone()) }
     for name in PRIME_CASES { names.push(name.clone()) }
     for name in names {
@@ -105,13 +106,14 @@ test "distribution proof and replay require the bundled standard library" provid
     assert std.sys.Fs.read_text("$root/math/index.proof")? == std.sys.Fs.read_text("math/index.proof")?
     assert std.sys.Fs.read_text("$root/proofs/SHA256SUMS")?.contains("  proofs/index.ocp\n")
     let linked = std.sys.Fs.read_text("$root/proofs/LINKED.sha256")?
-    for name in ["double","repeated","equiv","bisect","split","bisect-split","trial","sieve"] {
+    for name in ["double","repeated","equiv","bisect","split","bisect-split","trial","sieve","packed","trial-packed"] {
         for ext in ["ogs","ogp"] { assert linked.contains("  proofs/$name.$ext\n") }
     }
     let envelopes: Vec<str> = ["remaining","double","midpoint_u32","countdown","repeated","recede","bisect","split"]
     for name in PRIME_CASES { envelopes.push(name.clone()) }
-    assert linked.contains("  proofs/stride.ocv\n")
+    assert linked.contains("  proofs/stride.ocv\n") && linked.contains("  proofs/mask.ocv\n")
     assert std.sys.Fs.read("$root/examples/primes/primes.proof")? == std.sys.Fs.read("$root/math/primes.proof")?
+    assert std.sys.Fs.read("$root/examples/primes/words.proof")? == std.sys.Fs.read("$root/math/words.proof")?
     for c in slice_cases() {
         if c.recipe is .Refute { assert linked.contains("  proofs/${c.name}.ocv\n") }
         else { for ext in ["ogs","ogp"] { assert linked.contains("  proofs/${c.name}.$ext\n") } }
@@ -135,17 +137,21 @@ test "distribution proof and replay require the bundled standard library" provid
         for ext in ["ocs","ocp"] { std.sys.Fs.remove("$root/bin/$file.$ext")? }
     }
     for file in ["primes","bounds","counting","divisors","candidates","marks","crossing","row","scan","outer",
-                 "trial","sieve","six"] {
+                 "trial","sieve","six","words","odds","coordinates","packed_bits","packed_rows","odd_count",
+                 "strike","odd_loop","packed","small","nine"] {
         std.sys.Fs.remove("$root/examples/primes/$file.proof")?
     }
     for name in PRIME_CASES {
         assert prime_report(root,name,true)? == std.sys.Fs.read_text("$root/$name.json")?
+        if name == "trial" || name == "packed" {
+            for ext in ["ogs","ogp"] { std.sys.Fs.remove("$root/proofs/$name.$ext")? }
+        }
     }
     for name in ["double","repeated","bisect","split"] {
         assert frozen_report(root,name,true)? == std.sys.Fs.read_text("$root/$name.json")?
         for ext in ["ogs","ogp"] { std.sys.Fs.remove("$root/proofs/$name.$ext")? }
     }
-    for name in ["equiv","bisect-split"] {
+    for name in ["equiv","bisect-split","trial-packed"] {
         assert equiv_report(root,true,name)? == std.sys.Fs.read_text("$root/$name.json")?
     }
     for entry in ["remaining","countdown","recede"] {

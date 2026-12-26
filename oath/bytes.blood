@@ -60,7 +60,7 @@ priv fn check_owned(p: Program) fails { Problem } {
     let repeat = false
     for b in f.blocks {
         if b.insts.len() > 128 { fail bad }
-        if b.term is .Trap { kind, .. } && !(kind is .IntegerOverflow | .DivisionByZero | .BoundsCheck |
+        if b.term is .Trap { kind, .. } && !(kind is .IntegerOverflow | .DivisionByZero | .ShiftOutOfBounds | .BoundsCheck |
             .RequiresViolation | .EnsuresViolation) { fail bad }
         for inst in b.insts {
             let (result,other) = compiler.op_defs(inst.op)
@@ -97,9 +97,10 @@ priv fn check_owned(p: Program) fails { Problem } {
                 .Binary { op, operand_ty, .. } => {
                     if width(m,operand_ty)? < 8 || !(op is .IntAddChecked | .IntSubChecked | .IntMulChecked |
                        .IntDivChecked | .IntRemChecked | .IntAddNoWrap | .IntSubNoWrap | .IntMulNoWrap |
-                       .IntDivNonZero | .IntRemNonZero | .Eq | .Ne | .Lt | .Le | .Gt | .Ge) { fail bad }
+                       .IntDivNonZero | .IntRemNonZero | .BitAnd | .BitOr | .ShlChecked | .ShrChecked |
+                       .ShlInRange | .ShrInRange | .Eq | .Ne | .Lt | .Le | .Gt | .Ge) { fail bad }
                 }
-                .Cast { kind: .Bitcast | .IntExtendUnsigned, .. } => ()
+                .Cast { kind: .Bitcast | .IntExtendUnsigned | .IntTrunc, .. } => ()
                 _ => fail bad
             }
         }
@@ -126,6 +127,8 @@ fn Trace.byte_access(mut t: Trace, m: compiler.BirModule, mut f: Frame, inst: co
     if place.projections.len() != 1 { fail bad }
     let .Index { index: r, elem_ty, bounds } = place.projections[0] else { fail bad }
     let array = read(f.slots,place.root)?
+    // Resolve the index on *this* projection. A preceding read, even
+    // from the same root, supplies no bound for an inferred store.
     let index = read(f.regs,r)?
     let size = t.values[array].bytes
     if size is .None || width(m,elem_ty)? != 8 || t.values[index].width != 64 || t.values[index].signed {

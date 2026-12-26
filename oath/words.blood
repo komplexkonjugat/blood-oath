@@ -1,0 +1,54 @@
+/// Quote the low-width word operations directly over the pinned prefix.
+/// The corresponding names in math/words.proof are conveniences for
+/// authors. No declaration in an attachment can select these definitions.
+namespace oath
+
+fn Tree.power(mut g: Tree, w: u32) -> u32 {
+    let c = g.call("capacity",[w])
+    g.builtin(.Succ,[c])
+}
+
+fn Tree.narrow(mut g: Tree, w: u32, x: u32) -> u32 {
+    let d = g.power(w)
+    g.call("remainder",[x,d])
+}
+
+priv fn Tree.low(mut g: Tree, x: u32) -> u32 {
+    let two = g.num(2)
+    let one = g.num(1)
+    let r = g.call("remainder",[x,two])
+    g.call("same",[r,one])
+}
+
+// NatElim w returns a function of both words. A single step consumes
+// one bit of each operand, and its recursive argument supplies the tail.
+fn Tree.word_zip(mut g: Tree, use_or: bool, w: u32, a: u32, b: u32) -> u32 {
+    let n = g.prim(.Nat)
+    let pair_to_n = g.bind_all([n,n],n,true)
+    let motive = g.bind_all([n],pair_to_n,false)
+    let zero = g.num(0)
+    let base = g.bind_all([n,n],zero,false)
+    let x = g.local_index(1)
+    let y = g.innermost()
+    let more = g.local_index(2)
+    let lhs = g.low(x)
+    let rhs = g.low(y)
+    let bit = if use_or {
+        let boolean = g.prim(.Bool)
+        let yes = g.prim(.True)
+        g.call("Choose",[boolean,rhs,yes,lhs])
+    } else { g.call("both",[lhs,rhs]) }
+    let two = g.num(2)
+    let high_x = g.call("quotient",[x,two])
+    let high_y = g.call("quotient",[y,two])
+    let f = g.app(more,high_x)
+    let high = g.app(f,high_y)
+    let even = g.call("add",[high,high])
+    let odd = g.builtin(.Succ,[even])
+    let digit = g.call("Choose",[n,bit,odd,even])
+    // Keep the motive application in the recursive binder, just as
+    // elaborating an explicit NatElim in a printed goal does.
+    let tail = g.app(motive,y)
+    let step = g.bind_all([n,tail,n,n],digit,false)
+    g.builtin(.NatElim,[motive,base,step,w,a,b])
+}
