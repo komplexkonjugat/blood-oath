@@ -5,22 +5,13 @@ namespace integration
 priv const FULL_COUNT: str = "50f2ff71d46ba4babba4d3de760abe4215d2a88dea2b18613197bac6ebc23430"
 priv const BYTE_COUNT: str = "78745bfe9442c28e1417a9d7f6e57cd5b08ee91e1b125de6bc498030ec08343b"
 
-priv fn prime_inputs(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    for file in ["spec.proof","million.proof","trial.oath","sieve.oath","stride.oath",
-                 "trial.blood","sieve.blood","stride.blood","trial.proof","sieve.proof","six.proof",
-                 "primes.proof","bounds.proof","counting.proof","divisors.proof","candidates.proof",
-                 "marks.proof","crossing.proof","row.proof","scan.proof","outer.proof"] {
-        std.sys.Fs.write("$dir/$file",std.sys.Fs.read("examples/primes/$file")?)?
-    }
-}
-
 @timeout(secs: 180)
 test "prime solvers bind separate domains, both loop roots and checked stride refutation" provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
     let exe = std.sys.Fs.resolve("build/bin/blood-oath")?
     let temp = std.r#test.TempDir.with_prefix("oath-pi")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
-    prime_inputs(dir)?
+    bootstrap.copy_prime_sources(dir)?
     assert std.sys.Fs.read_text("$dir/spec.proof")?.replace("10000000","1000000") == std.sys.Fs.read_text("$dir/million.proof")?
     assert std.sys.Fs.read("$dir/primes.proof")? == std.sys.Fs.read("math/primes.proof")?
     for (name,pin,modules,nodes,fuel,peak) in [
@@ -91,7 +82,7 @@ test "prime certificates reject altered squares, writes, stride, capacity and re
     let temp = std.r#test.TempDir.with_prefix("oath-marks")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
-    prime_inputs(dir)?
+    bootstrap.copy_prime_sources(dir)?
     let honest = report(exe,dir,["prove","sieve.blood","demo.sieve","--frozen","sieve.oath","--expect-claim",BYTE_COUNT,
         "--proof","six.proof","--counterexample","6:3","--budget","0"],2)?
     assert (honest.get("reason")?.as_str() ?? "").contains("agrees with the implementation")
@@ -145,7 +136,7 @@ test "stock prime solvers return the two domain endpoints and expose the stride 
     let temp = std.r#test.TempDir.with_prefix("oath-native-primes")?
     defer std.r#test.TempDir.close_quiet(move temp)
     let dir = temp.path()
-    prime_inputs(dir)?
+    bootstrap.copy_prime_sources(dir)?
     std.sys.Fs.write_atomic("$dir/package.blood","Package { name: \"demo\", toolchain: \"0.0.23\" }")?
     std.sys.Fs.write_atomic("$dir/run.blood","namespace demo
 pub fn main() -> u8 {

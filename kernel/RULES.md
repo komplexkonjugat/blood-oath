@@ -84,6 +84,12 @@ theorem packages a count and `Admitted` for the chosen input. These
 are [definitions and theorems](../math/loops.proof) in the existing
 calculus. Contract replay pins 219 declarations. A frozen loop root
 imports `spec` first and the 17-declaration extension of `machine` second.
+For nested or sequential loops the same initial count is available at
+each preheader. Each latch resumes its own continuation. A live local
+[byte array](../docs/BRIDGE.md#owned-byte-arrays) contributes a function
+`Nat → Nat` to the state. Stores use a conditional under a lambda;
+loads apply the function. Every access requires a bound, including
+inferred bounds. No equality of functions is required.
 
 For [direct recursion](../docs/BRIDGE.md#direct-recursion), the count
 bounds call depth. At zero a recursive call fails; at successor depth
@@ -101,7 +107,8 @@ domain, with independent visit or call-depth witnesses and both normality proofs
 Both concrete admission points are replayed in the evaluator.
 
 The bridge represents unsigned words by bounded naturals. Frozen mode
-also admits `i64` in `0..2^63-1` and requires constant divisors.
+also admits `i64` in `0..2^63-1`. Scalar division requires a positive
+constant in frozen mode; scalar remainder permits a variable divisor.
 Checked and inferred addition, subtraction, multiplication, division and
 remainder impose the same [path-specific guards](../docs/BRIDGE.md#control-flow-and-arithmetic).
 Only contract mode permits unsigned wrapping addition and subtraction
@@ -127,6 +134,9 @@ out is a fault. This is ordinary natural-number induction in the core.
 There are at most 64 input bits, 1,024 registers and slots per frame,
 32 active calls, 2,048 block visits and 65,536 scalar expressions.
 Reaching 128 pending alternatives at block entry exhausts the path budget.
+Scalar loops permit eight headers and 128 step bodies across enclosing
+continuations. The owned profile has one frame, up to 64 blocks, 64 slots,
+256 registers and 1,048,576 elements per fixed byte array.
 Literals above 64 use [binary notation](../docs/PROOFS.md#large-naturals)
 in the machine prefix. The fixed signature and conversion rules are unchanged.
 
@@ -529,7 +539,7 @@ The [default independent run](../lean/README.md#certification-coverage)
 exports the universal soundness and BIR adequacy theorems, the mismatch
 refusals and small bounded reductions for `nanoda`. The compiled Lean
 checker reads every distributed pair independently. It also checks the
-pointwise graphs inside OCV3; a separate validator relates the checked
+pointwise graphs inside OCV2 and OCV3; a separate validator relates the checked
 statements to the selected serialized BIR.
 
 With `--full-artifacts`, [kernel replay](../lean/KernelReplay.lean)
@@ -542,8 +552,8 @@ module, `countdown`, and the `repeated` and `equiv` graphs.
 `recede`. [CallReplay](../lean/CallReplay.lean) and [PairReplay](../lean/PairReplay.lean)
 check the `bisect`, `split` and `bisect-split` graphs.
 [ViewReplay](../lean/ViewReplay.lean) checks the three-segment immutable
-library used in linked proofs. The concrete slice callers and their
-comparisons receive compiled validation. Both
+library used in linked proofs. The concrete prime programs, slice callers
+and slice comparisons receive compiled validation. Both
 [segmented table expansion](../lean/Oath/Segments.lean) and
 [segmented synthesis](../lean/Oath/Chunks.lean) recover the original
 checker result with its exact remaining fuel.

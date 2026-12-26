@@ -95,6 +95,7 @@ test "distribution proof and replay require the bundled standard library" provid
     assert mid.get("compiler_image")?.len() == 64 && mid.get("std_store")?.len() == 64
     let names: Vec<str> = ["midpoint_u32","first","remaining","countdown","recede","double","repeated","equiv","bisect","split","bisect-split"]
     for c in slice_cases() { names.push(c.name.clone()) }
+    for name in PRIME_CASES { names.push(name.clone()) }
     for name in names {
         let other = std.json.Value.parse(std.sys.Fs.read_text("$root/$name.json")?)?
         for field in ["oath_version","blood_version","blood_revision","bir_version","platform","compiler_image","std_store"] {
@@ -104,10 +105,13 @@ test "distribution proof and replay require the bundled standard library" provid
     assert std.sys.Fs.read_text("$root/math/index.proof")? == std.sys.Fs.read_text("math/index.proof")?
     assert std.sys.Fs.read_text("$root/proofs/SHA256SUMS")?.contains("  proofs/index.ocp\n")
     let linked = std.sys.Fs.read_text("$root/proofs/LINKED.sha256")?
-    for name in ["double","repeated","equiv","bisect","split","bisect-split"] {
+    for name in ["double","repeated","equiv","bisect","split","bisect-split","trial","sieve"] {
         for ext in ["ogs","ogp"] { assert linked.contains("  proofs/$name.$ext\n") }
     }
     let envelopes: Vec<str> = ["remaining","double","midpoint_u32","countdown","repeated","recede","bisect","split"]
+    for name in PRIME_CASES { envelopes.push(name.clone()) }
+    assert linked.contains("  proofs/stride.ocv\n")
+    assert std.sys.Fs.read("$root/examples/primes/primes.proof")? == std.sys.Fs.read("$root/math/primes.proof")?
     for c in slice_cases() {
         if c.recipe is .Refute { assert linked.contains("  proofs/${c.name}.ocv\n") }
         else { for ext in ["ogs","ogp"] { assert linked.contains("  proofs/${c.name}.$ext\n") } }
@@ -129,6 +133,13 @@ test "distribution proof and replay require the bundled standard library" provid
     // distributed pair. No access to the producer's library is needed.
     for file in ["bridge","bridge-scan","bridge-machine","bridge-loops","bridge-recursion"] {
         for ext in ["ocs","ocp"] { std.sys.Fs.remove("$root/bin/$file.$ext")? }
+    }
+    for file in ["primes","bounds","counting","divisors","candidates","marks","crossing","row","scan","outer",
+                 "trial","sieve","six"] {
+        std.sys.Fs.remove("$root/examples/primes/$file.proof")?
+    }
+    for name in PRIME_CASES {
+        assert prime_report(root,name,true)? == std.sys.Fs.read_text("$root/$name.json")?
     }
     for name in ["double","repeated","bisect","split"] {
         assert frozen_report(root,name,true)? == std.sys.Fs.read_text("$root/$name.json")?

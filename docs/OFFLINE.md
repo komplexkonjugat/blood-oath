@@ -4,7 +4,7 @@ For Linux x86-64, verify the release archive against a checksum you trust
 before extracting it:
 
 ```sh
-archive=blood-oath-0.4.1-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz
+archive=blood-oath-0.4.2-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz
 sha256sum -c "$archive.sha256"
 tar -xzf "$archive"
 cd blood-oath
@@ -13,7 +13,7 @@ cd blood-oath
 Run the following checks from that directory. Keep the executable with
 `bin/std-store-oath` and unset `BLOOD_STD_STORE` so it uses the bundled
 library. No network access, separate Blood installation or Lean installation
-is required. `--version --json` should report Blood Oath `0.4.1`, Blood
+is required. `--version --json` should report Blood Oath `0.4.2`, Blood
 `0.0.23` (revision `f3fc22cb0beab5bef698feaf274a7d472deb61af`) and BIR
 version `31`. Regenerate linked proofs and caches when changing compiler images.
 
@@ -50,6 +50,7 @@ bin/blood-oath proof replay proofs/combined.ogs proofs/combined.ogp --dag --json
 bin/blood-oath proof replay proofs/compute.ogs proofs/compute.ogp --dag
 bin/blood-oath proof replay proofs/transfer.ogs proofs/transfer.ogp --dag
 bin/blood-oath proof replay proofs/views.ogs proofs/views.ogp --dag
+bin/blood-oath proof replay proofs/primes.ogs proofs/primes.ogp --dag
 bin/blood-oath proof replay proofs/equiv.ogs proofs/equiv.ogp --dag
 ```
 
@@ -76,6 +77,41 @@ checks both admissions and checks the equality proof in a single graph.
 Only the combined pair is needed for this command. Review the specification and manifests before
 relying on a digest. `bin/blood-oath claim examples/frozen/double.oath --json`
 computes a candidate; keep the approved digest independently.
+
+## Count primes
+
+Review `examples/primes/spec.proof` and `million.proof` with the three
+manifests. Each counts primes from 2 through `n`, inclusive, by checking
+all ordered pairs of factors in `2..t` for each candidate `t`. Trial
+division covers `0..10,000,000`. The byte sieve has 1,000,001 cells and
+covers `0..1,000,000`. Select the corresponding digest independently.
+The domains differ, so the two proofs cannot be used together in `equiv`.
+
+```sh
+p=examples/primes
+full=50f2ff71d46ba4babba4d3de760abe4215d2a88dea2b18613197bac6ebc23430
+million=78745bfe9442c28e1417a9d7f6e57cd5b08ee91e1b125de6bc498030ec08343b
+bin/blood-oath replay "$p/trial.blood" demo.trial proofs/trial.ogp \
+  --frozen "$p/trial.oath" --expect-claim "$full"
+bin/blood-oath replay "$p/sieve.blood" demo.sieve proofs/sieve.ogp \
+  --frozen "$p/sieve.oath" --expect-claim "$million"
+bin/blood-oath replay "$p/stride.blood" demo.stride proofs/stride.ocv \
+  --frozen "$p/stride.oath" --expect-claim "$million" && exit 1
+test "$?" -eq 1 || exit 1
+```
+
+The first two commands return `PROVED`. The third returns `REFUTED`
+(exit 1). The wrong stride skips 6 after marking 4. The `OCV2` proof
+establishes domain membership and the expected count of 3; Blood's
+evaluator reproduces 4. Rebuild the sieve certificate and compare it
+with the archived files:
+
+```sh
+bin/blood-oath prove "$p/sieve.blood" demo.sieve --frozen "$p/sieve.oath" \
+  --expect-claim "$million" --proof "$p/sieve.proof" --budget 0 \
+  --out sieve.ogp --emit-bir
+for f in sieve.ogs sieve.ogp sieve.bir; do cmp "$f" "proofs/$f" || exit 1; done
+```
 
 ## Search and compare immutable slices
 
@@ -182,8 +218,8 @@ bin/blood-oath replay "$s/count_lt.blood" audit.count_lt_bug count_lt_bug.ocv \
 
 ## Regenerate the scalar examples
 
-To rebuild the eight scalar certificates with BIR companions and compose
-both comparisons:
+To rebuild the other eight scalar certificates with BIR companions and
+compose both comparisons:
 
 ```sh
 bin/blood-oath prove examples example.midpoint_u32 --out midpoint_u32.ocp --emit-bir
@@ -225,10 +261,10 @@ done
 ## Independent checks
 
 `--emit-bir` writes the exact linked v31 envelope hashed for the JSON
-`bir` field beside an `.ocp`, `.ogp` or slice `.ocv`. Blood relinks the
-source on replay. The separate Lean project checks the 17 exported BIR
+`bir` field beside an `.ocp`, `.ogp` or frozen `.ocv`. Blood relinks the
+source on replay. The separate Lean project checks the 20 exported BIR
 files against independently selected specifications, including four
-ordered comparisons and the four slice refutations. Use the matching
+ordered comparisons, the stride error and four slice refutations. Use the matching
 source checkout and its pinned Lean toolchain. From `lean/`:
 
 ```sh
@@ -239,8 +275,8 @@ This runs compiled Lean replay and BIR validation. Lean and `nanoda` check
 the general soundness proofs, translator refusals and small kernel examples.
 Add `--full-artifacts` before the proof directory for the slower kernel
 reductions of selected artifacts, including the eight scalar execution
-proofs and the immutable library. The slice programs receive compiled
-validation. File identity, source lowering, correspondence of the model
+proofs and the immutable library. The prime and slice programs receive
+compiled validation in both modes. File identity, source lowering, correspondence of the model
 with Blood and native or WebAssembly code generation remain separate
 assumptions.
 
@@ -269,11 +305,11 @@ evidence (`.ocp`) pairs, including the arithmetic and iteration libraries.
 The three `counter_*` modules prove that specific defective implementations
 fail their specifications. `math/rejected/append_length.proof` should
 fail checking with exit 1. `proofs/LINKED.sha256` covers six contract
-pairs, 13 linked graphs, four `.ocv` files and 17 `.bir` files. The linked proofs
+pairs, 15 linked graphs, five `.ocv` files and 20 `.bir` files. The linked proofs
 bind this compiler image, store, sources and linked intermediate code.
 
-`proofs/GRAPHS.sha256` covers eight mathematical graph pairs (`.ogs`, `.ogp`):
-`unsigned`, `mergesort`, `index`, `examples`, `combined`, `compute`, `transfer` and `views`. Use `--dag`
+`proofs/GRAPHS.sha256` covers nine mathematical graph pairs (`.ogs`, `.ogp`):
+`unsigned`, `mergesort`, `index`, `examples`, `combined`, `compute`, `transfer`, `views` and `primes`. Use `--dag`
 for these pairs. The combined example imports both the search and execution
 libraries, including two distinct declarations each named `Run`, `Fits`
 and `done`. Check it with `bin/blood-oath proof bench math/combined.proof --dag`.

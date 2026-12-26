@@ -227,6 +227,7 @@ def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
     loopTests r path
     callTests r path
     Owned.tests r path
+    Primes.tests r path
     Views.immutableTests r path
     Search.tests r path
     Difference.tests r path

@@ -61,7 +61,7 @@ with the published dumps for both midpoints and `first`. The
    Frozen mode [binds the independently approved Claim to the Implementation](FROZEN.md#what-identifies-the-result).
 3. **Compare and check.** For a contract, recover the required number of declarations
    from the supplied OCS, re-encode that prefix and [verify its pin](../oath/evidence.blood).
-   Append only the reconstructed suffix. [Compare the entire OCS](../oath/replay.blood#L124-L151)
+   Append only the reconstructed suffix. [Compare the entire OCS](../oath/replay.blood#L125-L153)
    byte for byte, decode the matching OCP and start
    [`check_module`](../kernel/core/module.blood) with empty globals. It
    checks all types, transparent definitions and opaque theorem proofs
@@ -146,19 +146,20 @@ statement and certificate. The bytes are the complete envelope retained by
 the [linker](../oath/link.blood). The CLI checks their `oath.bir.v1` digest
 against the report's `bir` field before writing. This also works for
 [frozen proofs](FROZEN.md#prove-and-replay) with `--out NAME.ogp` and for
-proved cache hits. For [slice refutations](SLICES.md#refute-a-slice-implementation)
-use `--counterexample` with `--out NAME.ocv --emit-bir` to export the
-failing program too. Scalar refutations and refusals write no new envelope. Use
+proved cache hits. For frozen [scalar](PRIMES.md#the-wrong-stride) and
+[slice](SLICES.md#refute-a-slice-implementation) counterexamples, use
+`--counterexample` with `--out NAME.ocv --emit-bir` to export the failing
+program too. Contract refutations and refusals write no new envelope. Use
 fresh paths: an earlier file can still exist after an unsuccessful command.
 Source replay always reconstructs the program itself.
 
-The distribution includes eight scalar `Report` envelopes and nine
+The distribution includes eleven scalar `Report` envelopes and nine
 [immutable `Library` envelopes](#immutable-library-entries) in `proofs/LINKED.sha256`.
 The [Lean verification run](../lean/README.md#reproduce-the-full-comparison)
 checks each against its packaged proof and separately selected
 [contract or frozen specification](../lean/Checks/Claims.lean):
 
-| Envelope | Blocks | Result in the Lean machine | Admission |
+| Envelope | Blocks | Result in the Lean machine | Admission or counterexample |
 |---|---:|---|---|
 | `remaining.bir` | 6 | On byte pairs with `x+y ≤ 60`, return `60-x-y`; deny every other pair. | `(0,0) → 60` |
 | `midpoint_u32.bir` | 14 | On `lo < hi`, return `⌊(lo+hi)/2⌋` satisfying `Mean`; deny every other `u32` pair. | `(0,1) → 0` |
@@ -168,11 +169,14 @@ checks each against its packaged proof and separately selected
 | `recede.bir` | 10 | On positive bytes, finish with `1`; deny zero. | `1 → 1` |
 | `bisect.bir` | 1 + 5 | On `0 ≤ x ≤ 1000000`, finish with `2*x` using sibling calls. | `5 → 10` |
 | `split.bir` | 2 + 6 + 1 | On `0 ≤ x ≤ 1000000`, finish with `2*x` using a returned pair. | `5 → 10` |
+| `trial.bir` | 17 | Count the primes through `n` for `0 ≤ n ≤ 10000000` by trial division. | `6 → 3` |
+| `sieve.bir` | 26 | Count the primes through `n` for `0 ≤ n ≤ 1000000` with a byte sieve. | `6 → 3` |
+| `stride.bir` | 26 | On the selected input, return 4 where the [specification](PRIMES.md) requires 3. | `6 → 4` |
 
 Lean [decodes the octets](../lean/Oath/BIR/Decode.lean), follows both
 successors of every branch and reconstructs arithmetic guards even for
 inferred operations. It compares expanded transparent bodies and the
-two theorem statements after relocation. The [adequacy proofs](../lean/README.md#scalar-bir-adequacy)
+required theorem statements after relocation. The [adequacy proofs](../lean/README.md#scalar-bir-adequacy)
 derive finite, unique executions with those results. They use no trace,
 obligation dump or verdict from the Blood translator.
 
@@ -189,12 +193,13 @@ remain separate obligations.
 
 By default the independent workflow checks these concrete premises by
 compiled Lean execution. `--full-artifacts` additionally discharges them
-by kernel reduction for the eight scalar programs and two scalar comparisons.
+by kernel reduction for the first eight scalar programs and two scalar comparisons.
 See [certification coverage](../lean/README.md#certification-coverage).
 
 ### Translator faults
 
-The [scalar](../oath/translation_tests.blood) and [immutable](../oath/view_fault_tests.blood)
+The [scalar](../oath/translation_tests.blood), [owned](../oath/owned_fault_tests.blood)
+and [immutable](../oath/view_fault_tests.blood)
 controls deliberately change the translation and regenerate evidence.
 Each control has to pass four tests: both raw checkers accept the
 mathematics, the statements match the intended *faulty* computation,
@@ -236,8 +241,23 @@ the mismatch even with fresh checksums.
   scalar body. The two leaves agree on the admission witness. On `[0]`
   the real caller returns 0 where the proof predicts 1.
 
+Six more controls use two small linked programs. In
+[`cells`](../lean/Checks/owned/cells.blood), the two-byte array starts
+at zero. The program writes `1` at `3 % n` and reads at `n % 3`.
+[`nest`](../lean/Checks/owned/nest.blood) writes inside the inner loop
+and reads after both loops finish.
+
+| Fault in the translated run | Input | Faulty answer | Actual BIR outcome |
+|---|---:|---:|---|
+| Omit the divisor guard on `3 % n` | 0 | 1 | Division by zero |
+| Omit the store bound | 4 | 0 | Bounds trap at the write |
+| Omit the load bound | 2 | 0 | Bounds trap at the read |
+| Write at `n` instead of `3 % n` | 1 | 1 | 0 |
+| Read the array from before the write | 3 | 0 | 1 |
+| Restore the initial array when resuming the outer loop | 1 | 0 | 1 |
+
 [Refusal](../lean/Refusal.lean) proves that no raw-accepted candidate can
-validate in the seven in-domain cases. The out-of-domain overflow instead
+validate in the thirteen in-domain cases. The out-of-domain overflow instead
 rules out every graph matching the altered entry statement. These theorems
 are independent of the large reductions of the faulty certificates.
 
@@ -334,7 +354,7 @@ reads fail. Word literals must be representable. Values above 64 use
 with its high bit set is refused.
 
 Blood 0.0.23 permits [integer truncation in runtime contracts](https://github.com/anomalyco/blood/blob/v0.0.23/compiler/check/contracts/requires.blood#L119-L124).
-The [scalar translator](../oath/trace.blood#L267-L286) accepts unsigned extension
+The [scalar translator](../oath/trace.blood#L278-L296) accepts unsigned extension
 to a strictly wider integer. In frozen mode this includes widening a
 smaller unsigned word to `i64`. A bitcast from a represented nonnegative
 `i64` to `u64` preserves the value. The reverse bitcast is refused. A
@@ -382,8 +402,12 @@ width `w` in the table is 63. Its interface width remains 64.
 | `IntRemChecked`, `IntRemNonZero` | `remainder(x,y)` | `0 < y` |
 | `IntAddWrap`, `IntSubWrap` | `wrap_add` subtracts the modulus on overflow; `wrap_sub` adds it before a borrow | represented unsigned operands in contract mode |
 
-Frozen mode requires a literal divisor for division and remainder and
-refuses all wrapping operations. A negative signed difference leaves the
+For frozen scalars, `/` requires a positive constant divisor. `%` accepts
+a variable divisor and refuses literal zero. Both `IntRemChecked` and
+`IntRemNonZero` produce the `0 < y` obligation, only on paths that reach
+the operation. Zero causes a trap for the checked opcode and a proof gap
+for the inferred opcode. Frozen mode refuses all wrapping operations.
+A negative signed difference leaves the
 representation, even if Blood can return that value normally. It cannot
 establish a trap. `IntMulWrap`, bitwise arithmetic, arbitrary casts,
 mutable parameters, effects and unsupported control flow give `UNKNOWN`.
@@ -541,23 +565,26 @@ example increments one `i64` and adds two to another. The verifier derives
 both loops from the actual control flow. A proof author supplies neither
 slot names nor a bound for unrolling the machine.
 
-1. **Find the cut.** [Search from block zero](../oath/loops.blood) for
-   one edge to an active ancestor. Its target is the header and its
+1. **Find the cuts.** [Search from block zero](../oath/loops.blood) for
+   edges to active ancestors. Each target is a header and its
    source the latch. Both the single outside predecessor (preheader) and
    the latch must end in jumps to the header. Require that the header
    dominates the latch, has a path to a return and is distinct from the
-   entry and latch. Every block must be reachable. Removing the back
-   edge leaves an acyclic graph. Nested loops, multiple latches, side
-   entries and cycles in callees are refused.
-2. **Find the state.** Work backwards on that graph. A slot is live at
-   the header if any path reads it before a new definition, including a
-   path that exits immediately. Capture unmodified parameters directly.
+   entry and latch. Every block must be reachable. Removing all back
+   edges leaves an acyclic graph. Up to eight headers can be nested or
+   sequential. Multiple latches for one header, side entries and cycles
+   in callees are refused.
+2. **Find each state.** Propagate reads backwards through the original
+   graph, including back edges. A slot is live at a header if any path
+   reads it before a new definition. That path may exit immediately or
+   resume an enclosing loop. A write to one element reads the old array
+   to preserve every other element. Capture unmodified parameters directly.
    The remaining live slots, in increasing slot order, form the state:
    one cell, a right-nested product of cells, or the constant zero if
    empty. The [template](PROOFS.md#attaching-a-proof-to-a-blood-function)
    prints the block numbers, captures, slots and types. Registers do
    not cross the cut.
-3. **Translate the entry and one visit.** Each path entering the header
+3. **Translate the entry and one visit per loop context.** Each path entering a header
    must supply all live cells after checking the entry requirements.
    Start a [fresh frame](../oath/trace.blood) at the header with just the
    captures and symbolic cells. Follow both successors of each branch,
@@ -595,6 +622,17 @@ nor a normal result. A frozen claim requires `Terminates` with the result
 predicate `r == S(x)`. Both modes require `Live` at a concrete input and
 an independent evaluator check there.
 
+There is **one** existential `k` for the whole run. Each preheader
+starts `visits` with that original `k` on its own state. Each latch
+resumes the continuation for its header with one fewer visit. In
+[trial division](../examples/primes/trial.blood), exiting the divisor
+loop resumes the candidate loop. In the [sieve](../examples/primes/sieve.blood),
+exiting the outer loop starts the counting loop with the completed marks.
+Thus `k` need only bound visits per invocation. It does not bound the sum
+of all inner iterations. The translator shares a step for entries with
+the same header and chain of enclosing continuations, with a limit of
+128 such steps. The [prime proofs](PRIMES.md) use `k = n+2`.
+
 The [private induction proof](../examples/frozen/induction.proof) uses
 `i ≤ x ∧ total = i+i` and measure `x−i`. `loop_total` packages one plus
 the initial measure as the witness. Its `Progress` premise lets the proof
@@ -610,6 +648,44 @@ concrete witness, or the proof checker's fuel. The
 [observer](../oath/observe.blood) also charges loop visits against a
 2,000,000-unit work allowance. Exhausting either diagnostic limit is
 inconclusive.
+
+## Owned byte arrays
+
+The [ownership check](../oath/bytes.blood) admits fixed `[u8; N]` locals
+in a single plain `Report` frame. The type fixes `N ≤ 1,048,576`, the
+repeat limit of Blood's evaluator. `MakeArrayRepeat` introduces an array
+register, which may be installed in a slot only once. There are no loans,
+whole-array copies, array arguments or returns, calls, runtime bindings
+or dynamic allocations in this profile. Each projection is a single
+`u64` index into a local array. The decoder checks the ownership copy
+of a load against the instruction, including its index and bounds mode.
+
+Represent the contents by `A : Nat → Nat` and track the length separately.
+The proof uses ordinary lambda abstraction, application and the existing
+`Choose` and `same` definitions:
+
+```text
+[v; N]          ↦  fn (j: Nat) => v
+LoadPlace A[i]  ↦  A(i)
+StorePlace A[i] = v  ↦  fn (j: Nat) => Choose(Nat,same(j,i),v,A(j))
+```
+
+Each access requires `i < N`, including a discarded load and a store
+whose value is never read. With `Checked`, a failed bound traps. With
+`Proved`, a failed bound is a gap. `IndexMax(m)` requires `i ≤ m` first:
+if that inference fails the result is a gap, even if `i ≥ N` as well.
+When the maximum holds the ordinary length check can still trap.
+
+For a write at `i`, a read at `i` returns `v` and a read at any `j ≠ i`
+still returns `A(j)`. These [pointwise laws](../lean/Oath/BIR/Machine.lean)
+let the [marking proof](../examples/primes/crossing.proof) re-establish
+its invariant one index at a time, without function extensionality.
+Earlier reads and sibling branches retain the earlier value. For a
+concrete witness, the observer records a persistent history of edits and
+charges each edit examined during lookup to its existing work allowance.
+The [independent machine](../lean/README.md#owned-arrays-and-prime-counting)
+operates directly on functions. Neither representation bounds the stack
+or heap needed by a compiled executable.
 
 ## Direct recursion
 
