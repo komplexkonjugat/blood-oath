@@ -181,7 +181,7 @@ test "immutable arrays, slices and mixed scalars keep their parameter positions 
     let looped = "namespace p\nfn last(a: [u32], b: [u32]) -> u32 {\n    let i = 0u64\n    let n = 0u32\n    while i < a.len && i < b.len { if a[i] < b[i] { n = b[i] }; i += 1 }\n    n\n}"
     let q = compile_view(looped,"p.last")?
     let u = trace(q)?
-    assert u.cycle is .Some(s) && s.captures.len() == 2 && s.cells.len() == 2
+    assert u.cycles.get_cloned(0) is .Some(s) && s.captures.len() == 2 && s.cells.len() == 2
     assert observe_library(q,u,[slice_arg([]),slice_arg([8])])? is .Normal(0)
     assert observe_library(q,u,[slice_arg([2,4,0]),slice_arg([1,5,9,7])])? is .Normal(9)
     assert observe_library(q,u,[slice_arg([2,4,0]),slice_arg([3,3])])? is .Normal(3)

@@ -13,7 +13,7 @@ The [Lean project](lean/README.md) certifies the calculus, a separate checking a
 
 ## Extending Blood
 
-**Every valid Blood program should remain valid unchanged.** Blood Oath 0.4.1 embeds [Blood 0.0.23](https://github.com/anomalyco/blood/tree/v0.0.23) with a [49-line patch](integration/blood-0.0.23.patch). The patch exposes the ordinary driver and recognizes a bare `@oath` on functions. Naming a function explicitly lets a project use the same source with stock Blood. Dependent types currently live in separate `.proof` files.
+**Every valid Blood program should remain valid unchanged.** Blood Oath 0.4.2 embeds [Blood 0.0.23](https://github.com/anomalyco/blood/tree/v0.0.23) with a [49-line patch](integration/blood-0.0.23.patch). The patch exposes the ordinary driver and recognizes a bare `@oath` on functions. Naming a function explicitly lets a project use the same source with stock Blood. Dependent types currently live in separate `.proof` files.
 
 The [compatibility tests](integration/cli_tests.blood) exercise ordinary packages with both compilers, including Blood's unmodified core tests and dot calls whose visibility changes with the [package dependencies](https://github.com/anomalyco/blood/blob/v0.0.23/docs/guide/packages.md). Verification respects the target's toolchain pin and the compiler's namespace rules for external packages.
 
@@ -228,6 +228,14 @@ and termination measures while proving identical statements. The
 [induction rule](math/loops.proof) requires a strictly smaller measure
 and a preserved invariant at each use of the continuation.
 
+For nested and sequential loops, each preheader gets the same initial
+visit allowance and its own live slots. An inner exit can resume an
+enclosing continuation. An [owned byte array](docs/BRIDGE.md#owned-byte-arrays)
+is a local value with a fixed length. Its contents are a function from
+indices to naturals. A store replaces one point and every access has a
+guard, even when the compiler inferred safety. This suffices to prove
+[the sieve invariant](docs/PRIMES.md#what-each-byte-means) pointwise.
+
 For the [bounded scan](docs/BRIDGE.md#one-bounded-loop), the consumer checks a fixed preheader, preserves an immutable array and a cursor and requires a newly defined value for any other register or slot read in a visit. The reconstructed step must preserve the invariant and decrease the measure on each continuation. The [induction proof](math/iteration.proof) treats exhaustion as a fault. This rule introduces no general recursion in the logic.
 
 For direct recursion, [the library](math/recursion.proof) asks for a finite
@@ -400,6 +408,7 @@ The same calculus supports both a fixed-width midpoint and proofs about families
 - [x] Check [a scalar loop and a straight-line replacement](docs/FROZEN.md#check-a-substitution) against the same frozen function and replay the equality proof.
 - [x] Prove [two recursive implementations](docs/FROZEN.md#prove-a-recursive-function) equivalent, including sibling calls and tuple projection.
 - [x] Reuse an independently checked midpoint in [lower and upper binary searches](docs/SLICES.md), replace it under both loops and verify a [two-slice comparison](examples/first_diff.blood).
+- [x] Verify [trial division and a byte sieve](docs/PRIMES.md) against inclusive prime counting on separate domains. Refute a wrong stride at 6.
 
 ### Midpoint verification
 

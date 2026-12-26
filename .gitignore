@@ -12,8 +12,10 @@
 /build/
 *.oath
 !/examples/frozen/*.oath
+!/examples/primes/*.oath
 !/examples/slices/*.oath
 !/lean/Checks/views/*.oath
+!/lean/Checks/owned/*.oath
 *.ocp
 *.ocs
 *.ocv

@@ -93,5 +93,5 @@ Both checkers have a 2,000,000-tick budget. Lean spends more ticks here:
 Parity 8 and Addition 4 pass Blood but exhaust Lean fuel. A diagnostic
 counted 2,199,986 and 2,095,770 visits respectively to finish those
 checks. The public checkers retain their limits. These optional circuits
-are separate from the [24 standalone modules and 21 graphs](../docs/BENCHMARKS.md#repeatable-costs)
+are separate from the [24 standalone modules and 24 graphs](../docs/BENCHMARKS.md#repeatable-costs)
 in the distribution, which pass both checkers.

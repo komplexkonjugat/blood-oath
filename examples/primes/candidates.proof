@@ -1,0 +1,37 @@
+import divisors
+
+def candidate(n: Nat, s: Counts) -> Type { Tally(n,snd(s),fst(s)) }
+def uncounted(n: Nat, s: Counts) -> Nat { left(n,snd(s)) }
+def divide(c: Nat, t: Nat, fuel: Nat, outer: Counts -> Run) -> Run {
+    visits(Trial,trying(outer),fuel,pair(c,pair(t,2)))
+}
+def candidates(n: Nat, fuel: Nat, s: Counts, more: Counts -> Run) -> Run {
+    branch(le(snd(s),n),divide(fst(s),snd(s),fuel,more),returned(fst(s)))
+}
+theorem candidate_progress(n: Nat, cap: Small(n)) ->
+    Progress(Counts,candidate(n),uncounted(n),Answer(n),candidates(n,Succ(Succ(n)))) {
+    fn(s,more,h,resume) =>
+    let t = snd(s);
+    let c = fst(s);
+    let start: Trial = pair(c,pair(t,2));
+    visit_branch(Answer(n),le(t,n),divide(c,t,Succ(Succ(n)),more),returned(c),
+        fn(go) =>
+            let again: Again(n,t,continue_at(more)) = fn(x,keep) =>
+                resume(pair(x,t+1),keep,decreases(n,t,t+1,go,next_lt(t)));
+            let ready: testing(n,more,start) = pair(pair(h,pair(go,again)),start_test(t));
+            loop_bound(Trial,testing(n,more),remaining(n),Answer(n),trying(more),trial_progress(n,more,cap),
+                Succ(n),start,ready,sub_bound(2,Succ(n))),
+        finish(n,t,c,h))
+}
+def trial_run(n: Nat, k: Nat) -> Run {
+    guard(I64NatBool(n),visits(Counts,candidates(n,k),k,pair(0,2)))
+}
+theorem trial_total(n: Nat) -> Terminates(D(n),Answer(n),trial_run(n)) {
+    fn(h) =>
+    let k = Succ(Succ(n));
+    let s: Counts = pair(0,2);
+    let step = candidates(n,k);
+    let ok = loop_bound(Counts,candidate(n),uncounted(n),Answer(n),step,candidate_progress(n,h),
+        Succ(n),s,initial(n),sub_bound(2,Succ(n)));
+    pair(k,visit_guard(Answer(n),I64NatBool(n),visits(Counts,step,k,s),input_ok(n,h),ok))
+}

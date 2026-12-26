@@ -1,6 +1,6 @@
 Package {
     name: "oath_proof"
-    version: "0.4.1"
+    version: "0.4.2"
     caps: []
     deps: [Dep { name: "oath_kernel" }]
 }

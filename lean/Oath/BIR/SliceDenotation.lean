@@ -152,11 +152,7 @@ theorem Path.denotes (l : Pins D) (views : Represents D v xs) (calls : Computes 
     have shape : schema ts = fs := of_decide_eq_true ok
     subst fs
     apply next
-    apply Loop.tuple_reads _ (.refl _)
-    intro a
-    cases a with
-    | num u => exact l.words.base.expr l.supported args state u
-    | bit c => exact l.words.base.condition l.supported args state c
+    exact Loop.tuple_reads (l.words.base.cell l.supported args state) (.refl _)
   | fault => exact (l.words.base .fault).conv
   | guard c t ih =>
     rw [render,run]

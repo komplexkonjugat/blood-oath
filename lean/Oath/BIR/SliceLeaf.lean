@@ -22,7 +22,7 @@ theorem leaf_denotes (l : Pins D) (defn : Red D f (leafCode t)) :
   intro a b i j x y
   refine ((Conv.arg _ x).app y).trans ((two defn _ _).conv.trans ?_)
   rw [Tree.sub_code,arguments_sub]
-  exact l.words.base.tree (enc := .compact 32) ⟨by nofun,l.words.mul⟩ (arguments_denote D i j) t
+  exact l.words.base.tree (l.words.compact_supported 32) (arguments_denote D i j) t
 
 inductive Callee where
   | absent
@@ -86,7 +86,7 @@ theorem sound (h : Derives [] m ps E) (l : Pins (interpretation E))
     exact (two (Red.refl (a := code absent)) a b).conv.trans (l.words.base .fault).conv
   | linked j q t i =>
     obtain ⟨lookup,shape,recovered,body,entry,live⟩ := of_decide_eq_true ok
-    have sig := (meanContract q).sound (t := .scalar t) l.words.base ⟨by nofun,l.words.mul⟩
+    have sig := (meanContract q).sound (t := .scalar t) l.words.base (l.words.compact_supported 32)
       ⟨by nofun,by nofun⟩ shape (show 0 < 2^32 ∧ 1 < 2^32 by decide)
       recovered (checked_root h entry) (checked_root h live)
     refine ⟨⟨lookup,sig⟩,leaf_denotes l (checked_def h body),?_⟩

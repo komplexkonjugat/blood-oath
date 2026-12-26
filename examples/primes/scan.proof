@@ -1,0 +1,58 @@
+import counting
+import marks
+
+// Neither the length nor the word bounds are assumptions about execution.
+theorem small_domain(n: Nat, h: Holds(D(n))) -> Small(n) {
+    le_trans(n,1000000,10000000,h,num_le(1000000,10000000))
+}
+theorem in_bounds(n: Nat, i: Nat, h: Holds(D(n)), inside: Le(i,n)) -> Holds(lt(i,1000001)) {
+    let large: Succ(1000000) == 1000001 = trans(symm(add_one(1000000)),num_add(1000000,1));
+    rewrite(large,Lt(i),le_trans(i,n,1000000,inside,h))
+}
+
+// Counting after the outer loop needs only Complete. Its state is
+// (marked, count, candidate); the next visit keeps every mark.
+def Triple -> Type { And(Bytes,And(Nat,Nat)) }
+def distance(n: Nat, s: Triple) -> Nat { left(n,snd(snd(s))) }
+def counting(n: Nat, s: Triple) -> Type {
+    And(Complete(n,fst(s)),Tally(n,snd(snd(s)),fst(snd(s))))
+}
+def with_marks(a: Bytes, more: Triple -> Run, c: Nat, t: Nat) -> Run { more(pair(a,pair(c,t))) }
+def read_mark(a: Bytes, c: Nat, t: Nat, more: Triple -> Run) -> Run {
+    let k = with_marks(a,more);
+    guard(lt(t,1000001),branch(same(a(t),0),bump(t,c,k),tick(t,c,k)))
+}
+theorem read_count(n: Nat, a: Bytes, c: Nat, t: Nat, more: Triple -> Run,
+                   h: Holds(D(n)), go: Le(t,n), marks: Complete(n,a), total: Tally(n,t,c),
+                   again: Again(n,t,with_marks(a,more))) -> Returns(Answer(n),read_mark(a,c,t,more)) {
+    let k = with_marks(a,more);
+    let yes = bump(t,c,k);
+    let no = tick(t,c,k);
+    let cap = small_domain(n,h);
+    visit_guard(Answer(n),lt(t,1000001),branch(same(a(t),0),yes,no),in_bounds(n,t,h,go),
+        visit_branch(Answer(n),same(a(t),0),yes,no,
+            fn(z) => add_prime(n,t,c,k,total,go,cap,again,
+                pair(fst(total),unmarked(a(t),Composite(t),marks(t,go),z))),
+            fn(nz) => skip_value(n,t,c,k,total,go,cap,again,fst(marks(t,go))(nz))))
+}
+def scan(n: Nat, s: Triple, more: Triple -> Run) -> Run {
+    let c = fst(snd(s));
+    let t = snd(snd(s));
+    branch(le(t,n),read_mark(fst(s),c,t,more),returned(c))
+}
+theorem scan_progress(n: Nat, h: Holds(D(n))) -> Progress(Triple,counting(n),distance(n),Answer(n),scan(n)) {
+    fn(s,more,ok,resume) =>
+    let a = fst(s);
+    let c = fst(snd(s));
+    let t = snd(snd(s));
+    visit_branch(Answer(n),le(t,n),read_mark(a,c,t,more),returned(c),
+        fn(go) => read_count(n,a,c,t,more,h,go,fst(ok),snd(ok),fn(x,keep) =>
+            resume(pair(a,pair(x,t+1)),pair(fst(ok),keep),decreases(n,t,t+1,go,next_lt(t)))),
+        finish(n,t,c,snd(ok)))
+}
+def collect(n: Nat, a: Bytes, k: Nat) -> Run { visits(Triple,scan(n),k,pair(a,pair(0,2))) }
+theorem scan_total(n: Nat, h: Holds(D(n)), a: Bytes, marked: Complete(n,a))
+    -> Returns(Answer(n),collect(n,a,Succ(Succ(n)))) {
+    loop_bound(Triple,counting(n),distance(n),Answer(n),scan(n),scan_progress(n,h),
+        Succ(n),pair(a,pair(0,2)),pair(marked,initial(n)),sub_bound(2,Succ(n)))
+}

@@ -1,0 +1,9 @@
+namespace demo
+
+// 0 traps in %, 4 on the write, 2 on the read. At 1 the indices
+// differ, while 3 observes the value just written.
+pub fn cells(n: i64) -> i64 {
+    let a = [0u8; 2]
+    a[(3 % n).to_u64()] = 1u8
+    a[(n % 3).to_u64()].to_i64()
+}

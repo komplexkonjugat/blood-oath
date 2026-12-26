@@ -1,0 +1,168 @@
+/// Fixed byte arrays are private values in a single Report frame. Their
+/// length comes from the type table. Every symbolic update produces a new
+/// array value, so earlier loads and sibling branch frames keep their view.
+namespace oath
+
+priv fn byte_length(m: compiler.BirModule, ty: u32) -> Option<u64> {
+    let .Some(.Array { elem, len }) = m.types.get_cloned(ty.to_u64()) else { return .None }
+    if m.types.get_cloned(elem.to_u64()) is .Some(.Scalar { scalar: .U8 }) && len <= 1048576 {
+        return .Some(len.to_u64())
+    }
+    .None
+}
+
+priv fn check_owned(p: Program) fails { Problem } {
+    let m = p.module
+    let bad = Problem { why: "expected one plain Report frame with local fixed byte arrays" }
+    if p.views || m.functions.len() != 1 || m.entry != 0 || m.runtime.len() != 0 || m.services.len() != 0 ||
+       m.uses_arena || m.uses_process || m.consts.len() != 0 || m.baked.len() != 0 || m.types.len() > 8 ||
+       m.structs.len() != 0 || m.enums.len() != 0 || m.bytes.len() > 65536 { fail bad }
+    let f = m.functions[0].function
+    for i in 0..m.types.len() {
+        if byte_length(m,i.to_u32()) is .Some {
+            let .Array { elem, .. } = m.types[i] else { fail bad }
+            if elem.to_u64() >= i { fail bad }
+        } else { let _ = width(m,i.to_u32())? }
+        for j in 0..i { if m.types[i] == m.types[j] { fail bad } }
+    }
+    let frames = compiler.read_envelope_with_frames(m.bytes.view_of(),compiler.WIRE_VERSION) ?? fail bad
+    if frames.frames.len() != 1 || frames.wire.entry_abi != .Report || frames.wire.unchecked_bounds ||
+       frames.wire.arena_capacity_bytes != 0 { fail bad }
+    let raw = frames.frames[0]
+    let pos = 0u64
+    let decoded = compiler.unpack_function_checked(raw.view_of(),mut pos,m.refs,m.types,true) ?? fail bad
+    let fx = decoded.frames ?? fail bad
+    if pos != raw.len() || fx.loans != 0 || !plain_effects(f,fx) || f.blocks.len() > 64 ||
+       f.slots.len() > 64 || f.reg_types.len() > 256 || f.params.len() == 0 || f.params.len() > 2 ||
+       f.params.len() > f.slots.len() || f.call_muts.len() != 0 || f.call_caps.len() != 0 ||
+       f.overflow is .Some || f.always_inline || f.inline_hint || f.inline_never || f.cold || f.signal_safe ||
+       f.target_mask != 255 || f.target_features != 0 || width(m,f.return_type)? < 8 { fail bad }
+    let counted = f.counted ?? fail bad
+    if counted.slots.len() != f.slots.len() || counted.regs.len() != f.reg_types.len() ||
+       counted.blocks.len() != f.blocks.len() || counted.regs.any(|r| r.borrowed || r.needs_zero) ||
+       counted.slots.any(|r| r.borrowed || r.needs_zero) { fail bad }
+    let local = 0u32
+    for i in 0..f.slots.len() {
+        let s = f.slots[i]
+        if s.id.to_u64() != i || s.guarded || !(s.ownership is .Ordinary) || pair_type(m,s.ty) { fail bad }
+        if s.pres_local is .Some(j) {
+            if j != local { fail bad }
+            local += 1
+        }
+        if i < f.params.len() {
+            let a = f.params[i]
+            if a.convention != .Read || a.slot != s.id || a.ty != s.ty || a.name != s.name ||
+               !(s.kind is .ParamValue) || s.pres_local != .Some(s.id) || width(m,s.ty)? < 8 { fail bad }
+        } else if !(s.kind is .Local || (s.kind is .Temp && s.pres_local is .None)) { fail bad }
+    }
+    let defined = Set.new<u32>()
+    let placed = Set.new<u32>()
+    let repeat = false
+    for b in f.blocks {
+        if b.insts.len() > 128 { fail bad }
+        if b.term is .Trap { kind, .. } && !(kind is .IntegerOverflow | .DivisionByZero | .BoundsCheck |
+            .RequiresViolation | .EnsuresViolation) { fail bad }
+        for inst in b.insts {
+            let (result,other) = compiler.op_defs(inst.op)
+            if other is .Some { fail bad }
+            if result is .Some(r) {
+                let ty = f.reg_types.get_cloned(r.to_u64()) ?? fail bad
+                // Only a repeat can introduce an array, and it may be
+                // installed in a slot just once. No whole-array aliases.
+                if !defined.insert(r) || (byte_length(m,ty) is .Some) != (inst.op is .MakeArrayRepeat) { fail bad }
+            }
+            match inst.op {
+                .LoadPlace { dst, place } => {
+                    // The evaluator can follow the ownership copy of this
+                    // projection. Check its root, index, mode and destination.
+                    let .Some(.Copy { dst: d, access: .Root { at } }) = inst.ownership else { fail bad }
+                    if d != dst || blood.codec.pack(at) != blood.codec.pack(place) { fail bad }
+                }
+                .TakeSlot { dst, slot: i } => {
+                    let .Some(.Take { dst: d, access: .Root { at } }) = inst.ownership else { fail bad }
+                    if d != dst || at.root != i || at.projections.len() != 0 { fail bad }
+                }
+                .Copy { dst, src } => {
+                    let .Some(.CopyReg { dst: d, src: .Inspect { reg } }) = inst.ownership else { fail bad }
+                    if d != dst || reg != src { fail bad }
+                }
+                _ if inst.ownership is .Some => fail bad
+                .StorePlace { place, src } => {
+                    if place.projections.len() == 0 &&
+                       byte_length(m,f.reg_types.get_cloned(src.to_u64()) ?? fail bad) is .Some &&
+                       !placed.insert(src) { fail bad }
+                }
+                .MakeArrayRepeat { .. } => repeat = true
+                .Const { .. } => ()
+                .Binary { op, operand_ty, .. } => {
+                    if width(m,operand_ty)? < 8 || !(op is .IntAddChecked | .IntSubChecked | .IntMulChecked |
+                       .IntDivChecked | .IntRemChecked | .IntAddNoWrap | .IntSubNoWrap | .IntMulNoWrap |
+                       .IntDivNonZero | .IntRemNonZero | .Eq | .Ne | .Lt | .Le | .Gt | .Ge) { fail bad }
+                }
+                .Cast { kind: .Bitcast | .IntExtendUnsigned, .. } => ()
+                _ => fail bad
+            }
+        }
+    }
+    if !repeat { fail bad }
+}
+
+fn Trace.byte_access(mut t: Trace, m: compiler.BirModule, mut f: Frame, inst: compiler.BirInst, site: Site)
+    -> bool fails { Problem }
+{
+    let bad = Problem { why: "invalid byte-array initializer or indexed place" }
+    if inst.op is .MakeArrayRepeat { dst, elem_ty, len, elem } {
+        let value = read(f.regs,elem)?
+        if width(m,elem_ty)? != 8 || !t.values[value].has_type(m,elem_ty)? { fail bad }
+        t.values.push(Scalar { width: 0, bytes: .Some(len.to_u64()), expr: .Filled(value) })
+        f.assign(m,t,dst,t.values.len()-1)?
+        return true
+    }
+    let (place,dst,write) = match inst.op {
+        .LoadPlace { dst, place } if place.projections.len() != 0 => (place.clone(),dst,Option<u64>.None)
+        .StorePlace { place, src } if place.projections.len() != 0 => (place.clone(),0u32,Option<u64>.Some(read(f.regs,src)?))
+        _ => return false
+    }
+    if place.projections.len() != 1 { fail bad }
+    let .Index { index: r, elem_ty, bounds } = place.projections[0] else { fail bad }
+    let array = read(f.slots,place.root)?
+    let index = read(f.regs,r)?
+    let size = t.values[array].bytes
+    if size is .None || width(m,elem_ty)? != 8 || t.values[index].width != 64 || t.values[index].signed {
+        fail bad
+    }
+    let expr = Expression.Byte { array, index, bounds, write }
+    t.events.push(.Guard { result: t.values.len(), site,
+        trap: if bounds is .Proved { .None } else { .Some(.BoundsCheck) } })
+    if write is .Some(id) {
+        if !t.values[id].has_type(m,elem_ty)? { fail bad }
+        f.slots[place.root.to_u64()] = .Some(t.values.len())
+        t.values.push(Scalar { width: 0, bytes: size, expr })
+    } else {
+        t.values.push(Scalar { width: 8, expr })
+        f.assign(m,t,dst,t.values.len()-1)?
+    }
+    true
+}
+
+// Concrete cross-checks need only a persistent log. Handles below 256
+// stand for constant arrays. Charge each lookup to the observation bound.
+struct ByteHistory { edits: Vec<(u64,u64,u64)> = [] }
+
+fn byte_edit(mut h: ByteHistory, prev: u64, index: u64, value: u64) -> u64 {
+    let id = h.edits.len()+256
+    h.edits.push((prev,index,value))
+    id
+}
+
+fn byte_load(h: ByteHistory, id: u64, index: u64, mut work: u64) -> Option<u64> fails { Problem } {
+    let current = id
+    while current >= 256 {
+        if work == 0 { return .None }
+        work -= 1
+        let (prev,i,v) = h.edits.get_cloned(current-256) ?? fail Problem { why: "invalid array history" }
+        if index == i { return .Some(v) }
+        current = prev
+    }
+    .Some(current)
+}

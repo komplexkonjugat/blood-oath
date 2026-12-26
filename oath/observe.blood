@@ -12,7 +12,8 @@ enum Outcome {
     Descend { arg: u64, site: Site, resume: u64 }
     Yield { first: u64, second: u64 }
     Continue(u64)
-    Repeat
+    Repeat(u64)
+    Exhausted
     Excluded
     Fault { kind: Option<compiler.BirTrapKind>, site: Site, caller: Option<Site> = .None }
 }
@@ -50,7 +51,7 @@ fn Trace.observe(t: Trace, input: Vec<u64>, frozen: bool = false) -> Outcome fai
     let work = OBSERVATION_WORK
     t.bounded(input,mut work,frozen)? ?? fail Problem {
         why: if t.recursion is .Some { "recursive observation budget exhausted" }
-            else if t.cycle is .Some { "loop observation budget exhausted" } else { "scan exceeded its visit bound" }
+            else if t.fueled() { "loop observation budget exhausted" } else { "scan exceeded its visit bound" }
     }
 }
 
@@ -62,7 +63,8 @@ priv fn Trace.bounded(t: Trace, input: Vec<u64>, mut work: u64, frozen: bool = f
         if input[i] > t.values[i].maximum_value() { fail Problem { why: "witness out of range" } }
     }
     let cursor = 0u64
-    let state: Vec<u64> = if t.cycle is .Some(s) { Vec.filled(s.cells.len(),0u64) } else { [] }
+    let state: Vec<u64> = []
+    let arrays = ByteHistory {}
     let visits = if t.fueled() { REPLAY_STEPS } else { t.inputs+1 }
     let current = Activation {}
     let stack: Vec<Activation> = []
@@ -72,10 +74,11 @@ priv fn Trace.bounded(t: Trace, input: Vec<u64>, mut work: u64, frozen: bool = f
             if work < cost { return .None }
             work -= cost
         }
-        let outcome = t.visit(input,cursor,frozen,current,mut state)?
+        let outcome = t.visit(input,cursor,frozen,current,mut state,mut arrays,mut work)?
         match outcome {
+            .Exhausted => return .None
             .Continue(next) => cursor = next
-            .Repeat => current.resume = t.step_start
+            .Repeat(start) => current.resume = start
             .Descend { arg, site, resume } => {
                 current.resume = resume
                 stack.push(move current)
@@ -92,7 +95,7 @@ priv fn Trace.bounded(t: Trace, input: Vec<u64>, mut work: u64, frozen: bool = f
 }
 
 fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64, frozen: bool, current: Activation, mut state: Vec<u64>,
-                    args: Vec<ViewArg> = [], leaves: Vec<LeafTrace> = [])
+                    mut arrays: ByteHistory, mut work: u64, args: Vec<ViewArg> = [], leaves: Vec<LeafTrace> = [])
     -> Outcome fails { Problem } {
     let vs = input.clone()
     let ok = Vec.filled(t.inputs,true)
@@ -125,7 +128,16 @@ fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64, frozen: bool, current: Ac
                 (if result.high { b } else { a },true)
             }
             .Tuple { .. } => (0u64,true) // fields have their own expression IDs
-            .Carried(index) => (state[index],true)
+            .Carried { step, index } =>
+                (if current.resume == t.steps[step].start { state[index] } else { 0u64 },true)
+            .Filled(value) => (vs[value],true)
+            .Byte { array, index, bounds, write } => {
+                let n = t.values[array].bytes ?? fail Problem { why: "missing array length" }
+                let j = vs[index]
+                if j >= n || (bounds is .IndexMax { max } && j > max) { (0u64,false) }
+                else if write is .Some(v) { (byte_edit(mut arrays,vs[array],j,vs[v]),true) }
+                else { (byte_load(arrays,vs[array],j,mut work)? ?? return .Exhausted,true) }
+            }
             .Cursor => (cursor,true)
             .Read(i) => if vs[i] < input.len() { (input[vs[i]],true) } else { (0u64,false) }
             .Literal(n) => (n,true)
@@ -143,6 +155,9 @@ fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64, frozen: bool, current: Ac
         match event {
             .Guard { result, site, trap } => if !ok[result] {
                 if t.values[result].expr is .Indexed { index, bounds: .IndexMax { max }, .. } && vs[index] > max {
+                    return .Fault { kind: .None, site }
+                }
+                if t.values[result].expr is .Byte { index, bounds: .IndexMax { max }, .. } && vs[index] > max {
                     return .Fault { kind: .None, site }
                 }
                 if faults.get_cloned(result) is .Some(.Fault { kind, site: inner, .. }) {
@@ -165,8 +180,9 @@ fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64, frozen: bool, current: Ac
             .Continue(next) => return .Continue(vs[next])
             .Enter(i) | .Back(i) => {
                 // Every right hand side sees the same old state.
-                for j in 0..state.len() { state[j] = vs[t.states[i][j]] }
-                return .Repeat
+                state.truncate(0)
+                for id in t.states[i] { state.push(vs[id]) }
+                return .Repeat(t.steps[t.destinations[i]].start)
             }
             // Only contract mode lets an entry precondition exclude an
             // input. OnDomain requires a normal return everywhere D holds.

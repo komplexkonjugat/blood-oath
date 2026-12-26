@@ -1,0 +1,5 @@
+import spec
+
+// At this small point, conversion checks the full reference directly.
+attach domain := num_le(6,1000000)
+attach expected := refl

@@ -90,8 +90,10 @@ private def tuples (bytes : List Nat) (g : Graph) : IO Unit := do
     let q ← machine (unguarded.set (f+579) op)
     let expected := if op == 4 then Outcome.trap .divisionByZero (some 18) else .proofGap (some 18)
     require "zero remainder divisor" (execute q 1 == some expected && (Calls.recover q .frozen).isNone)
-  let dynamic ← machine (bytes.set (f+581) 13)
-  require "nonconstant remainder" ((Calls.recover dynamic .frozen).isNone)
+  let edited := bytes.set (f+581) 13
+  let dynamic ← machine edited
+  require "changing the remainder divisor invalidates the existing proof"
+    ((Calls.recover dynamic .frozen).isSome && !splitClaim.validate edited g)
 
 private def pins (r : Runner) (a b : List Nat) (g : Graph) : IO Unit := do
   let valid := recursiveComparison.validate a b

@@ -11,10 +11,11 @@ test "a regression threshold accepts the exact bound and refuses missing or exce
     }
 }
 
-test "index thresholds catch elaboration and checking regressions even when replay agrees" {
-    for (name,nodes,elab,fuel,peak) in [
-        ("index",30000u64,765000u64,905000u64,12200u64),
-        ("counter_index",30500,800000,940000,16000)
+test "library thresholds catch elaboration and checking regressions even when replay agrees" {
+    for (name,nodes,elab,elab_peak,fuel,peak) in [
+        ("index",30000u64,765000u64,16650u64,905000u64,12200u64),
+        ("counter_index",30500,800000,16650,940000,16000),
+        ("primes",18500,306000,7650,460000,5550)
     ] {
         let b = for budget in workloads() {
             if budget.name == name { break budget.clone() }
@@ -24,7 +25,7 @@ test "index thresholds catch elaboration and checking regressions even when repl
                          "check_fuel","check_peak_nodes","disagree on fuel","disagree on peak_nodes"] {
             let size = nodes + if expected == "module_nodes" { 1 } else { 0 }
             let ef = elab + if expected == "elaborate_fuel" { 1 } else { 0 }
-            let ep = if expected == "elaborate_peak_nodes" { 16651u64 } else { 16650u64 }
+            let ep = elab_peak + if expected == "elaborate_peak_nodes" { 1 } else { 0 }
             let cf = fuel + if expected == "check_fuel" { 1 } else { 0 }
             let cp = peak + if expected == "check_peak_nodes" { 1 } else { 0 }
             let rf = cf - if expected == "disagree on fuel" { 1 } else { 0 }

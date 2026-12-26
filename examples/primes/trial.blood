@@ -1,0 +1,14 @@
+namespace demo
+
+// A composite has a factor d with d*d <= t, including equality.
+pub fn trial(n: i64) -> i64 {
+    let count = 0i64
+    let t = 2i64
+    while t <= n {
+        let d = 2i64
+        while d * d <= t && t % d != 0 { d += 1 }
+        if d * d > t { count += 1 }
+        t += 1
+    }
+    count
+}

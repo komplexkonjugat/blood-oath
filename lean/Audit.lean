@@ -1,5 +1,6 @@
 import Oath
 import Oath.Examples
+import Checks.PrimeSpec
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
@@ -121,6 +122,12 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.library_of_checked
 #print axioms Oath.BIR.Library.product
 #print axioms Oath.BIR.Library.remainder
+#print axioms Oath.BIR.Library.guarded_rem
+#print axioms Oath.BIR.Library.number
+#print axioms Oath.BIR.Library.put_denotes
+#print axioms Oath.BIR.Library.bytes
+#print axioms Oath.BIR.load_store_same
+#print axioms Oath.BIR.load_store_other
 #print axioms Oath.BIR.Library.quotient
 #print axioms Oath.BIR.Library.expr
 #print axioms Oath.BIR.Library.test
@@ -146,6 +153,16 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Loop.Body.denotes
 #print axioms Oath.BIR.Loop.normal_execution
 #print axioms Oath.BIR.Loop.denied_execution
+#print axioms Oath.BIR.Structured.index_sound
+#print axioms Oath.BIR.Structured.maximum_first
+#print axioms Oath.BIR.Structured.outside
+#print axioms Oath.BIR.Structured.memory_sound
+#print axioms Oath.BIR.Structured.Resumes.install_step
+#print axioms Oath.BIR.Structured.walk_sound
+#print axioms Oath.BIR.Structured.Path.render_denotes
+#print axioms Oath.BIR.Structured.Path.denotes
+#print axioms Oath.BIR.Structured.normal_execution
+#print axioms Oath.BIR.Structured.denied_execution
 #print axioms Oath.BIR.Calls.walk_sound
 #print axioms Oath.BIR.Calls.recur_sound
 #print axioms Oath.BIR.Calls.recover_sound
@@ -163,6 +180,8 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Contract.refuse_denied
 #print axioms Oath.BIR.Frozen.checkGraph_adequate
 #print axioms Oath.BIR.Frozen.refuse_mismatch
+#print axioms Oath.BIR.Frozen.counter_sound
+#print axioms Oath.BIR.Frozen.checkGraph_refutes
 #print axioms Oath.BIR.Equiv.sound
 #print axioms Oath.BIR.Equiv.checkGraph_adequate
 #print axioms Oath.BIR.Slice.load_word
@@ -193,6 +212,12 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Slice.Spec.checkGraph_substitution
 #print axioms Oath.BIR.Slice.Spec.counter_sound
 #print axioms Oath.BIR.Slice.Spec.checkGraph_refutes
+#print axioms Checks.Primes.pairs_iff
+#print axioms Checks.Primes.recurrence
+#print axioms Checks.Primes.count_denotes
+#print axioms Checks.Primes.interprets
+#print axioms Checks.Primes.adequate
+#print axioms Checks.Primes.refuted
 
 open Lean in
 run_cmd
@@ -203,13 +228,14 @@ run_cmd
   let mut count : Nat := 0
   for (name,_) in env.constants do
     let some idx := env.getModuleIdxFor? name | continue
-    unless `Oath |>.isPrefixOf env.header.moduleNames[idx.toNat]! do continue
+    let origin := env.header.moduleNames[idx.toNat]!
+    unless (`Oath).isPrefixOf origin || origin == `Checks.PrimeSpec do continue
     for ax in ← collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
         throwError "{name} depends on forbidden axiom {ax}"
     count := count + 1
   if count == 0 then throwError "expected imported Oath declarations"
-  logInfo m!"Audited {count} declarations in the imported Oath modules"
+  logInfo m!"Audited {count} declarations in the imported Oath modules and Checks.PrimeSpec"
 
 /- Charge the literal fuel of every closed checker equation in the
    kernel smoke module, including negative cases. A new success or refusal

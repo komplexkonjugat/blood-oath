@@ -1,16 +1,21 @@
-# Blood Oath 0.4.1 measurements
+# Blood Oath 0.4.2 measurements
 
-The [lower-bound search](SLICES.md) has an **89,856-byte** proof.
-Checking its ten modules from bytes took **7.86 ms** in Blood and
-**54.19 ms** in compiled Lean. Starting from Blood source took **477 ms**:
-that includes compiling, linking, reconstructing the obligations, checking
-the proof and confirming a concrete admission. All three checks include
-the midpoint proof and its dependencies.
+The [byte sieve](PRIMES.md) has a **68,492-byte** proof. Checking its
+twelve modules from bytes took **6.64 ms** in Blood and **45.77 ms** in
+compiled Lean, a **6.9×** speedup on this workload. Starting from Blood
+source took **470 ms**: that includes compiling, linking, reconstructing
+the obligations, checking the proof and confirming admission at 6.
+These are verification times. The theorem covers all 1,000,001 inputs
+without running the sieve on each one.
+
+The [lower-bound search](SLICES.md) took **8.27 ms** in Blood,
+**54.15 ms** in Lean and **464 ms** for linked source replay. All three
+checks include the midpoint proof and its dependencies.
 
 The [attachment measurements](#attachment-size-and-cost) compare how much
 source and elaboration work the same evidence takes to produce. Replay
-tables cover **24 standalone pairs, 21 graphs, four OCV3 records and 17
-BIR files**. For the earlier default kernel replay suite, see the
+tables cover **24 standalone pairs, 24 graphs, one OCV2 record, four OCV3
+records and 20 BIR files**. For the earlier default kernel replay suite, see the
 [0.3.3 measurements](https://github.com/komplexkonjugat/blood-oath/blob/v0.3.3/docs/BENCHMARKS.md).
 
 ## Reproduce the measurements
@@ -21,28 +26,28 @@ We measured local clean builds on Linux x86-64 with an AMD Ryzen 9
 was built with `BLOOD_JOBS=6` and `BLOOD_THREADS=6`. Blood and Lean
 verification overlapped in separate checkouts. These are local results;
 timing and resident memory depend on the machine and other work running
-on it. For the source identity, in a clean checkout the 425 tracked
-non-Markdown files gave `1d4fd74b43df6c5691750c6b8a522a441aac7eaffc377cd1c18acbbe69ece29c`
+on it. For the source identity, in a clean checkout the 478 tracked
+non-Markdown files gave `c90f2128bbbab341ca4a3df91aec7fc049dca7afadc66c278602f4d00840d092`
 with `git ls-files --stage -- ':!*.md' | sha256sum`. The distribution
 also embeds the [offline guide](#build-identities).
 
 GNU `time` measured the following commands. The first checkout ran the
 full Blood workflow, including its own distribution build. The second
 built the distribution separately and used the extracted proofs for Lean.
-The [optional kernel measurements](#kernel-replay) are from 0.4.0.
+The [optional kernel measurements](#kernel-replay) used a separate clean Lean build.
 
 | Checkout | Command | Elapsed (s) | Peak RSS (KiB) |
 |---|---|---:|---:|
-| Blood | `blood run integration/verify.blood` | 785.78 | 9,695,660 |
-| Lean | `blood run integration/build.blood -- --dist` | 479.57 | 9,721,008 |
-| Lean | `lean --run Verify.lean --external` with proofs and Blood executable | 53.06 | 949,268 |
+| Blood | `blood run integration/verify.blood` | 747.61 | 10,193,540 |
+| Lean | `blood run integration/build.blood -- --dist` | 162.30 | 9,941,036 |
+| Lean | `lean --run Verify.lean --external` with proofs and Blood executable | 59.93 | 957,760 |
 
 The default Lean run includes the clean build, audit, [bounded kernel examples](#kernel-replay),
 compiled replay, BIR validation, differential tests and the [external kernel check](../lean/README.md#independent-kernel-check).
 Including checkout preparation and archive checks, the Blood workflow took
-786.71 seconds and the default certification workflow took 533.61 seconds.
+748.53 seconds and the default certification workflow took 223.16 seconds.
 An [offline run](OFFLINE.md#independent-checks) with the same proofs and
-no Blood executable took 36.51 seconds, with a peak RSS of 950,344 KiB.
+no Blood executable took 42.65 seconds, with a peak RSS of 955,452 KiB.
 All commands exited 0. These timings exclude hosted runner setup and toolchain installation.
 
 Follow the [reproduction steps](PROGRESS.md#reproduction) for the full run.
@@ -71,7 +76,7 @@ from an empty proof environment. Raw replay checks the mathematics only.
 These times exclude source linking, independent BIR validation, Lean
 elaboration and `nanoda`.
 
-One warm-up and seven measured rounds gave 630 timed processes. We
+One warm-up and seven measured rounds gave 672 timed processes. We
 reversed the order of the commands each round. A small C parent timed
 `posix_spawn` through `wait4` with `CLOCK_MONOTONIC`, redirecting stdout
 to a file and giving each child only `PATH=/nonexistent`. We checked
@@ -94,88 +99,94 @@ env -i PATH=/nonexistent lean/.lake/build/bin/oath-replay --dag "$p/lower.ogs" "
 
 | OCS/OCP | Blood ms | Lean ms | Blood MiB | Lean MiB | Ratio |
 |---|---:|---:|---:|---:|---:|
-| midpoint | 1.389 | 7.179 | 8.96 | 12.22 | 5.17 |
-| midpoint_u32 | 1.448 | 7.320 | 8.76 | 12.16 | 5.06 |
-| first | 1.552 | 8.177 | 8.88 | 12.22 | 5.27 |
-| remaining | 1.619 | 8.515 | 8.88 | 12.12 | 5.26 |
-| countdown | 2.315 | 12.983 | 9.14 | 12.12 | 5.61 |
-| recede | 3.076 | 19.472 | 9.01 | 12.15 | 6.33 |
-| bridge | 1.323 | 6.599 | 8.85 | 12.21 | 4.99 |
-| iteration | 1.500 | 7.407 | 8.80 | 12.15 | 4.94 |
-| flags | 0.454 | 1.553 | 8.38 | 12.20 | 3.42 |
-| halves | 0.746 | 3.034 | 8.90 | 12.25 | 4.07 |
-| unsigned | 1.192 | 5.678 | 8.82 | 12.27 | 4.76 |
-| execution | 1.271 | 6.484 | 8.87 | 12.15 | 5.10 |
-| foundations | 0.581 | 2.233 | 8.70 | 12.23 | 3.84 |
-| paths | 0.487 | 1.777 | 8.45 | 12.11 | 3.65 |
-| sorting | 2.314 | 13.000 | 9.07 | 12.11 | 5.62 |
-| ties | 2.512 | 13.223 | 9.20 | 12.22 | 5.26 |
-| search | 3.255 | 18.829 | 9.02 | 12.17 | 5.79 |
-| access | 3.824 | 23.274 | 9.22 | 14.16 | 6.09 |
-| probes | 4.101 | 23.832 | 9.14 | 14.14 | 5.81 |
-| index | 5.231 | 32.470 | 9.16 | 14.23 | 6.21 |
-| examples | 5.424 | 31.920 | 9.16 | 14.22 | 5.89 |
-| counter_sorts | 2.648 | 15.134 | 9.00 | 12.20 | 5.71 |
-| counter_search | 4.625 | 25.831 | 9.14 | 14.14 | 5.59 |
-| counter_index | 5.300 | 31.858 | 9.57 | 14.33 | 6.01 |
+| midpoint | 1.540 | 7.664 | 8.78 | 12.22 | 4.98 |
+| midpoint_u32 | 1.557 | 7.925 | 8.80 | 12.14 | 5.09 |
+| first | 1.694 | 8.604 | 8.74 | 12.15 | 5.08 |
+| remaining | 1.853 | 8.939 | 8.80 | 12.14 | 4.82 |
+| countdown | 2.690 | 14.374 | 9.04 | 12.14 | 5.34 |
+| recede | 3.856 | 20.564 | 8.98 | 12.12 | 5.33 |
+| bridge | 1.614 | 7.308 | 8.80 | 12.15 | 4.53 |
+| iteration | 1.633 | 8.056 | 8.80 | 12.13 | 4.93 |
+| flags | 0.581 | 1.887 | 8.38 | 12.20 | 3.25 |
+| halves | 0.822 | 3.370 | 8.83 | 12.15 | 4.10 |
+| unsigned | 1.281 | 5.673 | 8.73 | 12.21 | 4.43 |
+| execution | 1.437 | 6.908 | 8.86 | 12.12 | 4.81 |
+| foundations | 0.688 | 2.793 | 8.69 | 12.15 | 4.06 |
+| paths | 0.684 | 2.179 | 8.59 | 12.20 | 3.19 |
+| sorting | 2.615 | 15.639 | 9.25 | 12.17 | 5.98 |
+| ties | 2.838 | 13.768 | 9.04 | 12.14 | 4.85 |
+| search | 3.581 | 22.959 | 8.99 | 12.23 | 6.41 |
+| access | 4.634 | 26.847 | 9.24 | 14.15 | 5.79 |
+| probes | 4.695 | 32.770 | 9.23 | 14.20 | 6.98 |
+| index | 5.970 | 33.052 | 9.16 | 14.15 | 5.54 |
+| examples | 5.890 | 40.441 | 9.38 | 14.21 | 6.87 |
+| counter_sorts | 3.324 | 15.300 | 8.77 | 12.15 | 4.60 |
+| counter_search | 4.913 | 26.960 | 9.23 | 14.16 | 5.49 |
+| counter_index | 5.983 | 36.302 | 9.18 | 14.25 | 6.07 |
 
 | OGS/OGP | Blood ms | Lean ms | Blood MiB | Lean MiB | Ratio |
 |---|---:|---:|---:|---:|---:|
-| unsigned | 1.190 | 6.005 | 9.29 | 12.13 | 5.05 |
-| mergesort | 2.050 | 10.000 | 9.44 | 14.26 | 4.88 |
-| index | 5.360 | 34.161 | 9.94 | 16.16 | 6.37 |
-| examples | 5.620 | 34.376 | 9.94 | 16.24 | 6.12 |
-| combined | 6.569 | 37.900 | 9.59 | 16.19 | 5.77 |
-| compute | 4.518 | 35.405 | 9.54 | 16.15 | 7.84 |
-| transfer | 2.358 | 14.256 | 9.59 | 14.16 | 6.05 |
-| views | 5.454 | 36.888 | 10.00 | 16.30 | 6.76 |
-| double | 2.277 | 14.174 | 9.63 | 14.23 | 6.23 |
-| repeated | 2.652 | 17.670 | 9.43 | 14.24 | 6.66 |
-| equiv | 2.626 | 17.409 | 9.57 | 14.19 | 6.63 |
-| bisect | 3.117 | 18.820 | 9.64 | 14.29 | 6.04 |
-| split | 2.948 | 19.279 | 9.51 | 14.25 | 6.54 |
-| bisect-split | 3.287 | 21.924 | 9.66 | 14.17 | 6.67 |
-| lower | 7.861 | 54.192 | 10.19 | 18.17 | 6.89 |
-| lower_alt | 7.797 | 53.462 | 10.29 | 18.24 | 6.86 |
-| lower_swap | 8.080 | 56.330 | 10.24 | 20.22 | 6.97 |
-| upper | 7.721 | 54.115 | 10.35 | 18.30 | 7.01 |
-| upper_alt | 7.634 | 53.669 | 10.13 | 18.23 | 7.03 |
-| upper_swap | 8.222 | 55.674 | 10.13 | 20.18 | 6.77 |
-| first_diff | 6.410 | 44.222 | 10.12 | 16.18 | 6.90 |
+| unsigned | 1.456 | 6.982 | 9.12 | 12.23 | 4.79 |
+| mergesort | 2.308 | 10.583 | 9.43 | 14.08 | 4.59 |
+| index | 5.982 | 39.946 | 9.93 | 16.21 | 6.68 |
+| examples | 6.066 | 38.425 | 10.02 | 16.14 | 6.33 |
+| combined | 6.361 | 50.287 | 10.00 | 16.20 | 7.91 |
+| compute | 5.454 | 38.836 | 9.49 | 16.23 | 7.12 |
+| transfer | 2.636 | 15.032 | 9.49 | 14.10 | 5.70 |
+| views | 6.223 | 42.969 | 9.91 | 16.21 | 6.91 |
+| primes | 3.854 | 20.721 | 9.48 | 14.14 | 5.38 |
+| double | 2.968 | 21.755 | 9.31 | 14.14 | 7.33 |
+| repeated | 3.226 | 18.539 | 9.60 | 14.23 | 5.75 |
+| equiv | 3.380 | 18.980 | 9.50 | 14.23 | 5.62 |
+| bisect | 3.149 | 25.410 | 9.67 | 14.13 | 8.07 |
+| split | 3.528 | 22.545 | 9.78 | 14.15 | 6.39 |
+| bisect-split | 4.593 | 23.823 | 9.69 | 14.14 | 5.19 |
+| trial | 6.101 | 41.573 | 9.79 | 16.17 | 6.81 |
+| sieve | 6.637 | 45.766 | 9.93 | 16.14 | 6.90 |
+| lower | 8.274 | 54.153 | 10.18 | 18.11 | 6.55 |
+| lower_alt | 8.096 | 54.992 | 10.10 | 18.23 | 6.79 |
+| lower_swap | 8.341 | 59.447 | 10.29 | 20.10 | 7.13 |
+| upper | 8.443 | 63.158 | 10.30 | 18.14 | 7.48 |
+| upper_alt | 8.465 | 63.835 | 10.31 | 18.21 | 7.54 |
+| upper_swap | 8.688 | 64.383 | 10.29 | 20.21 | 7.41 |
+| first_diff | 6.912 | 45.722 | 10.01 | 16.17 | 6.61 |
 
 ### Linked source replay
 
 The same measurement method with the [archive commands](OFFLINE.md)
-and `--json` gave 161 timed Blood processes. Every report matched the
+and `--json` gave 182 timed Blood processes. Every report matched the
 packaged JSON byte for byte. `equiv --replay` links both implementations.
-The last four rows replay counterexamples and require `REFUTED` (exit 1).
+The last five rows replay counterexamples and require `REFUTED` (exit 1).
 All other rows require `PROVED` (exit 0). No proof cache was supplied.
 
 | Report | Median ms | Range ms | Peak RSS MiB |
 |---|---:|---:|---:|
-| midpoint | 466.664 | 448.375–508.851 | 376.71 |
-| midpoint_u32 | 477.556 | 446.052–514.543 | 373.03 |
-| first | 463.963 | 439.416–482.659 | 378.18 |
-| remaining | 477.159 | 432.825–501.575 | 372.43 |
-| countdown | 459.483 | 440.432–482.688 | 375.80 |
-| recede | 472.362 | 441.350–505.832 | 374.15 |
-| double | 462.376 | 441.741–480.428 | 375.36 |
-| repeated | 480.544 | 441.526–535.516 | 376.60 |
-| equiv | 751.985 | 710.477–766.759 | 420.26 |
-| bisect | 462.133 | 439.915–495.130 | 377.02 |
-| split | 477.705 | 441.056–522.994 | 375.64 |
-| bisect-split | 750.479 | 711.682–820.724 | 425.68 |
-| lower | 476.774 | 449.818–513.749 | 375.01 |
-| lower_alt | 476.562 | 457.163–515.444 | 375.17 |
-| lower_swap | 795.099 | 740.446–851.468 | 418.39 |
-| upper | 491.539 | 450.586–516.711 | 377.75 |
-| upper_alt | 498.649 | 454.726–515.702 | 378.30 |
-| upper_swap | 817.735 | 757.086–896.597 | 421.82 |
-| first_diff | 474.095 | 449.884–490.179 | 377.71 |
-| tie | 498.400 | 455.477–513.883 | 378.26 |
-| bounds | 478.437 | 444.780–495.033 | 376.99 |
-| adjacent | 475.050 | 451.925–509.164 | 375.16 |
-| first_diff_bug | 481.664 | 449.040–512.189 | 375.46 |
+| midpoint | 443.121 | 428.490–573.353 | 375.95 |
+| midpoint_u32 | 444.409 | 430.064–596.420 | 377.77 |
+| first | 454.151 | 438.785–579.532 | 375.89 |
+| remaining | 433.837 | 423.296–571.273 | 376.11 |
+| countdown | 447.895 | 432.307–575.604 | 377.20 |
+| recede | 441.567 | 427.243–576.423 | 375.83 |
+| double | 457.631 | 432.628–576.914 | 376.46 |
+| repeated | 436.447 | 432.034–569.231 | 373.05 |
+| equiv | 740.285 | 700.807–949.784 | 419.12 |
+| bisect | 456.240 | 436.966–598.296 | 375.73 |
+| split | 451.076 | 434.859–540.097 | 374.74 |
+| bisect-split | 745.807 | 711.826–926.698 | 407.23 |
+| trial | 452.226 | 432.400–593.184 | 375.68 |
+| sieve | 469.938 | 458.710–630.106 | 465.53 |
+| lower | 463.955 | 449.768–612.974 | 377.30 |
+| lower_alt | 464.598 | 445.518–603.095 | 376.40 |
+| lower_swap | 758.497 | 720.833–943.219 | 410.31 |
+| upper | 452.637 | 441.887–607.865 | 378.48 |
+| upper_alt | 454.443 | 446.399–583.887 | 376.84 |
+| upper_swap | 729.098 | 716.898–962.326 | 423.39 |
+| first_diff | 461.001 | 448.787–579.179 | 376.22 |
+| stride | 460.921 | 449.556–586.499 | 467.41 |
+| tie | 450.281 | 440.525–588.018 | 376.61 |
+| bounds | 451.931 | 447.398–603.285 | 376.14 |
+| adjacent | 472.645 | 440.020–620.939 | 375.88 |
+| first_diff_bug | 463.135 | 444.787–611.183 | 375.65 |
 
 ### Blood regression samples
 
@@ -187,14 +198,14 @@ checks and goal comparisons are outside the timer.
 
 | Module | Input | Median ms | Range ms | Peak RSS MiB |
 |---|---|---:|---:|---:|
-| [midpoint](goals/midpoint.txt) | OCS | 1.453 | 1.341–1.795 | 10.27 |
-| midpoint | source | 442.066 | 422.544–456.563 | 374.63 |
-| [midpoint_u32](goals/midpoint_u32.txt) | OCS | 1.428 | 1.371–1.788 | 10.16 |
-| midpoint_u32 | source | 440.828 | 428.881–445.186 | 373.24 |
-| [first](goals/first.txt) | OCS | 1.571 | 1.498–1.882 | 10.39 |
-| first | source | 430.103 | 414.883–438.208 | 374.71 |
-| [index](../math/index.proof) | OCS | 5.434 | 5.012–5.838 | 10.70 |
-| index | source | 7.591 | 6.883–8.230 | 14.88 |
+| [midpoint](goals/midpoint.txt) | OCS | 1.474 | 1.331–1.569 | 10.84 |
+| midpoint | source | 439.932 | 434.894–453.781 | 377.21 |
+| [midpoint_u32](goals/midpoint_u32.txt) | OCS | 1.461 | 1.357–1.752 | 10.64 |
+| midpoint_u32 | source | 435.446 | 432.378–445.258 | 374.41 |
+| [first](goals/first.txt) | OCS | 1.682 | 1.583–2.038 | 10.72 |
+| first | source | 443.713 | 437.318–446.177 | 375.35 |
+| [index](../math/index.proof) | OCS | 5.775 | 5.310–6.509 | 11.52 |
+| index | source | 7.980 | 7.143–8.970 | 15.36 |
 
 For `index`, source replay reconstructs the mathematical definitions and
 statements from `.proof` files, skipping theorem bodies. The other three
@@ -209,7 +220,7 @@ env -i PATH=/nonexistent "$bin" replay examples example.midpoint_u32 "$p.ocp" --
 
 ## Mathematical proof phases
 
-The [phase runner](../integration/bench.blood) records **49 samples**.
+The [phase runner](../integration/bench.blood) records **56 samples**.
 `proof bench` reads the sources first. The timer for elaboration includes
 parsing and construction of the term tables. Check starts an empty kernel.
 Encode constructs the evidence and its integrity fields. Replay decodes
@@ -218,13 +229,14 @@ empty kernel. These intervals exclude process startup and file I/O.
 
 | Module | Elaborate ms | Check ms | Encode ms | Replay ms | Heap MiB | Peak RSS MiB |
 |---|---:|---:|---:|---:|---:|---:|
-| foundations | 0.318 | 0.123 | 0.018 | 0.117 | 0.89 | 12.64 |
-| paths | 0.157 | 0.041 | 0.013 | 0.037 | 0.37 | 11.14 |
-| sorting | 3.071 | 1.563 | 0.138 | 1.653 | 10.49 | 14.61 |
-| search | 4.260 | 2.309 | 0.175 | 2.448 | 12.90 | 14.97 |
-| access | 5.107 | 2.856 | 0.201 | 3.066 | 17.07 | 15.26 |
-| index | 7.025 | 3.912 | 0.268 | 4.221 | 22.02 | 15.88 |
-| counter_index | 7.058 | 4.233 | 0.280 | 4.512 | 22.34 | 16.04 |
+| foundations | 0.311 | 0.121 | 0.017 | 0.115 | 0.89 | 13.30 |
+| paths | 0.144 | 0.039 | 0.010 | 0.037 | 0.37 | 12.02 |
+| sorting | 3.118 | 1.578 | 0.140 | 1.738 | 10.49 | 15.12 |
+| search | 4.255 | 2.383 | 0.180 | 2.547 | 12.90 | 15.77 |
+| access | 5.133 | 2.949 | 0.205 | 3.153 | 17.07 | 15.57 |
+| index | 7.167 | 4.138 | 0.302 | 4.399 | 22.02 | 16.51 |
+| counter_index | 7.241 | 4.299 | 0.282 | 4.551 | 22.34 | 16.63 |
+| primes | 3.866 | 1.995 | 0.166 | 2.254 | 13.00 | 15.49 |
 
 Heap counts bytes allocated on the measuring thread during all four
 phases, even if subsequently freed. RSS is the process high-water mark
@@ -326,7 +338,7 @@ other 18 are [pinned mathematical modules](../integration/proofs.sha256).
 Nodes count the statement, transparent definition and proof tables.
 Peak counts live Blood checker nodes including scratch terms. The checker
 discards opaque bodies after checking each declaration. The byte counts
-include framing. Fuel measures deterministic work; the [Lean checker](../lean/Tests.lean#L133-L155)
+include framing. Fuel measures deterministic work; the [Lean checker](../lean/Tests.lean#L135-L157)
 has its own traversal and accounting.
 
 | Module | Declarations | Proofs | Nodes | Blood fuel | Peak nodes | OCS B | OCP B | Lean fuel |
@@ -359,8 +371,8 @@ has its own traversal and accounting.
 ### Graphs
 
 OGS and OGP group the same kinds of tables by module. Shared dependencies
-are checked once per graph. The first eight rows are [pinned mathematical
-graphs](../integration/graphs.sha256). The last 13 are linked proofs or
+are checked once per graph. The first nine rows are [pinned mathematical
+graphs](../integration/graphs.sha256). The last 15 are linked proofs or
 comparisons. See [graph replay](../lean/README.md#graph-replay) for conversion
 costs and checks with altered dependencies.
 
@@ -374,12 +386,15 @@ costs and checks with altered dependencies.
 | compute | 14 | 169 | 135 | 18,574 | 852,466 | 5,951 | 14,043 | 51,858 | 1,079,494 |
 | transfer | 16 | 230 | 161 | 15,524 | 299,053 | 5,265 | 16,252 | 33,479 | 320,650 |
 | views | 25 | 394 | 258 | 33,924 | 873,570 | 11,464 | 34,570 | 75,572 | 923,175 |
+| primes | 15 | 235 | 174 | 17,610 | 437,839 | 5,277 | 16,320 | 39,785 | 475,342 |
 | double | 4 | 210 | 155 | 14,785 | 301,762 | 4,686 | 13,594 | 31,561 | 333,995 |
 | repeated | 6 | 236 | 166 | 16,867 | 366,407 | 5,830 | 16,497 | 35,579 | 402,754 |
 | equiv | 8 | 239 | 169 | 17,409 | 379,502 | 5,830 | 17,338 | 36,943 | 417,621 |
 | bisect | 8 | 265 | 176 | 18,633 | 406,394 | 6,644 | 19,823 | 37,889 | 444,367 |
 | split | 8 | 267 | 176 | 18,653 | 422,157 | 6,680 | 20,097 | 37,647 | 458,461 |
 | bisect-split | 11 | 280 | 182 | 20,317 | 498,173 | 7,421 | 23,268 | 40,845 | 539,899 |
+| trial | 9 | 304 | 207 | 25,332 | 1,013,737 | 9,042 | 23,256 | 57,647 | 1,130,608 |
+| sieve | 12 | 342 | 231 | 30,161 | 1,089,941 | 10,803 | 28,668 | 68,492 | 1,223,090 |
 | lower | 10 | 440 | 284 | 42,451 | 1,340,937 | 15,461 | 46,735 | 89,856 | 1,431,431 |
 | lower_alt | 10 | 440 | 284 | 42,275 | 1,334,933 | 15,461 | 46,400 | 89,574 | 1,425,064 |
 | lower_swap | 13 | 447 | 290 | 44,159 | 1,387,621 | 16,167 | 51,446 | 91,742 | 1,480,384 |
@@ -415,6 +430,54 @@ build/bin/blood-oath proof replay --dag "$p.ogs" "$p.ogp" --costs --json |
        {module: $m, index, name, conversion: .work.conversion_fuel}] | max_by(.conversion)'
 ```
 
+### Prime counting
+
+The [mathematical proof](../math/primes.proof) contributes 33 declarations,
+3,848 nodes and 176,523 checking ticks to each positive proof. The two
+implementations share the square and counting lemmas. They use different
+domains and different loop proofs. These costs include all dependencies:
+
+| Proof | Blood fuel | Of which conversion | Largest conversion in a single declaration | Ticks |
+|---|---:|---:|---|---:|
+| `primes` | 437,839 | 383,781 | `find_witness` | 47,992 |
+| `trial` | 1,013,737 | 894,417 | `live` | 147,845 |
+| `sieve` | 1,089,941 | 945,635 | `entry` | 111,051 |
+
+Each [trial](../examples/primes/trial.proof) and [sieve](../examples/primes/sieve.proof)
+attachment is six lines. Most of the argument lives in imported files.
+The table splits the checking work by graph module, starting after
+`machine`, the frozen specification and `loops` (modules 0–2). Lines
+include imports, comments and blanks. Each proof uses the shared row once.
+
+| Proof sources | Module indices | Lines | Nodes | Blood fuel | Of which conversion |
+|---|---|---:|---:|---:|---:|
+| Both: `primes`, `bounds`, `counting` | 3–5 | 331 | 7,506 | 352,621 | 281,993 |
+| Trial: `divisors`, `candidates` | 6–7 | 140 | 2,294 | 124,755 | 114,081 |
+| Trial: `entry` and `live` | 8 | 6 | 491 | 253,561 | 250,577 |
+| Sieve: `marks`, `scan`, `crossing`, `row`, `outer` | 6–10 | 314 | 6,353 | 272,491 | 241,669 |
+| Sieve: `entry` and `live` | 11 | 6 | 1,265 | 182,053 | 174,223 |
+
+For example, checking the two trial attachments costs more fuel than
+checking both trial-specific loop modules together. To inspect each
+declaration, including the conversion work on the reconstructed goals:
+
+```sh
+for name in trial sieve; do
+  p=build/bin/proofs/$name
+  build/bin/blood-oath proof replay --dag "$p.ogs" "$p.ogp" --costs --json |
+    jq '.costs.checking.modules[3:][] | .index as $i | .declarations[] |
+        [$i, .name, .work.nodes, .work.fuel, .work.conversion_fuel]'
+done
+```
+
+The [wrong stride](PRIMES.md#the-wrong-stride) gives a 42,444-byte
+`OCV2` record and 2,635-byte BIR envelope. Its three-module graph
+(206 declarations, 13,969 nodes) uses 397,929 Blood ticks, including
+365,083 in conversion, and peaks at 24,626 arena nodes.
+[Compiled Lean](../lean/Checks/PrimeTests.lean) checks that graph at
+417,306 ticks, refuses it at 417,305 and separately reproduces the
+return of 4 at input 6.
+
 ### Slice counterexamples
 
 Each [OCV3 record](../kernel/RULES.md#structured-counterexamples)
@@ -434,21 +497,23 @@ tests check the exact Lean fuel and one tick less.
 
 The [default Lean run](../lean/README.md#certification-coverage) limits
 its small checker examples to 4,608 ticks total (nine equations at 512).
-Eight BIR observations have separate caps of 512 steps and 8,192 BIR
-bytes in total. `Refusal` used 746,432 KiB of peak RSS. The [driver](../lean/Verify.lean)
+Fourteen BIR observations allow 504 steps over 7,720 bytes, within
+the separate caps of 512 steps and 8,192 bytes. `Refusal` used
+848,524 KiB of peak RSS. The [driver](../lean/Verify.lean)
 starts each replay unit in a fresh process with `-M 4096` and requires
 measured peak RSS below **3,670,016 KiB**.
 
 `--full-artifacts` adds 18 [kernel replay units](../lean/README.md#real-proofs-by-lean-kernel-reduction).
-The **0.4.0** run with this option took 1,664.65 seconds. All 19 metered
-units passed. `CallContract` had the highest peak RSS at
-3,507,580 KiB. Of the four immutable library units, `ViewPrefix` used the
-most memory (3,347,732 KiB). `ViewReplay` checked the three segments
-through declaration 394, leaving 1,076,825 of 2,000,000 ticks. The
-`nanoda` export grew from 201 roots and 7,226 declarations to 280 roots
-and 8,436 declarations.
+The clean `lean --run Verify.lean --external --full-artifacts` run with
+proofs and the Blood executable took 1,740.40 seconds. All 19 metered
+units passed. `CallContract` had the highest peak RSS at 3,517,412 KiB,
+152,604 KiB below the limit. Of the four immutable library units,
+`ViewPrefix` used the most memory (3,361,212 KiB). `ViewReplay` checked
+the three segments through declaration 394, leaving 1,076,825 of
+2,000,000 ticks. The `nanoda` export grew from 232 roots and 7,596
+declarations to 311 roots and 8,806 declarations.
 
-The distributed slice programs receive compiled Lean validation. In a
+The distributed prime and slice programs receive compiled Lean validation. In a
 separate 0.4.0 experiment, kernel reduction of `lower_swap` reached Lean's
 memory limit at declaration 434, in the caller proof shared with `lower`.
 This experiment is outside the optional suite.
@@ -459,11 +524,14 @@ This experiment is outside the optional suite.
   and 2,000,000 checking ticks per module. The [graph limits](../kernel/RULES.md#checked-imports)
   also apply to the aggregate. `combined` exceeds the standalone node
   limit but fits as 27 modules. Each retains the individual allowance.
-- The [phase gates](../integration/bench.blood#L19-L46) require at most
+- The [phase gates](../integration/bench.blood#L19-L49) require at most
   940,000 Blood checking ticks and 16,000 peak nodes for `counter_index`,
   plus 800,000 ticks and 16,650 peak nodes for elaboration. The measured
   elaboration used 758,823 ticks and 15,847 peak nodes. The independent
-  Lean gate is 976,000 ticks.
+  Lean gate is 976,000 ticks. For the flattened `primes` module, the
+  gates allow 18,500 nodes, 306,000 elaboration ticks and 460,000
+  checking ticks. The [linked tests](../integration/prime_tests.blood)
+  also pin the exact cost and peak for each of the three prime graphs.
 - The [whole-process gates](../integration/replay.blood#L12-L23) require
   at most 8,400 nodes, 159,000 ticks, 3,100 peak nodes, 8,800 statement
   bytes and 16,200 proof bytes for either midpoint. `first` and `index`
@@ -477,14 +545,14 @@ This experiment is outside the optional suite.
 
 ## Release build
 
-The archive `blood-oath-0.4.1-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz`
-contains 310 files and 21 directories. The build used GNU tar 1.35 and
-gzip 1.14 with [normalized metadata](../integration/build.blood#L350-L359).
+The archive `blood-oath-0.4.2-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz`
+contains 345 files and 22 directories. The build used GNU tar 1.35 and
+gzip 1.14 with [normalized metadata](../integration/build.blood#L376-L385).
 The [release checks](PROGRESS.md#reproduction) compare the extracted proofs
 with the installed pairs and verify all three manifests.
 
 The two clean checkouts produced byte-identical archives, including the
-sealed store, 23 JSON reports and all 111 files covered by the proof
+sealed store, 26 JSON reports and all 121 files covered by the proof
 manifests. `std_store` records the
 [row key](https://github.com/anomalyco/blood/blob/v0.0.23/compiler/drive/std_sysroot/model.blood#L212-L233)
 from Blood's manifest. Use the archive checksum to compare the entire
@@ -503,12 +571,12 @@ release with its own trusted checksum.
 | Blood Linux x86-64 binary archive | `22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a` |
 | Blood v0.0.23 source archive | `0c2fd699b09525d0cae2f31167295baea5dd85db3b13fd4337db675c0cb7272c` |
 | [Compiler patch](../integration/blood-0.0.23.patch) | `53ea441d690f0473badf3c5b022f26ff2e762bc2811a276eef8f319efb8840fa` |
-| [Archive README](OFFLINE.md) | `d989d62fad862eb3ab196e36b2efbf55c0b27dc0b80aa66e17544927f5d5cd34` |
-| Blood Oath archive (132,649,386 bytes) | `6d0d73b35a1f59282d9d94fcfd1312676a23d96ad28132e265e26224a4372799` |
-| `bin/blood-oath` | `a5b0a1b2f6d951d38c018d0cfac17b96bb4ef0397014c3baffee6a0643274509` |
+| [Archive README](OFFLINE.md) | `ebeb3f472804cfb1f291c5cb0ce7b6bbc5fbeff9d2e93fb2add0b0ab8d5ffac6` |
+| Blood Oath archive (132,849,877 bytes) | `eebc3b57a477f9d246bb9c3e57fcc69ad6a2d3de11be9d9f80dba1fe2b87e050` |
+| `bin/blood-oath` | `c8972bf893506a081b9a2245d6f341981ec7da7e7f1f34d135a6d702496ea521` |
 | `proofs/SHA256SUMS` | `02a3b4a6c210d0b7f0dd3d8bdf9ec5cf9e746a426454dad38a6fa33758a146e3` |
-| `proofs/GRAPHS.sha256` | `30e9cb621493297e37dfbbaaf968938edb4b07c1761a4aa541ab8805a690e190` |
-| `proofs/LINKED.sha256` | `e79169ecbb8845ada374e62a89c909e81bf7d2e5ee689062d0a3277852861674` |
+| `proofs/GRAPHS.sha256` | `f199099216aa5e06fb1e7c118d84e4a91f178067205c6df0c31bfac711436de3` |
+| `proofs/LINKED.sha256` | `4de8c17d2bfd3df1475dda15e69300f6065c69d22d569da6af25959ca9778e50` |
 
 Blood reports the following identities separately. The `compiler` field
 describes the compiler stages. Linked subjects bind the actual image and
@@ -518,6 +586,6 @@ for the cross-version checks.
 | Report field | Value |
 |---|---|
 | `compiler` | `c4b3905219f13e6add82f926ebdddf237a392945f58b61f2cd925387e24732d4` |
-| `compiler_image` | `977360ea2451e6b91cb6d275158f5c8da507a2658806ade18065e7788fe2c793` |
-| `std_store` | `2f24ffec3025026a44e54a7693f0cad1b485cfad8c49306f675e583b23b25f57` |
+| `compiler_image` | `60aba7e58f150f03216def4899c52afd894690cedbd6aa548e2f1d57b5b30d60` |
+| `std_store` | `0be60d3939be1539ee2172e5db8d8c71323f992c68766fd5f00005460a84f873` |
 | `store_vintage` | `ce5d0f3078a2b946379ae77c2bfd384cce7d0a61c42c5e5d435c86c9df102768` |

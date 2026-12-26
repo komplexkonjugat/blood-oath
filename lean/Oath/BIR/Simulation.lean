@@ -7,10 +7,10 @@ namespace Oath.BIR
 structure Agrees (x : Nat → Nat) (w : Values) (s : Frame Cell) (f : Frame Value) : Prop where
   block : f.block = s.block
   pc : f.pc = s.pc
-  read : ∀ {i c}, s.get i = some c → f.get i = some (.word (c.atState x w))
+  read : ∀ {i c}, s.get i = some c → f.get i = some (c.atState x w)
 
 theorem Agrees.write (h : Agrees x w s f) (d : Loc) (v : Cell) (kill : Option Loc) :
-    Agrees x w (s.write d v kill) (f.write d (.word (v.atState x w)) kill) := by
+    Agrees x w (s.write d v kill) (f.write d (v.atState x w) kill) := by
   refine ⟨h.block,congrArg Nat.succ h.pc,?_⟩
   intro i c e
   simp only [Frame.write] at e ⊢
@@ -36,7 +36,7 @@ theorem agrees_start (p : Program) (x : Nat → Nat) :
     · cases e; rw [ite_eq_left ‹_›]; rfl
     · contradiction
 
-theorem lit_sound (h : constant t n = some v) : v.atState x w = n := by
+theorem lit_sound (h : constant t n = some v) : v.atState x w = .word n := by
   unfold constant at h
   split at h
   · split at h <;> cases h <;> rfl
@@ -61,8 +61,8 @@ theorem Tree.check_eval (c : Option Test) (t : Tree) :
 -- A false guard cannot silently continue. The machine selects the actual
 -- trap or gap; the Run encoding needs only the fact that both flags fail.
 theorem calculate_sound (h : calculate t a b op = some (v,c))
-    (x : Nat → Nat) (w : Values) (inf : Bool) (site : Origin) (k : Nat → Move) :
-    let m := arithmetic t op inf site (a.atState x w) (b.atState x w) k
+    (x : Nat → Nat) (w : Values) (inf : Bool) (site : Origin) (k : Value → Move) :
+    let m := arithmetic t op inf site (a.atState x w) (b.atState x w) (fun n => k (.word n))
     if (c.map (Test.atState x w)).getD true then m = k (v.atState x w)
     else ∃ o, m = .stop o ∧ o ≠ .stuck ∧ o.observe = .fault := by
   cases op with
@@ -106,27 +106,33 @@ theorem calculate_sound (h : calculate t a b op = some (v,c))
       · rename_i e; cases h; rw [e.2]; rfl
       · cases h; rfl
   | rem =>
-    cases b <;> try contradiction
-    rename_i d
-    cases d with
-    | zero => contradiction
-    | succ d => cases h; rfl
+    rw [calculate] at h
+    split at h
+    · contradiction
+    cases h
+    simp only [Option.map_some,Option.getD_some,Test.atState,arithmetic,Cell.atState,Expr.atState]
+    split
+    · rename_i nz; simp only [ite_eq_right (Nat.ne_of_gt (of_decide_eq_true nz))]
+    · rename_i zero; rw [ite_eq_left (Nat.eq_zero_of_not_pos (mt decide_eq_true zero))]
+      cases inf
+      · exact ⟨.trap .divisionByZero site,rfl,by nofun,rfl⟩
+      · exact ⟨.proofGap site,rfl,by nofun,rfl⟩
 
 def Simulates (δ : State → Move) (s : Frame Value) (r : Result) :=
   ∃ o, Finishes δ (.top s) o ∧ o ≠ .stuck ∧ o.observe = r
 
-private theorem Simulates.prepend (h : Simulates δ t r) (e : δ (.top s) = .more (.top t)) :
+theorem Simulates.prepend (h : Simulates δ t r) (e : δ (.top s) = .more (.top t)) :
     Simulates δ s r := by
   obtain ⟨o,fin,ok,eq⟩ := h
   exact ⟨o,.more e fin,ok,eq⟩
 
 theorem collected (h : collect s fields = some xs) (a : Agrees x w s f)
     (found : fields.lookup i = some b) :
-    f.get (.slot i) = some (.word ((Plan.variable i b).atState x (transfer x w xs))) := by
+    f.get (.slot i) = some ((Plan.variable i b).atState x (transfer x w xs)) := by
   induction fields generalizing xs with
   | nil => contradiction
   | cons field fs ih =>
-    obtain ⟨j,bit⟩ := field
+    obtain ⟨j,kind⟩ := field
     rw [collect] at h
     obtain ⟨c,r,h⟩ := Option.bind_eq_some_iff.mp h
     obtain ⟨⟨⟩,ty,h⟩ := Option.bind_eq_some_iff.mp h
@@ -136,18 +142,19 @@ theorem collected (h : collect s fields = some xs) (a : Agrees x w s f)
     · subst j
       rw [List.lookup_cons_self] at found
       cases found
-      have t : c.isBit = b := by
+      have t : c.field = b := by
         unfold guard at ty
         split at ty <;> first | assumption | contradiction
       subst b
       rw [a.read r]
-      cases c <;> simp [Plan.variable,Cell.isBit,Cell.atState,Expr.atState,Test.atState,transfer,Cell.value]
+      cases c <;> simp [Plan.variable,Cell.field,Cell.atState,Expr.atState,ByteExpr.atState,
+        Test.atState,transfer,Cell.value]
     · have neq : (i == j) = false := by simp [Ne.symm eq]
       have r := ih rest (by simpa only [List.lookup_cons,neq] using found)
       rw [r]
-      cases b <;> simp [Plan.variable,Cell.atState,Test.atState,Expr.atState,transfer,eq]
+      cases b <;> simp [Plan.variable,Cell.atState,Test.atState,Expr.atState,ByteExpr.atState,transfer,eq]
 
-private theorem finish_sound (h : Cut.finish edge s = some t) (a : Agrees x w s f) :
+theorem Cut.finish_sound (h : Cut.finish edge s = some t) (a : Agrees x w s f) :
     ∃ xs, t = .resume xs ∧
       Agrees x (transfer x w xs) edge.plan.abstractFrame (f.goto edge.plan.header) := by
   unfold Cut.finish at h
@@ -190,7 +197,7 @@ theorem explore_sound (h : explore p mode cut fuel s = some tree)
     have atPC : f.fetch p = some ins := by
       simpa only [Frame.fetch,a.pc,a.block] using fetch
     cases ins with
-    | tuple | project | call | access => contradiction
+    | tuple | project | call | access | memory => contradiction
     | const d t n =>
       obtain ⟨v,e,r⟩ := Option.bind_eq_some_iff.mp rest
       apply (ih r (a.write _ v none) ok).prepend
@@ -213,14 +220,14 @@ theorem explore_sound (h : explore p mode cut fuel s = some tree)
         by_cases eq : j = edge.plan.header
         · subst j
           simp only [ite_true] at rest
-          obtain ⟨xs,rfl,ready⟩ := finish_sound rest a
+          obtain ⟨xs,rfl,ready⟩ := Cut.finish_sound rest a
           exact resume edge rfl _ _ ready (ok rfl)
         · simp only [ite_eq_right eq] at rest
           exact ih rest (a.goto j) ok
     | ret r =>
       obtain ⟨v,e,q⟩ := Option.bind_eq_some_iff.mp rest
       cases v with
-      | bit => contradiction
+      | bit | bytes => contradiction
       | num v =>
         cases q
         exact ⟨.normal (v.atState x w),
@@ -232,7 +239,7 @@ theorem explore_sound (h : explore p mode cut fuel s = some tree)
     | branch i y n =>
       obtain ⟨v,e,r⟩ := Option.bind_eq_some_iff.mp rest
       cases v with
-      | num => contradiction
+      | num | bytes => contradiction
       | bit c =>
         obtain ⟨yes,ey,r⟩ := Option.bind_eq_some_iff.mp r
         obtain ⟨no,en,q⟩ := Option.bind_eq_some_iff.mp r
@@ -252,19 +259,19 @@ theorem explore_sound (h : explore p mode cut fuel s = some tree)
     | binary d t op inf i j site =>
       obtain ⟨va,ea,r⟩ := Option.bind_eq_some_iff.mp rest
       cases va with
-      | bit => contradiction
+      | bit | bytes => contradiction
       | num u =>
         obtain ⟨vb,eb,r⟩ := Option.bind_eq_some_iff.mp r
         cases vb with
-        | bit => contradiction
+        | bit | bytes => contradiction
         | num b =>
           obtain ⟨⟨⟩,_,r⟩ := Option.bind_eq_some_iff.mp r
           obtain ⟨⟨v,c⟩,found,r⟩ := Option.bind_eq_some_iff.mp r
           obtain ⟨body,ebody,q⟩ := Option.bind_eq_some_iff.mp r
           cases q
-          let next := fun n => Move.more (.top (f.write (.reg d) (.word n)))
+          let next := fun v => Move.more (.top (f.write (.reg d) v))
           have e : step p mode 0 (.top f) =
-              arithmetic t op inf site (u.atState x w) (b.atState x w) next := by
+              arithmetic t op inf site (u.atState x w) (b.atState x w) (fun n => next (.word n)) := by
             simp only [step,Stack.top,Stack.write,atPC,a.read ea,a.read eb,Cell.atState,next]
           have z := calculate_sound found x w inf site next
           rw [Tree.check_run] at ok ⊢

@@ -16,13 +16,9 @@ private theorem num (h : numeric s i = some a) : s.get (.reg i) = some (.num a) 
   cases v <;> cases r
   exact e
 
-private theorem lift_expr (e : Expr) :
-    (Calls.liftExpr e).atState (Calls.extend a b x) w = e.atState x w := by
-  induction e <;> simp only [Calls.liftExpr,Expr.atState, *] <;> rfl
-
 private theorem lift_test (c : Test) :
     (Calls.liftTest c).atState (Calls.extend a b x) w = c.atState x w := by
-  induction c <;> simp only [Calls.liftTest,Test.atState,lift_expr, *]
+  induction c <;> simp only [Calls.liftTest,Test.atState,Calls.lift_expr, *]
 
 private theorem bound (a : Agrees x w s f) (n d : Nat) :
     Agrees (Calls.extend n 0 x) w (bindFrame s d) (f.write (.reg d) (.word n)) := by
@@ -31,7 +27,7 @@ private theorem bound (a : Agrees x w s f) (n d : Nat) :
     intro i c e
     obtain ⟨v,p,rfl⟩ := Option.map_eq_some_iff.mp e
     rw [a.read p]
-    cases v <;> simp only [liftCell,Cell.atState,lift_expr,lift_test]
+    cases v <;> simp only [liftCell,Cell.atState,Calls.lift_expr,Calls.lift_bytes,lift_test]
   exact prev.write _ (.num (.input 0)) none
 
 private theorem finish_sound (h : finish edge s offset = some t) (a : Agrees x w s f)
@@ -130,7 +126,7 @@ theorem walk_sound (h : walk p.main target cut fuel offset s = some path)
       change x (i+offset) = original i
       exact outer i
     cases ins with
-    | tuple | project | call => contradiction
+    | tuple | project | call | memory => contradiction
     | access op =>
       obtain ⟨⟨d,e⟩,effect,h⟩ := Option.bind_eq_some_iff.mp rest
       obtain ⟨_,next,q⟩ := Option.bind_eq_some_iff.mp h
@@ -181,7 +177,7 @@ theorem walk_sound (h : walk p.main target cut fuel offset s = some path)
     | branch i y z =>
       obtain ⟨v,e,r⟩ := Option.bind_eq_some_iff.mp rest
       cases v with
-      | num => contradiction
+      | num | bytes => contradiction
       | bit c =>
         obtain ⟨_,ey,r⟩ := Option.bind_eq_some_iff.mp r
         obtain ⟨_,en,q⟩ := Option.bind_eq_some_iff.mp r
@@ -204,7 +200,7 @@ theorem walk_sound (h : walk p.main target cut fuel offset s = some path)
       cases q
       rw [check_run] at ok
       split at ok <;> try contradiction
-      let out := fun n => Move.more (.top (f.write (.reg d) (.word n)))
+      let out := fun v => Move.more (.top (f.write (.reg d) v))
       have z := calculate_sound found x w inf site out
       dsimp only at z
       rw [ite_eq_left ‹_›] at z

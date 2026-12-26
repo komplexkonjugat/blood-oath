@@ -32,6 +32,9 @@ reconstructs the obligations and checks the terms from the fixed signature.
 | Frozen scalar | Nonnegative `i64`, one addition or one `while` with two live scalar cells | Attached: [`double`](../examples/frozen/double.proof), [`repeated`](../examples/frozen/repeated.proof); [compare them](FROZEN.md#check-a-substitution) |
 | Frozen scalar | Two sibling recursive calls, first result live across the second, scalar return | Attached: [`bisect`](../examples/frozen/bisect.blood), [proof](../examples/frozen/bisect.proof) |
 | Frozen scalar | One recursive helper returning `(i64, i64)`, projection, `/ 2`, `% 2`, direct scalar helper, scalar entry result | Attached: [`split`](../examples/frozen/split.blood), [proof](../examples/frozen/split.proof); [comparison with `bisect`](../oath/recursion_replay_tests.blood) |
+| Frozen scalar | Nested `while`, short-circuit test and `%` with a changing positive divisor | Attached: [trial division](../examples/primes/trial.blood), [proof](../examples/primes/trial.proof), `0..10,000,000` |
+| Frozen scalar | Local `[u8; 2]`, nested writes and a read after both loops | Attached: [`nest`](../lean/Checks/owned/nest.blood), [proof](../lean/Checks/owned/nest.proof), [cold and cached replay](../oath/owned_fault_tests.blood) |
+| Frozen scalar | Local `[u8; 1000001]`, nested marking loop, skipped rows, then a separate counting loop | Attached: [sieve](../examples/primes/sieve.blood), [proof](../examples/primes/sieve.proof), `0..1,000,000` |
 | Slices | `[u32; 2]`, `[u32]`, `u64` index and `u32` fallback; guarded reads and truncation | Attached: [`pick`](../lean/Checks/views/mixed.blood), [proof](../lean/Checks/views/mixed.proof) |
 | Slices | Two slices, one loop, separate read guards and an early return | Attached: [`first_diff`](../examples/first_diff.blood), [proof](../examples/slices/first_diff_short.proof) |
 | Slices | One slice, one key, one loop with two counters and a conditional increment | Attached: [`count_lt`](../examples/slices/count_lt.blood), [proof](../examples/slices/count_lt_short.proof) |
@@ -42,6 +45,14 @@ examples compare a loop to a straight-line function and two different
 recursive strategies. The slice examples compare the same caller with
 different verified midpoint helpers. They require a separate equality
 proof even on unsorted inputs, where the insertion position is unspecified.
+The [prime counters](PRIMES.md) have different domains and therefore
+different Claims. Their two certificates establish no `equiv` result.
+
+[Owned byte arrays](BRIDGE.md#owned-byte-arrays) stay inside one `Report`
+frame. Initialize with `[value; N]` (`value: u8`, `N ≤ 1,048,576`), index
+with a `u64` and return a scalar. Every load and store needs an in-range
+index, including accesses the compiler marked `Proved`. The separate
+`Library` profile still permits one loop and read-only views.
 
 ## Boundaries and negative controls
 
@@ -49,7 +60,11 @@ proof even on unsorted inputs, where the insertion position is unspecified.
 |---|---|---|
 | Byte midpoint adds before dividing | `REFUTED` at `(2,254)` by checked overflow | [`naive`](../examples/midpoint.blood), [replay](../integration/cli_tests.blood) |
 | Signed literal below zero, signed wrapping arithmetic or unsafe signed conversion | Translation refused | [Signed profile](../oath/signed_tests.blood) |
-| Two sequential or nested scalar loops, extra back edge or side entry | Translation refused | [Loop cuts](../oath/loop_tests.blood) |
+| Side entry, duplicate latch for a header, stale temporary or missing live slot | Translation refused | [Loop cuts](../oath/loop_tests.blood) |
+| Variable divisor for frozen `/`, or literal zero divisor for frozen `%` | Translation refused. For variable `%`, zero traps under `Checked` and leaves a gap under `NonZero`. | [Remainder](../oath/loop_tests.blood), [frozen interface](../oath/recursion_tests.blood) |
+| Whole-array copy, `[u16; N]`, list initializer, mismatched repeat length or `Vec.filled` | Translation or linking refused | [Owned slots and bounds](../oath/bytes_tests.blood) |
+| Omit a divisor, load or store guard, write to the wrong index, read stale state or reset the array on inner exit | A raw proof can check; the linked proof fails | [Six controls](../oath/owned_fault_tests.blood), [Lean refusals](../lean/Refusal.lean) |
+| Mark with `j += p + 1` | `REFUTED` at `6`: expected `3`, observed `4` | [Stride bug](../examples/primes/stride.blood), [replay and mutations](../integration/prime_tests.blood) |
 | Mutual recursion, two recursive bodies, two recursive arguments or recursion mixed with a loop | Translation refused | [Recursive cuts](../oath/recursion_tests.blood) |
 | Recursive triple or `(u8,u8)` result | Translation refused. The tested pair is internal to the signed profile. | [Tuple controls](../oath/recursion_tests.blood) |
 | View parameter changed to mutable, taken or written; mismatched call argument or linked helper frame | Translation or binding refused | [Immutable closure tests](../oath/view_tests.blood) |

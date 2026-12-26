@@ -3,15 +3,20 @@ namespace oath
 // Use a fixed test specification for each fault, including the point
 // where the faulty run disagrees with the linked program. Regenerate both
 // roles, module identifiers, proof bindings and the complete graph digest.
-priv fn translator_fault(dir: str, name: str, opt: Options, p: Program, t: Trace, spec: str)
+priv fn translator_fault(dir: str, name: str, opt: Options, p: Program, t: Trace, spec: str,
+                         witness: u64 = 1)
     needs { std.sys.Fs } fails { Problem, std.sys.IoError, std.Malformed, oath.core.BadFrame }
 {
     let manifest = "$dir/test.oath"
     let src = std.sys.Fs.read_text(opt.frozen ?? fail Problem { why: "expected test manifest" })?
-    std.sys.Fs.write_atomic(manifest,src.replace("[3]","[1]").replace("demo.double",opt.target))?
+    let target = src.replace("demo.repeated",opt.target).replace("demo.double",opt.target)
+    std.sys.Fs.write_atomic(manifest,target.replace("[3]","[$witness]"))?
     std.sys.Fs.write_atomic("$dir/spec.proof","import machine\n$spec\n")?
     let fixture = "lean/Checks/$name-fault"
-    std.sys.Fs.write_atomic("$dir/goal.proof",std.sys.Fs.read_text("$fixture.proof")?)?
+    let proof = if name == "owned/nest" { "lean/Checks/owned/nest.proof" }
+        else if name.starts_with("owned/") { "lean/Checks/owned/point.proof" }
+        else { "$fixture.proof" }
+    std.sys.Fs.write_atomic("$dir/goal.proof",std.sys.Fs.read_text(proof)?.replace("POINT","$witness"))?
     let a = specification(manifest,machine_library(p.base)?)?
     if t.fueled() { a.add_loops(loop_library(p.base)?)? }
     if t.recursion is .Some { a.add_recursion(recursion_library(p.base,a.prefix.len())?)? }
@@ -129,7 +134,7 @@ test "a translator carrying a stale accumulator proves the wrong repeated result
     for event in t.events {
         if event is .Back(i) {
             let .Binary { x, .. } = t.values[t.states[i][1]].expr else { assert false; return }
-            assert t.values[x].expr is .Carried(1)
+            assert t.values[x].expr is .Carried { step: 0, index: 1 }
             t.states[i][1] = x
             edits += 1
         }

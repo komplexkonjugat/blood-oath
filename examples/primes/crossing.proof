@@ -1,0 +1,55 @@
+import marks
+
+// Rows below p are complete. In the current row the next write is j,
+// so every marked t >= j must already have an earlier factor.
+def Crossed(p: Nat, j: Nat, t: Nat) -> Type {
+    And(Covered(p+1,t),Le(j,t) -> Covered(p,t))
+}
+def Partial(n: Nat, p: Nat, j: Nat, a: Bytes) -> Type {
+    forall(t: Nat) -> Le(t,n) -> Mark(a(t),Crossed(p,j,t))
+}
+theorem at_square(p: Nat, t: Nat, f: Crossed(p,p*p,t)) -> Covered(p,t) {
+    remove_row(p,t,fn(row) => snd(f)(factor_square(t,p,row)),fst(f))
+}
+theorem begin_row(n: Nat, p: Nat, a: Bytes, h: Rows(n,p,a)) -> Partial(n,p,p*p,a) {
+    fn(t,ht) => reclassify(a(t),Covered(p,t),Crossed(p,p*p,t),h(t,ht),
+        fn(f) => pair(include_old(p,t,f),fn(_) => f),at_square(p,t))
+}
+theorem end_row(n: Nat, p: Nat, j: Nat, a: Bytes, stop: Lt(n,j), h: Partial(n,p,j,a))
+    -> Rows(n,p+1,a) {
+    fn(t,ht) => reclassify(a(t),Crossed(p,j,t),Covered(p+1,t),h(t,ht),
+        fn(f) => fst(f),fn(f) => pair(f,fn(ge) =>
+            void(Covered(p,t),impossible(n,j,stop,le_trans(j,t,n,ge,ht)))))
+}
+theorem row_stride(p: Nat, j: Nat, at: Divisor(j,p)) -> Divisor(j+p,p) {
+    let q = fst(snd(at));
+    let eq = trans(mul_succ(p,q),add_comm(p,p*q),cong(fn(x: Nat) => x+p,snd(snd(snd(at)))));
+    pair(fst(at),pair(Succ(q),pair(raise(p,q,fst(snd(snd(at)))),eq)))
+}
+theorem stride_positive(p: Nat, j: Nat, at: Divisor(j,p)) -> Lt(j,j+p) {
+    rewrite(add_one(j),fn(x) => Le(x,j+p),add_mono(j,1,p,weaken(1,p,fst(at))))
+}
+theorem crossed_here(p: Nat, j: Nat, at: Divisor(j,p)) -> Crossed(p,j+p,j) {
+    pair(include_row(p,j,at),fn(ge) => void(Covered(p,j),impossible(j,j+p,stride_positive(p,j,at),ge)))
+}
+theorem crossed_before(p: Nat, j: Nat, t: Nat, at: Divisor(j,p), neq: Fails(same(t,j)),
+                       f: Crossed(p,j+p,t)) -> Crossed(p,j,t) {
+    pair(fst(f),fn(ge) => cases le(j+p,t) {
+        True(h) => snd(f)(h)
+        False(e) =>
+            let lt = not_le(j+p,t,e);
+            remove_row(p,t,fn(row) =>
+                let eq = le_antisym(t,j,adjacent_multiples(t,p,j,row,at,lt),ge);
+                void(Covered(p,t),clash(same(t,j),eq_same(t,j,eq),neq)),fst(f))
+    })
+}
+theorem write_byte(n: Nat, p: Nat, j: Nat, a: Bytes, at: Divisor(j,p), h: Partial(n,p,j,a))
+    -> Partial(n,p,j+p,put(a,j)) {
+    fn(t,ht) => cases same(t,j) {
+        True(eq) => rw(same_eq(t,j,eq),put_here(a,j),pair(fn(_) => crossed_here(p,j,at),fn(_) => refl))
+        False(e) => rw(put_other(a,j,t,e),
+            reclassify(a(t),Crossed(p,j,t),Crossed(p,j+p,t),h(t,ht),
+                fn(f) => pair(fst(f),fn(ge) => snd(f)(le_trans(j,j+p,t,le_add(j,p),ge))),
+                crossed_before(p,j,t,at,e)))
+    }
+}

@@ -1,0 +1,57 @@
+import row
+
+def Ready(n: Nat, a: Bytes, p: Nat) -> Type { And(Le(2,p),And(Cursor(p),Rows(n,p,a))) }
+def ready(n: Nat, s: Row) -> Type { Ready(n,fst(s),snd(s)) }
+def pending(n: Nat, s: Row) -> Nat { left(n,snd(s)) }
+def choose_row(n: Nat, a: Bytes, p: Nat, k: Nat, more: Row -> Run) -> Run {
+    guard(lt(p,1000001),branch(same(a(p),0),run_row(n,a,p,k,more),advance_row(a,p,more)))
+}
+def sieve_step(n: Nat, k: Nat, s: Row, more: Row -> Run) -> Run {
+    let a = fst(s);
+    let p = snd(s);
+    guard(I64NatBool(p*p),branch(le(p*p,n),choose_row(n,a,p,k,more),collect(n,a,k)))
+}
+theorem row_choice(n: Nat, a: Bytes, p: Nat, more: Row -> Run, h: Holds(D(n)),
+                   ok: Ready(n,a,p), go: Le(p,n), again: Next(n,p,more))
+    -> Returns(Answer(n),choose_row(n,a,p,Succ(Succ(n)),more)) {
+    let yes = run_row(n,a,p,Succ(Succ(n)),more);
+    let no = advance_row(a,p,more);
+    let rows = snd(snd(ok));
+    visit_guard(Answer(n),lt(p,1000001),branch(same(a(p),0),yes,no),in_bounds(n,p,h,go),
+        visit_branch(Answer(n),same(a(p),0),yes,no,
+            fn(_) => mark_total(n,a,p,more,h,go,fst(ok),fst(snd(ok)),rows,again),
+            fn(nz) => next_row(n,a,p,more,small_domain(n,h),go,again,skip_row(n,p,a,go,rows,nz))))
+}
+theorem sieve_progress(n: Nat, h: Holds(D(n))) ->
+    Progress(Row,ready(n),pending(n),Answer(n),sieve_step(n,Succ(Succ(n)))) {
+    fn(s,more,ok,resume) =>
+    let a = fst(s);
+    let p = snd(s);
+    let k = Succ(Succ(n));
+    let yes = choose_row(n,a,p,k,more);
+    let no = collect(n,a,k);
+    visit_guard(Answer(n),I64NatBool(p*p),branch(le(p*p,n),yes,no),square_ok(p,fst(snd(ok))),
+        visit_branch(Answer(n),le(p*p,n),yes,no,
+            fn(test) =>
+                let go = le_trans(p,p*p,n,square_lower(p,fst(ok)),test);
+                let lo = le_trans(2,p,p+1,fst(ok),le_add(p,1));
+                let bound = next_cursor(p,smaller(p,n,go,small_domain(n,h)));
+                row_choice(n,a,p,more,h,ok,go,fn(b,rows) =>
+                    resume(pair(b,p+1),pair(lo,pair(bound,rows)),decreases(n,p,p+1,go,next_lt(p)))),
+            fn(stop) => scan_total(n,h,a,all_rows(n,p,a,not_le(p*p,n,stop),snd(snd(ok))))))
+}
+// The attachment rewrites the constant length comparison with same_refl.
+// The remaining conversion therefore never evaluates a million successors.
+def sieve_run(n: Nat, k: Nat) -> Run {
+    guard(I64NatBool(n),branch(True,visits(Row,sieve_step(n,k),k,pair(blank,2)),fault))
+}
+theorem sieve_total(n: Nat) -> Terminates(D(n),Answer(n),sieve_run(n)) {
+    fn(h) =>
+    let k = Succ(Succ(n));
+    let start: Row = pair(blank,2);
+    let step = sieve_step(n,k);
+    let init: ready(n,start) = pair(refl,pair(num_le(2,10000001),no_rows(n)));
+    let ok = loop_bound(Row,ready(n),pending(n),Answer(n),step,sieve_progress(n,h),
+        Succ(n),start,init,sub_bound(2,Succ(n)));
+    pair(k,visit_guard(Answer(n),I64NatBool(n),visits(Row,step,k,start),input_ok(n,small_domain(n,h)),ok))
+}

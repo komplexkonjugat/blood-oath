@@ -13,13 +13,10 @@ def eval (x : Nat → Nat) : Atom → Value
   | .num a => .word (a.atState x emptyValues)
   | .bit b => .word (b.eval x).toNat
   | .pair a b => .pair (a.atState x emptyValues) (b.atState x emptyValues)
+  | .bytes n a => .bytes n (a.atState x emptyValues)
 
 theorem eval_cell (x : Nat → Nat) (c : Cell) :
-    eval x (ofCell c) = .word (c.atState x emptyValues) := by cases c <;> rfl
-
-private theorem lift_expr (e : Expr) :
-    (liftExpr e).atState (extend a b x) emptyValues = e.atState x emptyValues := by
-  induction e <;> simp only [liftExpr,Expr.atState, *] <;> rfl
+    eval x (ofCell c) = c.atState x emptyValues := by cases c <;> rfl
 
 private theorem lift_test (c : Test) :
     (liftTest c).atState (extend a b x) emptyValues = c.atState x emptyValues := by
@@ -27,7 +24,7 @@ private theorem lift_test (c : Test) :
 
 private theorem lift_atom (v : Atom) :
     eval (extend a b x) (liftAtom v) = eval x v := by
-  cases v <;> simp only [liftAtom,eval,Test.eval,lift_expr,lift_test]
+  cases v <;> simp only [liftAtom,eval,Test.eval,lift_expr,lift_bytes,lift_test]
 
 private theorem lift_frame (f : Frame Atom) :
     mapFrame (eval (extend a b x)) (mapFrame liftAtom f) = mapFrame (eval x) f := by
@@ -115,8 +112,8 @@ private theorem checked (c : Option Test) (body : Path) :
   cases c <;> rfl
 
 private theorem next (h : calculate t a b op = some (v,c))
-    (ok : (c.map (Test.eval x)).getD true = true) (inf : Bool) (site : Origin) (k : Nat → Move) :
-    arithmetic t op inf site (a.atState x emptyValues) (b.atState x emptyValues) k =
+    (ok : (c.map (Test.eval x)).getD true = true) (inf : Bool) (site : Origin) (k : Value → Move) :
+    arithmetic t op inf site (a.atState x emptyValues) (b.atState x emptyValues) (fun n => k (.word n)) =
       k (v.atState x emptyValues) := by
   have e := calculate_sound h x emptyValues inf site k
   dsimp only at e
@@ -136,7 +133,7 @@ theorem walk_sound (h : walk p mode r fuel leaves s = some path)
     have get : ∀ {i v}, s.frame.get i = some v →
         (realize x tail s).frame.get i = some (eval x v) := fun e => read e
     cases op with
-    | access => contradiction
+    | access | memory => contradiction
     | const d t n =>
       obtain ⟨v,e,h⟩ := Option.bind_eq_some_iff.mp h
       refine .more ?_ (ih h exit)
@@ -219,7 +216,8 @@ theorem walk_sound (h : walk p mode r fuel leaves s = some path)
       · rename_i ok
         refine .more ?_ (ih rest exit)
         rw [write,eval_cell]
-        simp only [step,pc,get ea,get eb,eval,next found ok]
+        simp only [step,pc,get ea,get eb,eval]
+        exact next found ok inf site (fun v => .more ((realize x tail s).write (.reg d) v))
       · exact False.elim exit
     | call d id i site =>
       obtain ⟨v,e,h⟩ := Option.bind_eq_some_iff.mp h

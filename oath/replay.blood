@@ -95,7 +95,8 @@ fn confirm_trap(p: Program, t: Trace, input: Vec<u64>, frozen: bool) -> (Violati
             else { "compiler-inferred guard is false" }
         fail Problem { why, site: .Some(at) }
     }
-    if frozen && !(kind is .IntegerOverflow | .DivisionByZero | .AssertionFailed | .RequiresViolation | .EnsuresViolation) {
+    if frozen && !(kind is .IntegerOverflow | .DivisionByZero | .AssertionFailed | .RequiresViolation | .EnsuresViolation) &&
+       !(t.owned && kind is .BoundsCheck) {
         fail Problem { why: "unsupported frozen trap", site: .Some(at) }
     }
     let expected = at

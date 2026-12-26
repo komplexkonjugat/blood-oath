@@ -3,6 +3,8 @@ import Checks.Conversion
 import Checks.Computation
 import Checks.Graph
 import Checks.Calls
+import Checks.Owned
+import Checks.PrimeTests
 import Checks.Immutable
 import Checks.SearchTests
 import Checks.DifferenceTests
@@ -224,6 +226,8 @@ def main (args : List String) : IO Unit := IO.FS.withTempDir fun dir => do
     scalarTests r path
     loopTests r path
     callTests r path
+    Owned.tests r path
+    Primes.tests r path
     Views.immutableTests r path
     Search.tests r path
     Difference.tests r path
