@@ -5,7 +5,7 @@ namespace oath
 @derive(Copy)
 struct Recursion { function: u32, pair: bool }
 
-fn Trace.fueled(t: Trace) -> bool { t.cycle is .Some || t.recursion is .Some }
+fn Trace.fueled(t: Trace) -> bool { t.owned || t.cycles.len() != 0 || t.recursion is .Some }
 
 priv fn pair_type(m: compiler.BirModule, ty: u32) -> bool {
     if ty.to_u64() >= m.types.len() { return false }

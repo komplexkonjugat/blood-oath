@@ -66,6 +66,7 @@ def Path.uniform (fields : Fields) : Path → Bool
 def liftCell : Cell → Cell
   | .num a => .num (Calls.liftExpr a)
   | .bit b => .bit (Calls.liftTest b)
+  | .bytes n t => .bytes n (Calls.liftBytes t)
 
 def bindFrame (s : Frame Cell) (d : Nat) :=
   (Calls.mapFrame liftCell s).write (.reg d) (.num (.input 0))
@@ -123,7 +124,7 @@ def walk (p : Program) (id : Option Nat) (cut : Option Cut) :
       return .branch c yes no
     | .ret r => return .returned (← numeric s r)
     | .trap .. => return .fault
-    | .tuple .. | .project .. | .call .. => none
+    | .tuple .. | .project .. | .call .. | .memory _ => none
 
 structure Body where
   fields : Fields

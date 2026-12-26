@@ -1,0 +1,15 @@
+namespace demo
+
+pub fn nest(n: i64) -> i64 {
+    let a = [0u8; 2]
+    let i = 0i64
+    while i < n {
+        let j = 0i64
+        while j < n {
+            a[j.to_u64()] = 1u8
+            j += 1
+        }
+        i += 1
+    }
+    a[0].to_i64()
+}

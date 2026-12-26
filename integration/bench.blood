@@ -41,7 +41,10 @@ fn workloads() -> Vec<Budget> {
             statements: 28500, evidence: 67700,
             laws: ["range_bucket", "lookup_stable", "lookup_build_index", "lookup_insertion", "index_substitution"] },
         Budget { name: "counter_index", nodes: 30500, elaborate_peak: 16650, check_peak: 16000, elaborate: 800000, check: 940000,
-            statements: 29000, evidence: 68000, laws: ["actual_all_matches", "refute_all_matches"] }
+            statements: 29000, evidence: 68000, laws: ["actual_all_matches", "refute_all_matches"] },
+        Budget { name: "primes", nodes: 18500, elaborate_peak: 7650, check_peak: 5550, elaborate: 306000, check: 460000,
+            statements: 15850, evidence: 39750,
+            laws: ["sorted_factors", "exact_factor", "skip_composite", "adjacent_multiples", "count_prime", "count_composite"] }
     ]
 }
 

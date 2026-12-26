@@ -14,10 +14,10 @@ inductive Post where
 -- Larger literals and witnesses need a separate binary quotation.
 def Expr.inScope (arity : Nat) : Expr → Bool
   | .input i => i < arity
-  | .field _ => false
+  | .field _ | .get .. => false
   | .lit n => n ≤ 64
-  | .add a b | .sub a b | .mul a b => a.inScope arity && b.inScope arity
-  | .div a d | .rem a d => a.inScope arity && d < 64
+  | .add a b | .sub a b | .mul a b | .rem a b => a.inScope arity && b.inScope arity
+  | .div a d => a.inScope arity && d < 64
   | .half a => a.inScope arity
 
 def Test.inScope (arity : Nat) : Test → Bool
@@ -120,7 +120,9 @@ def live (t : Computation) :=
 def validate (bytes : List Nat) (m : Module) :=
   (linkRun .contract bytes).any fun (p,t) =>
     c.inScope && decide (c.shape p ∧ c.validInput c.witness.1 c.witness.2 ∧
-      (c.compact = true → definitionAt m 127 = some productBody) ∧
+      (p.owned = true → c.compact = true) ∧
+      (c.compact = true → definitionAt m 125 = some doubleBody ∧
+        definitionAt m 126 = some oddBody ∧ definitionAt m 127 = some productBody) ∧
       t.extensions m 202 = true) &&
       matchesRoots m (c.entry t) (c.live t)
 
@@ -198,13 +200,14 @@ theorem checkModule_adequate (ok : checkModule fuel m ps = true)
   obtain ⟨_,E,h⟩ := checkModule_sound _ _ _ ok
   obtain ⟨p,t,a,r,good⟩ := linked_run accept
   obtain ⟨head,roots⟩ := Bool.and_eq_true_iff.mp good
-  obtain ⟨shape,valid,mul,pins⟩ := of_decide_eq_true (Bool.and_eq_true_iff.mp head).2
+  obtain ⟨shape,valid,_,machine,pins⟩ := of_decide_eq_true (Bool.and_eq_true_iff.mp head).2
   obtain ⟨l,entryProof,liveProof⟩ := checked_roots h roots
   have support : c.enc.supported (interpretation E) := by
     unfold enc
     split
-    · exact ⟨by nofun,checked_def h (mul ‹_›)⟩
-    · exact ⟨by nofun,.refl⟩
+    · obtain ⟨a,b,c⟩ := machine ‹_›
+      exact ⟨by nofun,checked_def h c,l.number (checked_def h a) (checked_def h b)⟩
+    · exact ⟨by nofun,.refl,fun _ => .refl _⟩
   exact ⟨p,a,c.sound l support (Computation.pins_of_checked h pins)
     shape valid r entryProof liveProof⟩
 

@@ -242,7 +242,9 @@ def graphFuel (r : Runner) (name : String) (g : Graph) (cost : Nat)
 def graphCorpus (r : Runner) (dir : System.FilePath) : IO Unit := do
   for (name,count,cost) in [("unsigned",6,118376),("mergesort",8,219544),("index",22,895940),
       ("examples",23,905541),("combined",27,1003600),("compute",14,1079494),
-      ("transfer",16,320650),("views",25,923175),("double",4,333995),("repeated",6,402754),("equiv",8,417621),
+      ("transfer",16,320650),("views",25,923175),("primes",15,475342),
+      ("trial",9,1130608),("sieve",12,1223090),
+      ("double",4,333995),("repeated",6,402754),("equiv",8,417621),
       ("bisect",8,444367),("split",8,458461),("bisect-split",11,539899),
       ("lower",10,1431431),("lower_alt",10,1425064),("lower_swap",13,1480384),
       ("upper",10,1424159),("upper_alt",10,1417792),("upper_swap",13,1473112),
@@ -255,6 +257,19 @@ def graphCorpus (r : Runner) (dir : System.FilePath) : IO Unit := do
     let ns := (g.map Graph.nodes).sum
     require s!"{name}: module count" (g.length == count)
     if name == "combined" then require name (ns == 33502 && (g.map (·.spec.length)).sum == 365)
+    if name == "primes" || name == "trial" || name == "sieve" then
+      let (nodes,decls,edits) := match name with
+        | "primes" => (17610,235,[(14,4,"sorted_factors"),(14,14,"exact_factor"),
+            (14,17,"skip_composite"),(14,19,"adjacent_multiples"),(14,20,"prime_step")])
+        | "trial" => (25332,304,[(6,2,"found"),(6,5,"trial_progress"),(7,1,"trial_total"),
+            (8,0,"entry_"),(8,1,"live_")])
+        | _ => (30161,342,[(6,3,"put_here"),(6,4,"put_other"),(6,9,"skip_row"),(7,1,"in_bounds"),
+            (7,4,"scan_total"),(8,7,"write_byte"),(9,4,"mark_total"),(10,2,"sieve_total"),
+            (11,0,"entry_"),(11,1,"live_")])
+      require name (ns == nodes && (g.map (·.spec.length)).sum == decls)
+      for (part,idx,role) in edits do
+        let bad := g.set part {g[part]! with proofs := g[part]!.proofs.set idx [Node.con .zero]}
+        pair r s!"damaged {name} {role}" (encodeGraph bad) false false s!"{part}.{role}"
     if name == "views" then
       require name (ns == 33924 && (g.map (·.spec.length)).sum == 394)
       for (idx,role) in [(0,"narrow_exact"),(1,"words_all"),(2,"read_at"),(3,"read_fits"),(4,"midpoint_call")] do

@@ -1,0 +1,214 @@
+import machine
+
+// An exhaustive decision, independent of divisibility tests and sieves.
+// The k candidates are 2, ..., k+1. Both directions carry actual bounds.
+def any_from_two(k: Nat, f: Nat -> Bool) -> Bool {
+    induction k {
+        Zero => False
+        Succ(i,seen) => Choose(Bool,f(Succ(Succ(i))),True,seen)
+    }
+}
+def Found(k: Nat, f: Nat -> Bool) -> Type {
+    Sigma(Nat,fn(a) => And(Le(2,a),And(Le(a,Succ(k)),Holds(f(a)))))
+}
+theorem find_witness(k: Nat, f: Nat -> Bool) ->
+    Holds(any_from_two(k,f)) -> Found(k,f) {
+    induction k {
+        Zero => fn(h) => void(Found(0,f),h)
+        Succ(i,ih) => fn(h) =>
+            let a = Succ(Succ(i));
+            cases f(a) {
+                True(t) => pair(a,pair(refl,pair(le_refl(a),t)))
+                False(e) =>
+                    let old = choose_no(Bool,f(a),True,any_from_two(i,f),e);
+                    let w = ih(trans(symm(old),h));
+                    pair(fst(w),pair(fst(snd(w)),pair(
+                        raise(fst(w),Succ(i),fst(snd(snd(w)))),snd(snd(snd(w))))))
+            }
+    }
+}
+theorem find_member(k: Nat, f: Nat -> Bool) ->
+    forall(a: Nat) -> Le(2,a) -> Le(a,Succ(k)) -> Holds(f(a)) -> Holds(any_from_two(k,f)) {
+    induction k {
+        Zero => fn(a,lo,hi,_) => void(Holds(any_from_two(0,f)),le_trans(2,a,1,lo,hi))
+        Succ(i,ih) => fn(a,lo,hi,yes) =>
+            let b = Succ(Succ(i));
+            cases f(b) {
+                True(t) => choose_yes(Bool,f(b),True,any_from_two(i,f),t)
+                False(e) =>
+                    let old = choose_no(Bool,f(b),True,any_from_two(i,f),e);
+                    cases le(a,Succ(i)) {
+                        True(t) => trans(old,ih(a,lo,t,yes))
+                        False(g) =>
+                            let eq = le_antisym(a,b,hi,not_le(a,Succ(i),g));
+                            void(Holds(any_from_two(Succ(i),f)),clash(f(a),yes,rw(eq,e)))
+                    }
+            }
+    }
+}
+
+def composite(t: Nat) -> Bool {
+    any_from_two(sub(t,1),fn(a) =>
+        any_from_two(sub(t,1),fn(b) => same(t,a*b)))
+}
+def prime(t: Nat) -> Bool { both(le(2,t),neg(composite(t))) }
+def prime_count(n: Nat) -> Nat {
+    induction n {
+        Zero => 0
+        Succ(k,total) => Choose(Nat,prime(Succ(k)),Succ(total),total)
+    }
+}
+
+// A sorted factorization, with the smaller factor exposed as a parameter.
+def Divisor(t: Nat, d: Nat) -> Type {
+    And(Le(2,d),Sigma(Nat,fn(q) => And(Le(d,q),d*q == t)))
+}
+def Composite(t: Nat) -> Type { Sigma(Nat,Divisor(t)) }
+def Prime(t: Nat) -> Type { And(Le(2,t),Composite(t) -> Void) }
+
+theorem order_pair(t: Nat, a: Nat, b: Nat, ha: Le(2,a), hb: Le(2,b), prod: a*b == t)
+    -> Composite(t) {
+    cases le(a,b) {
+        True(ab) => pair(a,pair(ha,pair(b,pair(ab,prod))))
+        False(e) => pair(b,pair(hb,pair(a,pair(weaken(b,a,not_le(a,b,e)),trans(mul_comm(b,a),prod)))))
+    }
+}
+theorem factor_row(t: Nat, a: Nat, ha: Le(2,a),
+                   y: Found(sub(t,1),fn(b) => same(t,a*b))) -> Composite(t) {
+    order_pair(t,a,fst(y),ha,fst(snd(y)),symm(same_eq(t,a*fst(y),snd(snd(snd(y))))))
+}
+theorem sorted_factors(t: Nat, h: Holds(composite(t))) -> Composite(t) {
+    let k = sub(t,1);
+    let x = find_witness(k,fn(a) => any_from_two(k,fn(b) => same(t,a*b)),h);
+    factor_row(t,fst(x),fst(snd(x)),find_witness(k,fn(b) => same(t,fst(x)*b),snd(snd(snd(x)))))
+}
+
+theorem below_product(d: Nat, q: Nat, pos: Lt(0,q)) -> Le(d,d*q) {
+    rewrite(mul_one(d),fn(x) => Le(x,d*q),times_mono(d,1,q,pos))
+}
+theorem factor_square(t: Nat, d: Nat, f: Divisor(t,d)) -> Le(d*d,t) {
+    let q = fst(snd(f));
+    rewrite(snd(snd(snd(f))),Le(d*d),times_mono(d,d,q,fst(snd(snd(f)))))
+}
+theorem square_lower(d: Nat, h: Le(2,d)) -> Le(d,d*d) {
+    below_product(d,d,weaken(1,d,h))
+}
+theorem include_factors(t: Nat, a: Nat, b: Nat, ha: Le(2,a), hb: Le(2,b), eq: a*b == t)
+    -> Holds(composite(t)) {
+    let at = rewrite(eq,Le(a),below_product(a,b,weaken(1,b,hb)));
+    let bt = rewrite(trans(mul_comm(b,a),eq),Le(b),below_product(b,a,weaken(1,a,ha)));
+    let k = sub(t,1);
+    let bound: t == Succ(k) = symm(restore(1,t,le_trans(1,a,t,weaken(1,a,ha),at)));
+    find_member(k,fn(x) => any_from_two(k,fn(y) => same(t,x*y)),a,ha,rewrite(bound,Le(a),at),
+        find_member(k,fn(y) => same(t,a*y),b,hb,rewrite(bound,Le(b),bt),eq_same(t,a*b,symm(eq))))
+}
+theorem composite_true(t: Nat, h: Composite(t)) -> Holds(composite(t)) {
+    let d = fst(h);
+    let f = snd(h);
+    let q = fst(snd(f));
+    include_factors(t,d,q,fst(f),le_trans(2,d,q,fst(f),fst(snd(snd(f)))),snd(snd(snd(f))))
+}
+theorem prime_true(t: Nat, h: Prime(t)) -> Holds(prime(t)) {
+    cases composite(t) {
+        True(c) => void(Holds(prime(t)),snd(h)(sorted_factors(t,c)))
+        False(e) => both_intro(le(2,t),neg(composite(t)),fst(h),neg_true(composite(t),e))
+    }
+}
+theorem is_prime(t: Nat, h: Holds(prime(t))) -> Prime(t) {
+    let c = composite(t);
+    pair(both_left(le(2,t),neg(c),h),fn(f) =>
+        clash(neg(c),both_right(le(2,t),neg(c),h),neg_false(c,composite_true(t,f))))
+}
+theorem prime_false(t: Nat, h: Composite(t)) -> Fails(prime(t)) {
+    both_false_right(le(2,t),neg(composite(t)),neg_false(composite(t),composite_true(t,h)))
+}
+
+// Past the square bound, every possible smaller factor is behind us.
+theorem factor_passed(t: Nat, p: Nat, d: Nat, f: Divisor(t,d), stop: Lt(t,p*p)) -> Lt(d,p) {
+    cases le(p,d) {
+        True(h) => void(Lt(d,p),impossible(t,p*p,stop,
+            le_trans(p*p,d*d,t,mul_mono(p,p,d,d,h,h),factor_square(t,d,f))))
+        False(e) => not_le(p,d,e)
+    }
+}
+theorem exact_factor(t: Nat, d: Nat, lo: Le(2,d), test: Le(d*d,t), zero: remainder(t,d) == 0)
+    -> Divisor(t,d) {
+    let q = quotient(t,d);
+    let nz = weaken(1,d,lo);
+    let eq = trans(symm(add_zero(d*q)),cong(add(d*q),symm(zero)),divmod_eq(t,d,nz));
+    pair(lo,pair(q,pair(times_cancel_le(d,d,q,nz,rewrite(symm(eq),Le(d*d),test)),eq)))
+}
+theorem factor_exact(t: Nat, d: Nat, f: Divisor(t,d)) -> remainder(t,d) == 0 {
+    rem_exact(t,d,fst(snd(f)),weaken(1,d,fst(f)),snd(snd(snd(f))))
+}
+
+// If p=d*r was already crossed out, p*q=d*(r*q) is covered by that
+// same earlier row. The new cofactor is still at least d.
+theorem factor_product(t: Nat, p: Nat, d: Nat, r: Nat, q: Nat, lo: Le(2,d),
+                       dr: Le(d,r), pos: Lt(0,q), first: d*r == p, second: p*q == t)
+    -> Divisor(t,d) {
+    let bound = le_trans(d,r,r*q,dr,below_product(r,q,pos));
+    let eq = trans(symm(mul_assoc(d,r,q)),cong(fn(x: Nat) => x*q,first),second);
+    pair(lo,pair(r*q,pair(bound,eq)))
+}
+theorem skip_composite(t: Nat, p: Nat, d: Nat, before: Divisor(p,d), row: Divisor(t,p))
+    -> Divisor(t,d) {
+    let q = fst(snd(row));
+    factor_product(t,p,d,fst(snd(before)),q,fst(before),fst(snd(snd(before))),
+        le_trans(1,p,q,weaken(1,p,fst(row)),fst(snd(snd(row)))),snd(snd(snd(before))),snd(snd(snd(row))))
+}
+
+// No multiple of p is strictly between j and the next multiple j+p.
+theorem multiple_gap(t: Nat, p: Nat, j: Nat, q: Nat, r: Nat, jq: p*q == j, tr: p*r == t,
+                     below: Lt(t,j+p)) -> Le(t,j) {
+    cases le(r,q) {
+        True(h) => rw(symm(tr),symm(jq),times_mono(p,r,q,h))
+        False(e) =>
+            let next: p*Succ(q) == j+p = trans(mul_succ(p,q),add_comm(p,p*q),cong(fn(x: Nat) => x+p,jq));
+            let beyond: Le(j+p,t) = rw(symm(next),symm(tr),times_mono(p,Succ(q),r,not_le(r,q,e)));
+            void(Le(t,j),impossible(t,j+p,below,beyond))
+    }
+}
+theorem adjacent_multiples(t: Nat, p: Nat, j: Nat, row: Divisor(t,p), at: Divisor(j,p),
+                           below: Lt(t,j+p)) -> Le(t,j) {
+    multiple_gap(t,p,j,fst(snd(at)),fst(snd(row)),snd(snd(snd(at))),snd(snd(snd(row))),below)
+}
+
+// Inclusive counting: pi(0)=pi(1)=0, and step t adds exactly [Prime(t)].
+theorem prime_step(t: Nat) -> Le(2,t) ->
+    prime_count(t) == Choose(Nat,prime(t),Succ(prime_count(sub(t,1))),prime_count(sub(t,1))) {
+    induction t {
+        Zero => fn(h) => void(prime_count(0) == Choose(Nat,prime(0),Succ(prime_count(0)),prime_count(0)),h)
+        Succ(k,_) => fn(_) => refl
+    }
+}
+theorem count_prime(t: Nat, h: Prime(t)) -> prime_count(t) == Succ(prime_count(sub(t,1))) {
+    let c = prime_count(sub(t,1));
+    trans(prime_step(t,fst(h)),choose_yes(Nat,prime(t),Succ(c),c,prime_true(t,h)))
+}
+theorem count_composite(t: Nat, h: Composite(t)) -> prime_count(t) == prime_count(sub(t,1)) {
+    let c = prime_count(sub(t,1));
+    let d = fst(h);
+    let lo = fst(snd(h));
+    let bound = le_trans(2,d,d*d,lo,square_lower(d,lo));
+    trans(prime_step(t,le_trans(2,d*d,t,bound,factor_square(t,d,snd(h)))),
+        choose_no(Nat,prime(t),Succ(c),c,prime_false(t,h)))
+}
+theorem count_bound(n: Nat) -> Le(prime_count(n),n) {
+    induction n {
+        Zero => refl
+        Succ(k,ih) =>
+            let c = prime_count(k);
+            let b = prime(Succ(k));
+            cases b {
+                True(t) => rewrite(symm(choose_yes(Nat,b,Succ(c),c,t)),fn(x) => Le(x,Succ(k)),ih)
+                False(e) => rewrite(symm(choose_no(Nat,b,Succ(c),c,e)),fn(x) => Le(x,Succ(k)),raise(c,k,ih))
+            }
+    }
+}
+theorem count_start(n: Nat) -> Lt(n,2) -> 0 == prime_count(n) {
+    induction n {
+        Zero => fn(_) => refl
+        Succ(k,_) => fn(h) => rw(le_antisym(k,0,h,refl),refl)
+    }
+}

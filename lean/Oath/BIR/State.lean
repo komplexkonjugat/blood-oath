@@ -2,31 +2,52 @@ import Oath.BIR.Canonical
 import Oath.BIR.Symbolic
 
 /- A loop state is a right-nested product, a single component, or zero.
-   The environment gives a meaning even to the unused sort of a slot.
+   The environment gives a meaning even to the unused sorts of a slot.
    Thus an arbitrary Test or Expr has a total interpretation, while
    reconstruction still refuses a use at the wrong sort. -/
 namespace Oath.BIR
 open Term
 
-abbrev Bindings := Nat → Term × Term
-def emptyBindings : Bindings := fun _ => (Z,F)
+structure Binding where
+  num : Term := Z
+  bit : Term := F
+  bytes : Term := lam N Z
+
+abbrev Bindings := Nat → Binding
+def emptyBindings : Bindings := fun _ => {}
 def substBindings (σ : Nat → Term) (φ : Bindings) : Bindings :=
-  fun i => (sub σ (φ i).1,sub σ (φ i).2)
+  fun i => ⟨sub σ (φ i).num,sub σ (φ i).bit,sub σ (φ i).bytes⟩
+
+def ReadsBytes (D : Defs) (z : Term) (a : Nat → Nat) :=
+  ∀ i, Denotes D (z ⋆ numeral i) (a i)
+
+structure ReadsAt (D : Defs) (z : Binding) (v : Contents) : Prop where
+  num : Denotes D z.num v.num
+  bit : Truth D z.bit v.bit
+  bytes : ReadsBytes D z.bytes v.bytes
 
 def Reads (D : Defs) (φ : Bindings) (w : Values) :=
-  ∀ i, Denotes D (φ i).1 (w i).1 ∧ Truth D (φ i).2 (w i).2
+  ∀ i, ReadsAt D (φ i) (w i)
 
-theorem empty_reads (D) : Reads D emptyBindings emptyValues := fun _ => ⟨.refl _,.refl _⟩
+theorem empty_reads (D) : Reads D emptyBindings emptyValues :=
+  fun _ => ⟨.refl _,.refl _,fun _ => .root .beta⟩
 
 namespace Loop
 
-def sortOf (b : Bool) := if b then B else N
+def sortOf : FieldTy → Term
+  | .num => N
+  | .bit => B
+  | .bytes _ => N ⇒' N
 
 def stateTy : Fields → Term
   | [] => N
   | (_,b)::t => if t.isEmpty then sortOf b else andT (sortOf b) (stateTy t)
 
-def single (b : Bool) (z : Term) := if b then (Z,z) else (z,F)
+def single (b : FieldTy) (z : Term) : Binding :=
+  match b with
+  | .num => { num := z }
+  | .bit => { bit := z }
+  | .bytes _ => { bytes := z }
 
 def bindings : Fields → Term → Bindings
   | [], _ => emptyBindings
@@ -39,9 +60,9 @@ def bindings : Fields → Term → Bindings
 def tuple (emit : Cell → Term) : Transfer → Term
   | [] => Z
   | (_,c)::t => if t.isEmpty then emit c else
-      mkPair (sortOf c.isBit) (stateTy (schema t)) (emit c) (tuple emit t)
+      mkPair (sortOf c.field) (stateTy (schema t)) (emit c) (tuple emit t)
 
-theorem sub_sort (b : Bool) : sub σ (sortOf b) = sortOf b := by cases b <;> rfl
+theorem sub_sort (b : FieldTy) : sub σ (sortOf b) = sortOf b := by cases b <;> rfl
 
 theorem sub_stateTy (fs : Fields) : sub σ (stateTy fs) = stateTy fs := by
   induction fs with
@@ -62,8 +83,7 @@ theorem sub_bindings (fs : Fields) (z : Term) :
     simp only [substBindings,proj,sub,sub_sort,sub_stateTy] at h
     simp only [substBindings,bindings]
     split
-    · split <;> cases b <;> simp only [single,ite_true,Bool.false_eq_true,ite_false,proj,
-        sub,sub_sort,sub_stateTy,Z,F]
+    · split <;> cases b <;> simp only [single,proj,sub,sub_sort,sub_stateTy,Z,F,N]
     · exact h
 
 theorem sub_tuple (h : ∀ c, sub σ (emit c) = emit' c) (xs : Transfer) :
@@ -75,18 +95,21 @@ theorem sub_tuple (h : ∀ c, sub σ (emit c) = emit' c) (xs : Transfer) :
     rw [tuple,tuple]
     split <;> simp only [mkPair,sub,sub_sort,sub_stateTy,h,ih]
 
-private theorem component {emit : Cell → Term} {c : Cell} (h : Conv D z (emit c))
-    (meaning : ∀ a : Cell, Conv D (emit a)
-      (if a.isBit then boolean (a.value x w).2 else numeral (a.value x w).1)) :
-    Denotes D (single c.isBit z).1 (c.value x w).1 ∧
-      Truth D (single c.isBit z).2 (c.value x w).2 := by
-  have val := h.trans (meaning c)
-  cases c with
-  | num => exact ⟨val,.refl _⟩
-  | bit => exact ⟨.refl _,val⟩
+def Component (D : Defs) (x : Nat → Nat) (w : Values) (z : Term) : Cell → Prop
+  | .num a => Denotes D z (a.atState x w)
+  | .bit b => Truth D z (b.atState x w)
+  | .bytes _ a => ReadsBytes D z (a.atState x w)
 
-theorem tuple_reads (meaning : ∀ a : Cell, Conv D (emit a)
-    (if a.isBit then boolean (a.value x w).2 else numeral (a.value x w).1))
+private theorem component {emit : Cell → Term} {c : Cell} (h : Conv D z (emit c))
+    (meaning : ∀ a : Cell, Component D x w (emit a) a) :
+    ReadsAt D (single c.field z) (c.value x w) := by
+  have val := meaning c
+  cases c with
+  | num => exact ⟨h.trans val,.refl _,fun _ => .root .beta⟩
+  | bit => exact ⟨.refl _,h.trans val,fun _ => .root .beta⟩
+  | bytes => exact ⟨.refl _,.refl _,fun i => (h.fn _).trans (val i)⟩
+
+theorem tuple_reads (meaning : ∀ a : Cell, Component D x w (emit a) a)
     (h : Conv D z (tuple emit xs)) :
     Reads D (bindings (schema xs) z) (transfer x w xs) := by
   induction xs generalizing z with
@@ -99,9 +122,9 @@ theorem tuple_reads (meaning : ∀ a : Cell, Conv D (emit a)
       simp only [schema,List.map_cons,List.map_nil,bindings,transfer,List.isEmpty_nil,ite_true]
       split
       · exact component h meaning
-      · exact ⟨.refl _,.refl _⟩
+      · exact empty_reads D j
     | cons hd tail =>
-      let a := sortOf c.isBit
+      let a := sortOf c.field
       let b := stateTy (schema (hd::tail))
       have left : Conv D (proj .first a b z) (emit c) := (Conv.arg _ h).trans (.root .fst)
       have right : Conv D (proj .second a b z) (tuple emit (hd::tail)) :=

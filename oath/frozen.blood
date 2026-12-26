@@ -141,9 +141,13 @@ fn require_interface(m: Manifest, p: Program, t: Trace) fails { Problem } {
         if v.expr is .Binary { op: .IntAddWrap | .IntSubWrap | .IntMulWrap, .. } {
             fail Problem { why: "wrapping operations are unsupported in frozen mode" }
         }
-        if v.expr is .Binary { op: .IntDivChecked | .IntDivNonZero | .IntRemChecked | .IntRemNonZero, y, .. } &&
+        if v.expr is .Binary { op: .IntDivChecked | .IntDivNonZero, y, .. } &&
            !(t.values[y].expr is .Literal(d) && d > 0) {
-            fail Problem { why: "frozen division and remainder require constant divisors greater than zero" }
+            fail Problem { why: "frozen division requires a constant divisor greater than zero" }
+        }
+        if v.expr is .Binary { op: .IntRemChecked | .IntRemNonZero, y, .. } &&
+           t.values[y].expr is .Literal(0) {
+            fail Problem { why: "literal zero divisor in frozen remainder" }
         }
     }
 }

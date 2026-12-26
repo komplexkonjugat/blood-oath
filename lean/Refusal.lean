@@ -24,6 +24,8 @@ def riseBIR : List Nat := fixture% "rise"
 def fieldBIR : List Nat := fixture% "field"
 def readBIR : List Nat := fixture% "views/read"
 def callBIR : List Nat := fixture% "views/call"
+def cellsBIR : List Nat := fixture% "owned/cells"
+def nestBIR : List Nat := fixture% "owned/nest"
 
 -- The overflowing sum lies outside the consumer domain. Its observed
 -- trap alone cannot refute that claim. Instead, show that the missing
@@ -46,12 +48,14 @@ theorem refuse_entry (diff : Frozen.entry real ≠ Frozen.entry bad)
     have b := (of_decide_eq_true (Bool.and_eq_true_iff.mp wrong).2).2.2.2.2.1
     exact diff (Option.some.inj (a.symm.trans b))
 
-def stepLimit := 64
+def stepLimit := 40
+def cellLimit := 24
+def nestLimit := 64
 
-def sample (bytes : List Nat) (m : Mode) (x y : Nat) :=
-  (decode bytes).bind fun p => runSteps p m 0 stepLimit (start p (inputs x y))
+def sample (bytes : List Nat) (m : Mode) (x y : Nat) (steps := stepLimit) :=
+  (decode bytes).bind fun p => runSteps p m 0 steps (start p (inputs x y))
 
-theorem observation (e : sample bytes m x y = some z) :
+theorem observation {steps : Nat} (e : sample bytes m x y steps = some z) :
     ∃ p, decode bytes = some p ∧ Completes p m (inputs x y) z := by
   obtain ⟨p,h,r⟩ := Option.bind_eq_some_iff.mp e
   exact ⟨p,h,completes (runSteps_sound r)⟩
@@ -61,14 +65,14 @@ theorem guard_refused :
       Completes p .frozen (inputs (2^62) 0) (.trap .overflow (some 0))) ∧
     ∀ g, faultMatches doubleBIR doubleClaim g (doubleRun true) (doubleRun false) = true →
       doubleClaim.validate doubleBIR g = false :=
-  ⟨observation (by decide +kernel),fun _ => refuse_entry (by decide +kernel)⟩
+  ⟨observation (steps := stepLimit) (by decide +kernel),fun _ => refuse_entry (by decide +kernel)⟩
 
 theorem branch_refused :
     (∃ p, decode branchBIR = some p ∧ Completes p .contract (inputs 0 1) .denied) ∧
     ∀ fuel m ps, checkModule fuel m ps = true →
       midpointContract.validate branchBIR m = false := by
   have seen := observation (bytes := branchBIR) (m := .contract) (x := 0) (y := 1)
-    (z := .denied) (by decide +kernel)
+    (z := .denied) (steps := stepLimit) (by decide +kernel)
   obtain ⟨p,h,fin⟩ := seen
   exact ⟨⟨p,h,fin⟩,fun _ _ _ => midpointContract.refuse_denied h fin.1⟩
 
@@ -99,22 +103,57 @@ def Disagrees (c : Frozen) (bytes : List Nat) (x : Nat) (o : Outcome) :=
     ∀ fuel g, checkGraph fuel g = true → c.validate bytes g = false
 
 theorem mismatch (spec : c.Interprets dom value) (inside : dom x = true)
-    (wrong : o ≠ Outcome.normal (value x)) (e : sample bytes .frozen x 0 = some o) :
+    (wrong : o ≠ Outcome.normal (value x)) (steps : Nat)
+    (e : sample bytes .frozen x 0 steps = some o) :
     Disagrees c bytes x o := by
   obtain ⟨p,h,fin⟩ := observation e
   exact ⟨⟨p,h,fin⟩,fun _ _ => c.refuse_mismatch spec h inside fin.1 wrong⟩
 
 theorem mul_refused : Disagrees squareClaim squareBIR (2^32) (.trap .overflow (some 0)) :=
-  mismatch square_interprets (by decide) (by decide) (by decide +kernel)
+  mismatch square_interprets (by decide) (by decide) stepLimit (by decide +kernel)
 
 theorem back_refused : Disagrees zeroClaim repeatedBIR 1 (.normal 2) :=
-  mismatch zero_interprets (by decide) (by decide) (by decide +kernel)
+  mismatch zero_interprets (by decide) (by decide) stepLimit (by decide +kernel)
 
 theorem rise_refused : Disagrees riseClaim riseBIR (2^63-1) (.trap .overflow (some 8)) :=
-  mismatch rise_interprets (by decide) (by decide) (by decide +kernel)
+  mismatch rise_interprets (by decide) (by decide) stepLimit (by decide +kernel)
 
 theorem field_refused : Disagrees fieldClaim fieldBIR 5 (.normal 2) :=
-  mismatch field_interprets (by decide) (by decide) (by decide +kernel)
+  mismatch field_interprets (by decide) (by decide) stepLimit (by decide +kernel)
+
+-- A singleton domain makes every mutation falsifiable by one machine
+-- run. Five faults share the same decoded array program.
+theorem point_mismatch (steps : Nat) (wrong : o ≠ Outcome.normal answer)
+    (e : sample bytes .frozen x 0 steps = some o) :
+    Disagrees (pointClaim name x answer) bytes x o := by
+  have spec : (pointClaim name x answer).Interprets (fun n => decide (n = x)) (fun _ => answer) := by
+    intro D l n
+    constructor
+    · refine (Conv.root .beta).trans ?_
+      simp only [Term.inst,Term.sub,sub_numeral,Term.push]
+      exact l.base.same (.refl _) (.refl _)
+    · refine (Conv.root .beta).trans ?_
+      simp only [Term.inst,sub_numeral]
+      exact .refl _
+  exact mismatch spec (by simp) wrong steps e
+
+theorem rem_refused : Disagrees (pointClaim "cells" 0 1) cellsBIR 0 (.trap .divisionByZero (some 8)) :=
+  point_mismatch cellLimit (by decide) (by decide +kernel)
+
+theorem store_refused : Disagrees (pointClaim "cells" 4 0) cellsBIR 4 (.trap .bounds (some 4)) :=
+  point_mismatch cellLimit (by decide) (by decide +kernel)
+
+theorem load_refused : Disagrees (pointClaim "cells" 2 0) cellsBIR 2 (.trap .bounds (some 13)) :=
+  point_mismatch cellLimit (by decide) (by decide +kernel)
+
+theorem index_refused : Disagrees (pointClaim "cells" 1 1) cellsBIR 1 (.normal 0) :=
+  point_mismatch cellLimit (by decide) (by decide +kernel)
+
+theorem stale_refused : Disagrees (pointClaim "cells" 3 0) cellsBIR 3 (.normal 1) :=
+  point_mismatch cellLimit (by decide) (by decide +kernel)
+
+theorem nest_refused : Disagrees (pointClaim "nest" 1 0) nestBIR 1 (.normal 1) :=
+  point_mismatch nestLimit (by decide) (by decide +kernel)
 
 open Oath.BIR.Slice Checks.Views
 
@@ -144,7 +183,8 @@ theorem call_refused : Rejected callBIR (marked [0]) (.normal 0) :=
 
 theorem budget :
     let runs := [doubleBIR,branchBIR,squareBIR,repeatedBIR,riseBIR,fieldBIR,readBIR,callBIR]
-    runs.length * stepLimit ≤ 512 ∧ (runs.map List.length).sum ≤ 8192 := by decide +kernel
+    runs.length * stepLimit + 5 * cellLimit + nestLimit ≤ 512 ∧
+      ((cellsBIR :: nestBIR :: runs).map List.length).sum ≤ 8192 := by decide +kernel
 
 end Refusal
 
@@ -160,6 +200,13 @@ end Refusal
 #print axioms Refusal.field_refused
 #print axioms Refusal.read_refused
 #print axioms Refusal.call_refused
+#print axioms Refusal.point_mismatch
+#print axioms Refusal.rem_refused
+#print axioms Refusal.store_refused
+#print axioms Refusal.load_refused
+#print axioms Refusal.index_refused
+#print axioms Refusal.stale_refused
+#print axioms Refusal.nest_refused
 #print axioms Refusal.budget
 
 open Lean in
@@ -168,7 +215,9 @@ run_cmd
               ``Refusal.mismatchView, ``Refusal.guard_refused, ``Refusal.branch_refused,
               ``Refusal.mul_refused, ``Refusal.back_refused, ``Refusal.rise_refused,
               ``Refusal.field_refused, ``Refusal.read_refused, ``Refusal.call_refused,
-              ``Refusal.budget] do
+              ``Refusal.point_mismatch, ``Refusal.rem_refused, ``Refusal.store_refused,
+              ``Refusal.load_refused, ``Refusal.index_refused, ``Refusal.stale_refused,
+              ``Refusal.nest_refused, ``Refusal.budget] do
     for ax in ← collectAxioms thm do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
         throwError "{thm} depends on forbidden axiom {ax}"

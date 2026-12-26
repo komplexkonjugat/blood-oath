@@ -15,6 +15,8 @@ checker makes no claim about a similarly named Blood function or its compiled
 code. The [linked verifier](BRIDGE.md) uses the same calculus. You can
 [attach derivations](#attaching-a-proof-to-a-blood-function) for an ordinary
 contract or supply a [frozen specification](FROZEN.md) and a proof graph.
+For an example shared by two algorithms, see the [prime library](../math/primes.proof)
+and its use in [trial division and a sieve](PRIMES.md).
 
 ## A first theorem
 

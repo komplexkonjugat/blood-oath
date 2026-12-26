@@ -22,7 +22,9 @@ enum Expression {
     Formal
     Bound(Payload)
     Tuple { first: u64, second: u64 }
-    Carried(u64)
+    Carried { step: u64, index: u64 }
+    Filled(u64)
+    Byte { array: u64, index: u64, bounds: compiler.Bounds, write: Option<u64> }
     Cursor
     Read(u64)
     Literal(u64)
@@ -31,8 +33,7 @@ enum Expression {
     Binary { op: compiler.BirBinOp, x: u64, y: u64 }
 }
 
-@derive(Copy)
-struct Scalar { width: u64, signed: bool = false, expr: Expression }
+struct Scalar { width: u64, signed: bool = false, bytes: Option<u64> = .None, expr: Expression }
 
 @derive(Copy)
 enum Event {
@@ -49,6 +50,7 @@ enum Event {
 struct Trace {
     inputs: u64
     views: bool = false
+    owned: bool = false
     bits: u64 = 0
     result_width: u64
     result_signed: bool = false
@@ -56,7 +58,9 @@ struct Trace {
     unit: Option<u64> = .None
     events: Vec<Event> = []
     scan: Option<Scan> = .None
-    cycle: Option<Loop> = .None
+    cycles: Vec<Loop> = []
+    steps: Vec<LoopStep> = []
+    destinations: Vec<u64> = []
     recursion: Option<Recursion> = .None
     step_start: u64 = 0
     states: Vec<Vec<u64>> = []
@@ -67,6 +71,7 @@ struct Frame {
     block: u32 = 0
     offset: u64 = 0
     active: Vec<u32> = []
+    outer: Vec<u64> = []
     checked: u64 = 0
     rejecting: bool = false
     slots: Vec<Option<u64>>
@@ -85,6 +90,7 @@ priv fn is_signed(m: compiler.BirModule, ty: u32) -> bool {
 
 fn Scalar.has_type(v: Scalar, m: compiler.BirModule, ty: u32) -> bool fails { Problem } {
     if v.expr is .View(seq) { return seq == parameter(m,ty)? }
+    if v.bytes is .Some { return v.bytes == byte_length(m,ty) }
     if v.expr is .Tuple { return pair_type(m,ty) }
     v.width == width(m,ty)? && v.signed == is_signed(m,ty)
 }
@@ -112,8 +118,12 @@ priv fn validate_subset(m: compiler.BirModule, f: compiler.BirFunction, array: O
         if p.convention is .Inout { fail Problem { why: "mutable parameters are unsupported" } }
         let _ = width(m,p.ty)?
     }
-    for slot in f.slots { if array != .Some(slot.ty) && !pair_type(m,slot.ty) { let _ = width(m,slot.ty)? } }
-    for ty in f.reg_types { if array != .Some(ty) && !pair_type(m,ty) { let _ = width(m,ty)? } }
+    for slot in f.slots {
+        if array != .Some(slot.ty) && !pair_type(m,slot.ty) && byte_length(m,slot.ty) is .None { let _ = width(m,slot.ty)? }
+    }
+    for ty in f.reg_types {
+        if array != .Some(ty) && !pair_type(m,ty) && byte_length(m,ty) is .None { let _ = width(m,ty)? }
+    }
     if !pair_type(m,f.return_type) { let _ = width(m,f.return_type)? }
 }
 
@@ -192,6 +202,7 @@ fn Trace.instruction(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst
     fails { Problem }
 {
     let site = Site { function: frame.function, origin: inst.origin }
+    if t.owned && t.byte_access(m,mut frame,inst,site)? { return }
     let (dst,v) = match inst.op {
         .Const { dst, value } => {
             let v = match value {
@@ -299,7 +310,10 @@ fn trace(p: Program) -> Trace fails { Problem } {
     let m = p.module
     if p.sources.len() != m.functions.len() { fail Problem { why: "missing linked source" } }
     if m.functions.len() == 0 || m.functions[0].def != m.entry { fail Problem { why: "missing BIR entry" } }
-    let array = if p.views { Option<u32>.None } else { scan_type(m) }
+    let owned = !p.views && m.functions.any(|row| row.function.slots.any(|s| byte_length(m,s.ty) is .Some) ||
+        row.function.reg_types.any(|ty| byte_length(m,ty) is .Some))
+    let array = if p.views || owned { Option<u32>.None } else { scan_type(m) }
+    if owned { check_owned(p)? }
     if p.views { check_views(p)? }
     for i in 0..m.functions.len() {
         if p.views { continue }
@@ -308,7 +322,7 @@ fn trace(p: Program) -> Trace fails { Problem } {
         }
     }
     let entry = m.functions[0].function
-    let t = Trace { inputs: entry.params.len(), views: p.views, result_width: width(m,entry.return_type)?,
+    let t = Trace { inputs: entry.params.len(), views: p.views, owned, result_width: width(m,entry.return_type)?,
                     result_signed: is_signed(m,entry.return_type) }
     for param in entry.params {
         if p.views {
@@ -322,15 +336,16 @@ fn trace(p: Program) -> Trace fails { Problem } {
     }
     let frame = enter(m,t,0,[i for i in 0..t.inputs],.None,0)?
     if array is .Some(ty) { t.start_scan(p,mut frame,ty)? }
-    else { t.cycle = scalar_loop(p)? }
+    else { t.cycles = scalar_loops(p)? }
     t.recursion = direct_recursion(m)?
-    if t.recursion is .Some && (t.cycle is .Some || t.scan is .Some) {
+    if t.recursion is .Some && (t.cycles.len() != 0 || t.scan is .Some) {
         fail Problem { why: "mixed loops and recursive calls are unsupported" }
     }
     let stack: Vec<Frame> = []
     let pending: Vec<(u64,Frame,Vec<Frame>,u64)> = []
     let level = 0u64
     let visits = 0u64
+    let next_step = 0u64
     loop {
         let f = m.functions[frame.function.to_u64()].function
         let source = p.sources[frame.function.to_u64()]
@@ -383,8 +398,11 @@ fn trace(p: Program) -> Trace fails { Problem } {
         frame.offset = 0
         match block.term {
             .Jump { target } => {
-                if frame.function == 0 && t.cycle is .Some(plan) && target == plan.header {
-                    t.transfer(frame)?
+                let plan = for i in 0..t.cycles.len() {
+                    if t.cycles[i].header == target { break Option<u64>.Some(i) }
+                } else { Option<u64>.None }
+                if frame.function == 0 && plan is .Some(i) {
+                    t.transfer(frame,i)?
                 } else if t.scan is .Some(s) && target == s.header {
                     if frame.checked != 0 { fail Problem { why: "contract check on a loop continuation" } }
                     let next = read(frame.slots,s.cursor)?
@@ -439,15 +457,16 @@ fn trace(p: Program) -> Trace fails { Problem } {
                 frame = t.formal(m,rec)?
                 continue
             }
-            if t.cycle is .Some {
-                if t.step_start == 0 {
-                    // The last preheader alternative can terminate inside
-                    // a callee. The header starts in a fresh entry frame.
-                    stack.truncate(0)
-                    frame = t.header_frame(entry)?
-                    continue
-                }
-                if !t.events.any(|e| e is .Back) { fail Problem { why: "missing loop continuation" } }
+            if next_step < t.steps.len() {
+                // Every child body follows all its entries in the event
+                // stream, so the backwards fold can share the rendered step.
+                stack.truncate(0)
+                frame = t.header_frame(entry,next_step)?
+                next_step += 1
+                continue
+            }
+            if t.steps.len() < t.cycles.len() || t.steps.any(|s| !s.resumed) {
+                fail Problem { why: "missing loop continuation" }
             }
             if t.scan is .Some && (!t.events.any(|e| e is .Continue) || !t.values.any(|v| v.expr is .Read)) {
                 fail Problem { why: "expected a scan with a bounded read and a back edge" }

@@ -1,0 +1,6 @@
+import spec
+import loops
+import outer
+
+attach entry := rw(same_refl(1000001),sieve_total)
+attach live := rw(same_refl(1000001),loop_live(D(6),Answer(6),sieve_run(6),sieve_total(6),num_le(6,1000000)))

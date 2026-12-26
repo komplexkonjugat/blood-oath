@@ -1,42 +1,58 @@
-# Blood Oath 0.4.1: verification report
+# Blood Oath 0.4.2: verification report
 
-Blood Oath 0.4.1 targets [Blood 0.0.23](https://github.com/anomalyco/blood/tree/v0.0.23),
+Blood Oath 0.4.2 targets [Blood 0.0.23](https://github.com/anomalyco/blood/tree/v0.0.23),
 revision `f3fc22cb0beab5bef698feaf274a7d472deb61af`. The wire format remains
 [BIR v31](https://github.com/anomalyco/blood/blob/v0.0.23/compiler/bir/bir.blood#L1-L4)
 and the verification model is `oath-bir-v4`.
 
 **Regenerate linked proofs and proof caches on upgrade.** Linked subjects
-include the executable image and sealed standard library. The approved
-Claims and the mathematical proof pins carry over from 0.4.0. See the
+include the executable image and sealed standard library. Existing
+Claims and mathematical proof pins carry over from 0.4.1. See the
 [cross-version replay results](#build-history-and-replay).
 
-## What changed since 0.4.0
+## What changed since 0.4.1
 
-- **[Short attachments](PROOFS.md#short-attachments).** Supply `attach entry`
-  and `attach live` for a positive proof, or `attach domain` and, for a
-  wrong result, `attach expected`. The consumer reconstructs each expected
-  type. Explicit signatures still work. Supporting lemmas remain ordinary
-  declarations and every delivered proof goes through the same checker.
-- **[Diagnostics](PROOFS.md#read-a-failed-conversion).** `E_GOAL_MISMATCH`
-  identifies the file, position, declaration, local assumptions, expected
-  and inferred terms and conversion site. A budget record distinguishes
-  a failed comparison from exhausted resources.
-- **[Cost reports](PROOFS.md#inspect-proof-costs).** `--costs` attributes
-  fuel, conversion, table sizes and remaining budgets to each declaration,
-  module and graph. The optional [observer](../proof/costs.blood) uses
-  existing checker operations. Reports stay local to the command.
-- **[Supported combinations](SUPPORT.md).** Examples distinguish proved
-  programs, execution tests and explicit refusals for scalars, calls,
-  loops, recursion, tuples and immutable slices. The supported BIR
-  fragment and the [formal semantics](#proved-in-lean) are unchanged.
+The [prime counters](PRIMES.md) both implement `i64 → i64`. Their
+[reference](../examples/primes/spec.proof) tests all ordered factor
+pairs from 2 through each candidate and counts the primes from 2
+through `n`, inclusive. The code uses two different ways to avoid
+most of that work:
 
-The [paired measurements](BENCHMARKS.md#attachment-size-and-cost) cover
-`binary_search`, `first_diff` and a new [counting loop](SLICES.md#count-matches-in-arbitrary-order).
-The three `entry`/`live` attachments went from 119 to 35 lines in total.
-For each pair the statement and certificate files were byte-identical.
-The [counting specification](../examples/slices/tally.proof) uses the length
-of a filtered list. The code counts in a single pass. Replacing `<` with
-`<=` returns `3` instead of `1` at `[[2,1,2],2]`.
+| Linked result | Guarantee or confirmed violation |
+|---|---|
+| [`trial`](../examples/primes/trial.blood) | For every `0 ≤ n ≤ 10,000,000`, terminate and return `π(n)`. Stop searching for a divisor when its square exceeds the candidate. |
+| [`sieve`](../examples/primes/sieve.blood) | For every `0 ≤ n ≤ 1,000,000`, terminate and return `π(n)` using a local `[u8; 1000001]`. Skip marked candidates, cross out multiples starting at the square and then count the unmarked entries. |
+| [`stride`](../examples/primes/stride.blood) | Under the sieve Claim, `j += p + 1` steps from 4 to 7, skipping 6. At `n = 6` the checked answer is **3** and the program returns **4**. |
+
+The two positive graphs have distinct domains. They establish no
+full-domain substitution. The [smaller domain](../examples/primes/million.proof)
+keeps the inclusive array within Blood 0.0.23's fixed-repeat limit of
+1,048,576 elements. Neither specification depends on the algorithms.
+
+- **[Nested and sequential loops](BRIDGE.md#scalar-loops).** Each
+  header gets its own live slots. An inner loop can resume its enclosing
+  loop; the following loop receives the state at exit. One existential
+  witness bounds visits per invocation. Both proofs use `n+2`.
+- **[Owned bytes](BRIDGE.md#owned-byte-arrays).** An array is a function
+  `Nat → Nat` with a separate length. The proof checks initialization,
+  each access and preservation at every other index on a write. The [supported
+  combinations](SUPPORT.md) keep this local state separate from borrowed
+  inputs, calls and dynamic allocation.
+- **[Variable remainder](BRIDGE.md#control-flow-and-arithmetic).** Both
+  checked and inferred `%` require a positive divisor. The trial proof
+  establishes it on each visit. Division still requires a positive literal.
+- **[Prime library](../math/primes.proof).** Sorting a pair of factors
+  justifies stopping at the square root. If `p = d*r` with `2 ≤ d ≤ r`,
+  each multiple `p*q` with `q ≥ p` is already covered by `d*(r*q)`.
+  This proves the sieve may skip the whole marking loop for composite `p`.
+
+The two programs use the same verifier as the small
+[nested-loop example](../lean/Checks/owned/nest.blood). All
+algorithm-specific invariants and measures live in the proof files.
+The [kernel](../kernel/core/), checking limits, [49-line compiler
+patch](../integration/blood-0.0.23.patch) and [standalone manifest](../integration/proofs.sha256)
+are unchanged. The [graph manifest](../integration/graphs.sha256)
+adds one mathematical pair, `primes`.
 
 ## Verified slice examples
 
@@ -54,11 +70,10 @@ length. Only the exact insertion position depends on sortedness.
 | [`first_diff`](../examples/first_diff.blood) | Return the first unequal index or the shorter length. Each length fits `u64`; only the shorter must fit `u32`. On `[1,3]` and `[1,2]`, a one-sided comparison misses the mismatch and returns `2` instead of `1`. |
 | [`count_lt`](../examples/slices/count_lt.blood) | For any `u32` slice whose length fits `u32`, return the number of elements strictly below the key. The [reference](../examples/slices/tally.proof) counts by filtering, with no sortedness assumption. |
 
-Both searches, the two-slice comparison and the counting loop use the
-same verifier. Each adds Blood source, a manifest, a reference and proof
-attachments. The [proof kernel](../kernel/core/), its checking limits, the [49-line compiler
-patch](../integration/blood-0.0.23.patch) and the [standalone mathematical
-manifest](../integration/proofs.sha256) are unchanged.
+The [paired measurements](BENCHMARKS.md#attachment-size-and-cost) cover
+`binary_search`, `first_diff` and the [counting loop](SLICES.md#count-matches-in-arbitrary-order).
+Short `entry`/`live` attachments took 35 lines in total, down from 119.
+For each pair the statement and certificate files were byte-identical.
 
 Independent verification separates the [general soundness proofs](#proved-in-lean)
 from compiled checks of the distributed artifacts. Expensive reductions
@@ -100,20 +115,30 @@ verdict `UNKNOWN`.
   binding to serialized BIR and the required specification interpretation,
   [adequacy](../lean/README.md#scalar-bir-adequacy) derives a finite
   execution with the promised result in the corresponding machine.
-  The proofs cover structured loops and direct recursion, including
-  substitutions. [Immutable execution](../lean/README.md#immutable-views-and-calls)
+  The proofs cover [composed loops](../lean/README.md#structured-loops-and-substitution)
+  and direct recursion, including substitutions. [Immutable execution](../lean/README.md#immutable-views-and-calls)
   covers reads, checked and inferred bounds, truncation, call and return,
   and denial at a call site. A bad `IndexMax` is a proof gap even if the
   same subscript is also out of range.
+- **[Owned memory and prime counting](../lean/README.md#owned-arrays-and-prime-counting).**
+  The machine has concrete repeat, load and store steps. Pointwise
+  denotation gives both write laws without requiring equality of functions.
+  The simulation covers checked and inferred bounds, variable remainder
+  and transfer of the updated array across nested and sequential loops.
+  The [prime interpretation](../lean/Checks/PrimeSpec.lean) connects the
+  two factor folds to a bounded existential and proves the count recurrence.
 - **Substitution and counterexamples.** [Slice substitution](../lean/Oath/BIR/SliceEquiv.lean)
   requires both validated callers and a checked equality over all safe
-  inputs. A [validated pointwise proof](../lean/Oath/BIR/SliceCounter.lean)
-  with a disagreeing machine execution excludes **any** raw-accepted
+  inputs. A validated [scalar](../lean/Oath/BIR/Counter.lean) or
+  [slice](../lean/Oath/BIR/SliceCounter.lean) pointwise proof with
+  a disagreeing machine execution excludes **any** raw-accepted
   positive graph validating for those bytes and that specification.
-- **Translation faults.** [Eight refusal theorems](../lean/Refusal.lean)
-  quantify over candidate proofs. Seven use an in-domain disagreement.
-  The eighth detects an omitted guard even though the overflow is outside
-  the approved domain. None requires first reducing a large faulty proof.
+- **Translation faults.** [Fourteen refusal theorems](../lean/Refusal.lean)
+  quantify over candidate proofs. Thirteen use an in-domain disagreement.
+  One detects an omitted guard even though the overflow is outside
+  the approved domain. The six [new controls](../lean/Checks/Owned.lean)
+  omit a divisor check or a store or load bound, change the write index,
+  reuse a stale read or discard an inner loop's updates.
 
 The routine `nanoda` export includes these general results and bounded
 examples. Checking that a **particular** proof and BIR file meet the
@@ -132,8 +157,8 @@ execution proofs for `midpoint_u32`, `remaining`, `countdown`, `recede`,
 six scalar fault controls. The `u8` midpoint and first-true scan have
 checked derivations without independent BIR execution theorems.
 
-Slice programs, their comparisons and OCV3 points receive compiled
-validation in both modes. The [resource measurements](BENCHMARKS.md#kernel-replay)
+The prime and slice programs, slice comparisons and the OCV2 and OCV3
+points receive compiled validation in both modes. The [resource measurements](BENCHMARKS.md#kernel-replay)
 give the scope and limits of the optional reductions.
 
 ## Tested
@@ -143,34 +168,46 @@ These are **local** clean-checkout results on Linux x86-64 with Blood
 for source and artifact identities, timings and resource limits.
 
 - **Blood.** The [verification driver](../integration/verify.blood) reported
-  zero lint findings, **111/111 VM** and **299/299 native** tests. No cached,
-  skipped, refused or omitted tests. All 49 proof benchmark samples and 56
+  zero lint findings, **111/111 VM** and **311/311 native** tests. No cached,
+  skipped, refused or omitted tests. All 56 proof benchmark samples and 56
   replay samples passed the work and size checks.
 - **Independent replay.** The [compiled Lean checker](../lean/Verify.lean)
-  accepted all 24 standalone modules and 21 graphs, refused each at zero
+  accepted all 24 standalone modules and 24 graphs, refused each at zero
   fuel and rejected requests above the public limits. Both CLIs agreed
-  on **1,786 pairs** (1,274 standalone, 512 graph), including 13 false
+  on **1,827 pairs** (1,274 standalone, 553 graph), including 13 false
   mathematical claims with fresh checksums. The [machine tests](../lean/Checks/Scalar.lean)
   checked all 65,536 inputs to `remaining` and all 256 inputs each to
   [`countdown`](../lean/Checks/Loops.lean) and [`recede`](../lean/Checks/Calls.lean).
-- **BIR and controls.** Compiled Lean validated all 17 BIR files under
-  the selected specifications, including four refutations. There are 16
+- **BIR and controls.** Compiled Lean validated all 20 BIR files under
+  the selected specifications, including five refutations. There are 19
   distinct envelopes: `tie.bir` uses the real `upper.bir` with the lower
   Claim. Each of four ordered substitutions uses two files. All
-  [eight translator controls](BRIDGE.md#translator-faults) required raw
+  [fourteen translator controls](BRIDGE.md#translator-faults) required raw
   acceptance, a match to the intended faulty computation, independent
   validation failure and an observed disagreement. The [offline run](OFFLINE.md#independent-checks)
-  without a Blood executable checked 1,770 pairs and the same 17 BIR files.
-- **Kernel checks.** Lean audited 6,896 declarations in the imported Oath
-  modules. Nine nonzero checker reductions were charged 4,608 ticks total.
-  The eight BIR observations have separate caps of 512 steps and 8,192
-  bytes in aggregate. With only `Quot.sound`, `propext` and `Classical.choice`
+  without a Blood executable checked 1,805 pairs and the same 20 BIR files.
+- **Kernel checks.** Lean audited 7,606 declarations in the imported Oath
+  modules and `Checks.PrimeSpec`. Nine nonzero checker reductions had a
+  total allowance of 4,608 ticks. The fourteen BIR observations allow
+  504 of 512 steps over 7,720 of 8,192 bytes. With only `Quot.sound`,
+  `propext` and `Classical.choice`
   allowed, [the external checker](../lean/README.md#independent-kernel-check)
-  `nanoda` checked **201 theorem roots / 7,226 declarations**. It rejected
-  the export when `Classical.choice` was withheld. The latest optional
-  `--full-artifacts` measurement is from **0.4.0**: 280 roots and 8,436
-  declarations, with all 19 [metered replay units](BENCHMARKS.md#kernel-replay)
-  below 3.5 GiB peak RSS. The 0.4.1 run used the default mode.
+  `nanoda` checked **232 theorem roots / 7,596 declarations** by default
+  and **311 theorem roots / 8,806 declarations** with `--full-artifacts`.
+  Both runs rejected the export when `Classical.choice` was withheld.
+  All 19 [metered units](BENCHMARKS.md#kernel-replay) passed the memory limit.
+- **Prime counters.** [Native tests](../integration/prime_tests.blood)
+  exercised fresh proofs, attachment-free replay and `--budget 0` cache
+  hits. Edits to the square test, divisor, skip condition, array length,
+  stride, stored value, final loop bound and reference invalidated the
+  binding. The correct sieve agrees at 6, and the proposed answer 2
+  fails the `expected` proof. Stock runs gave `π(1,000,000) = 78,498`
+  for both algorithms and `π(10,000,000) = 664,579` for trial division.
+  [Compiled Lean](../lean/Checks/PrimeTests.lean) checked eleven inputs
+  each for trial division and the sieve, all three linked computations,
+  both domains and the `6:3 → 4` point. The [graph suite](../lean/Checks/Graph.lean)
+  replaced 20 selected prime proofs with `Zero` and repaired the checksums.
+  Both checkers rejected every replacement at the affected declaration.
 - **Attachment checking.** [Contract](../integration/attachment_tests.blood),
   [frozen](../integration/frozen_tests.blood) and [slice](../integration/slice_tests.blood)
   proofs produced identical evidence with explicit and short forms.
@@ -193,7 +230,7 @@ for source and artifact identities, timings and resource limits.
   1,364 cases each: all lengths 0–4 over `{0, 1, 2, 2³²−1}` and all four
   keys. Standalone Lean replayed the mathematical graph. This source
   exercise has no independent Lean BIR validation and adds no files to
-  the 111-artifact proof corpus.
+  the 121-artifact proof corpus.
 - **Read-only inputs.** [Blood tests](../integration/slice_tests.blood)
   checked new, cold and zero-budget cached proofs and refutations for all
   eleven slice cases. The stock compiler passed four tests each in VM and
@@ -206,11 +243,11 @@ for source and artifact identities, timings and resource limits.
   input pairs against the structural reference, checking success at the
   exact visit count and exhaustion one visit earlier.
 - **Mathematical sources.** In a separate offline check we used each of
-  the 52 top-level [library files](../math/) as a graph root, including
-  the [immutable library](../math/views.proof). All 52 graphs passed
+  the 53 top-level [library files](../math/) as a graph root, including
+  the [prime library](../math/primes.proof). All 53 graphs passed
   Blood replay from source and bytes and the compiled Lean checker.
-  The eight shipped mathematical graphs matched byte for byte. Across
-  all 45 distributed pairs, `--costs` reproduced the checking totals;
+  The nine shipped mathematical graphs matched byte for byte. Across
+  all 48 distributed pairs, `--costs` reproduced the checking totals;
   declaration fuel and node counts summed to the corresponding module totals.
   The [incorrect vector length](../math/rejected/append_length.proof) failed
   type checking as expected.
@@ -229,7 +266,8 @@ for source and artifact identities, timings and resource limits.
   versions omit only the `@oath` function markers. The overflow at `(2,254)`
   in `example.naive` replays at `midpoint.blood:16:5`, expression `(lo + hi)`.
 - **Mutations.** Tests change [linked clauses and instructions](../oath/bridge_tests.blood),
-  [loop state](../oath/loop_replay_tests.blood), [recursive results](../oath/recursion_replay_tests.blood),
+  [loop state](../oath/loop_replay_tests.blood), [array ownership and bounds](../oath/bytes_tests.blood),
+  [recursive results](../oath/recursion_replay_tests.blood),
   [approved definitions](../oath/claim_tests.blood), [ordered comparisons](../integration/equiv_tests.blood)
   and [imported proofs](../lean/Checks/Graph.lean). Fresh checksums alone
   cannot make a changed obligation match. The [scan tests](../oath/scan_tests.blood)
@@ -284,7 +322,7 @@ Use the [same archive checks as CI](../.github/workflows/verify.yml):
 (
   set -eu
   cd build
-  archive=blood-oath-0.4.1-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz
+  archive=blood-oath-0.4.2-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz
   sha256sum -c "$archive.sha256"
   tar -xzf "$archive" blood-oath/proofs
   cd blood-oath
@@ -306,14 +344,14 @@ small kernel examples and external check as in the [independent workflow](../.gi
 For the [per-artifact proofs](#per-artifact-certification), add
 `--full-artifacts` after `--external` or select `full_artifacts` on a
 manual run of the workflow. The [offline guide](OFFLINE.md) covers
-individual proofs, all four comparisons and the four slice refutations.
-The three manifests cover 111 files without overlap:
+individual proofs, all four comparisons and the five refutations.
+The three manifests cover 121 files without overlap:
 
 | Manifest under `proofs/` | Contents | Files | Bytes |
 |---|---|---:|---:|
 | [SHA256SUMS](../integration/proofs.sha256) | 18 mathematical OCS/OCP pairs | 36 | 761,728 |
-| [GRAPHS.sha256](../integration/graphs.sha256) | 8 mathematical OGS/OGP pairs | 16 | 577,174 |
-| `LINKED.sha256` | 6 contract pairs, 9 frozen pairs, 4 ordered comparisons, 4 OCV3 records and 17 BIR files | 59 | 1,934,667 |
+| [GRAPHS.sha256](../integration/graphs.sha256) | 9 mathematical OGS/OGP pairs | 18 | 633,279 |
+| `LINKED.sha256` | 6 contract pairs, 11 frozen pairs, 4 ordered comparisons, 1 OCV2 and 4 OCV3 records, 20 BIR files | 67 | 2,162,078 |
 
 ### Build history and replay
 
@@ -345,8 +383,8 @@ There are three separate kinds of stored state:
   entry usable. Oath still reconstructs the obligations and checks all
   proof terms on every hit.
 
-We exchanged **all 23 linked results** between the local 0.4.0 and 0.4.1
-builds: six contract pairs, 13 graph pairs and four OCV3 records. All 17
+We exchanged **all 23 shared linked results** between the local 0.4.1 and
+0.4.2 builds: six contract pairs, 13 graph pairs and four OCV3 records. All 17 shared
 BIR files, 18 mathematical module pairs and eight mathematical graph pairs
 were byte-identical across builds. In the linked proofs we compared the
 ordered imports, statement terms, definitions and proof terms, including

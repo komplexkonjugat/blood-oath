@@ -12,15 +12,18 @@ deriving instance Lean.ToExpr for Loc
 deriving instance Lean.ToExpr for Bin
 deriving instance Lean.ToExpr for Bounds
 deriving instance Lean.ToExpr for Access
+deriving instance Lean.ToExpr for Memory
 deriving instance Lean.ToExpr for Instr
+deriving instance Lean.ToExpr for FieldTy
 deriving instance Lean.ToExpr for Plan
 deriving instance Lean.ToExpr for BIR.Function
 deriving instance Lean.ToExpr for Program
-deriving instance Lean.ToExpr for BIR.Expr
+deriving instance Lean.ToExpr for BIR.Expr, ByteExpr
 deriving instance Lean.ToExpr for Test
 deriving instance Lean.ToExpr for Cell
 deriving instance Lean.ToExpr for Tree
 deriving instance Lean.ToExpr for Loop.Body
+deriving instance Lean.ToExpr for Structured.Path
 deriving instance Lean.ToExpr for Calls.Path
 deriving instance Lean.ToExpr for Calls.Body
 deriving instance Lean.ToExpr for Computation

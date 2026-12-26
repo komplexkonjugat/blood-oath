@@ -1,0 +1,103 @@
+import counting
+
+// Inner state is (count, candidate, divisor). The captured continuation
+// resumes the outer loop, including the candidate increment on each exit.
+def Counts -> Type { And(Nat,Nat) }
+def Trial -> Type { And(Nat,Counts) }
+def continue_at(outer: Counts -> Run, c: Nat, t: Nat) -> Run { outer(pair(c,t)) }
+def Active(n: Nat, c: Nat, t: Nat, outer: Counts -> Run) -> Type {
+    And(Tally(n,t,c),And(Le(t,n),Again(n,t,continue_at(outer))))
+}
+def Clear(t: Nat, d: Nat) -> Type {
+    forall(a: Nat) -> Lt(a,d) -> Divisor(t,a) -> Void
+}
+def Tested(t: Nat, d: Nat) -> Type { And(Le(2,d),And(Cursor(d),Clear(t,d))) }
+def testing(n: Nat, outer: Counts -> Run, s: Trial) -> Type {
+    And(Active(n,fst(s),fst(snd(s)),outer),Tested(fst(snd(s)),snd(snd(s))))
+}
+def remaining(n: Nat, s: Trial) -> Nat { left(n,snd(snd(s))) }
+def nonzero(t: Nat, d: Nat) -> Bool { neg(same(remainder(t,d),0)) }
+
+theorem start_test(t: Nat) -> Tested(t,2) {
+    pair(refl,pair(num_le(2,10000001),fn(a,lt,f) => impossible(a,2,lt,fst(f))))
+}
+theorem next_test(t: Nat, d: Nat, h: Tested(t,d), small: Small(d), miss: Holds(nonzero(t,d)))
+    -> Tested(t,d+1) {
+    let c = same(remainder(t,d),0);
+    rw(add_one(d),pair(raise(2,d,fst(h)),pair(rewrite(add_one(d),Cursor,next_cursor(d,small)),
+        fn(a,lt,f) => cases le(d,a) {
+            True(here) =>
+                let eq = le_antisym(a,d,lt,here);
+                let hit = factor_exact(t,d,rewrite(eq,Divisor(t),f));
+                clash(neg(c),miss,neg_false(c,eq_same(remainder(t,d),0,hit)))
+            False(e) => snd(snd(h))(a,not_le(d,a,e),f)
+        })))
+}
+theorem found(t: Nat, d: Nat, lo: Le(2,d), go: Le(d*d,t), hit: Fails(nonzero(t,d))) -> Composite(t) {
+    let b = same(remainder(t,d),0);
+    cases b {
+        True(v) => pair(d,exact_factor(t,d,lo,go,same_eq(remainder(t,d),0,v)))
+        False(e) => void(Composite(t),clash(neg(b),neg_true(b,e),hit))
+    }
+}
+
+// The linked code tests d*d a second time after either way out of &&.
+def decide_count(c: Nat, t: Nat, d: Nat, outer: Counts -> Run) -> Run {
+    let k = continue_at(outer);
+    guard(I64NatBool(d*d),branch(lt(t,d*d),bump(t,c,k),tick(t,c,k)))
+}
+theorem past_square(n: Nat, c: Nat, t: Nat, d: Nat, outer: Counts -> Run,
+                    cap: Small(n), h: Active(n,c,t,outer), test: Tested(t,d), stop: Fails(le(d*d,t)))
+    -> Returns(Answer(n),decide_count(c,t,d,outer)) {
+    let k = continue_at(outer);
+    let yes = not_le(d*d,t,stop);
+    let prime: Prime(t) = pair(fst(fst(h)),fn(f) =>
+        snd(snd(test))(fst(f),factor_passed(t,d,fst(f),snd(f),yes),snd(f)));
+    let ok = add_prime(n,t,c,k,fst(h),fst(snd(h)),cap,snd(snd(h)),prime);
+    visit_guard(Answer(n),I64NatBool(d*d),branch(lt(t,d*d),bump(t,c,k),tick(t,c,k)),
+        square_ok(d,fst(snd(test))),rw(yes,ok))
+}
+theorem early_exit(n: Nat, c: Nat, t: Nat, d: Nat, outer: Counts -> Run, cap: Small(n),
+                   h: Active(n,c,t,outer), test: Tested(t,d), go: Le(d*d,t), hit: Fails(nonzero(t,d)))
+    -> Returns(Answer(n),decide_count(c,t,d,outer)) {
+    let k = continue_at(outer);
+    let ok = skip_value(n,t,c,k,fst(h),fst(snd(h)),cap,snd(snd(h)),found(t,d,fst(test),go,hit));
+    visit_guard(Answer(n),I64NatBool(d*d),branch(lt(t,d*d),bump(t,c,k),tick(t,c,k)),
+        square_ok(d,fst(snd(test))),rw(fail_lt(t,d*d,go),ok))
+}
+
+def trying(outer: Counts -> Run, s: Trial, more: Trial -> Run) -> Run {
+    let c = fst(s);
+    let t = fst(snd(s));
+    let d = snd(snd(s));
+    let done = decide_count(c,t,d,outer);
+    guard(I64NatBool(d*d),branch(le(d*d,t),
+        guard(lt(0,d),branch(nonzero(t,d),
+            guard(I64NatBool(d+1),more(pair(c,pair(t,d+1)))),done)),done))
+}
+theorem trial_progress(n: Nat, outer: Counts -> Run, cap: Small(n))
+    -> Progress(Trial,testing(n,outer),remaining(n),Answer(n),trying(outer)) {
+    fn(s,more,h,resume) =>
+    let c = fst(s);
+    let t = fst(snd(s));
+    let d = snd(snd(s));
+    let active = fst(h);
+    let test = snd(h);
+    let next: Trial = pair(c,pair(t,d+1));
+    let done = decide_count(c,t,d,outer);
+    let inc = guard(I64NatBool(d+1),more(next));
+    let check = branch(nonzero(t,d),inc,done);
+    let divide = guard(lt(0,d),check);
+    visit_guard(Answer(n),I64NatBool(d*d),branch(le(d*d,t),divide,done),square_ok(d,fst(snd(test))),
+        visit_branch(Answer(n),le(d*d,t),divide,done,
+            fn(go) =>
+                let dt = le_trans(d,d*d,t,square_lower(d,fst(test)),go);
+                let dn = le_trans(d,t,n,dt,fst(snd(active)));
+                let small = smaller(d,n,dn,cap);
+                visit_guard(Answer(n),lt(0,d),check,weaken(1,d,fst(test)),
+                    visit_branch(Answer(n),nonzero(t,d),inc,done,
+                        fn(miss) => visit_guard(Answer(n),I64NatBool(d+1),more(next),increment_ok(d,small),
+                            resume(next,pair(active,next_test(t,d,test,small,miss)),decreases(n,d,d+1,dn,next_lt(d)))),
+                        early_exit(n,c,t,d,outer,cap,active,test,go))),
+            past_square(n,c,t,d,outer,cap,active,test)))
+}

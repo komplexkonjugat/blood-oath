@@ -1,4 +1,5 @@
 import Oath.BIR.SliceAdequacy
+import Oath.BIR.Counter
 
 /- A pointwise graph supplies only a domain proof and, for a value
    mismatch, a reference result. Reconstruct the statements and run the
@@ -6,15 +7,6 @@ import Oath.BIR.SliceAdequacy
    observer exhaustion have no corresponding counterexample constructor. -/
 namespace Oath.BIR.Slice
 open Term Model
-
-inductive Failure where
-  | mismatch (expected observed : Nat)
-  | trap (kind : Trap) (site : Origin)
-  deriving Repr, DecidableEq
-
-def Failure.outcome : Failure → Outcome
-  | .mismatch _ v => .normal v
-  | .trap k i => .trap k i
 
 namespace Spec
 variable (c : Spec)

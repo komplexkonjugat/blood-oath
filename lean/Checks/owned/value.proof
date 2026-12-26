@@ -1,0 +1,4 @@
+import double
+
+attach domain := num_le(3,1000000)
+attach expected := refl

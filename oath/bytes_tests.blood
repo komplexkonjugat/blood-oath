@@ -1,0 +1,111 @@
+namespace oath
+
+priv fn byte_template(p: Program, t: Trace) -> str needs { std.sys.Fs } fails { Problem } {
+    let a = specification(REPEATED_PATH,machine_library(p.base)?)?
+    a.add_loops(loop_library(p.base)?)?
+    frozen_template(p,a,frozen_roots(a,t,binding(a.claim,implementation(p)))?)?
+}
+
+test "owned byte arrays keep pre-store values and independent slots" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let p = compile("fn f(n: i64) -> i64 { let a=[5u8; 9]; let b=[17u8; 9]; let i=n.to_u64(); let old=a[i]; a[i]=9u8; b[1]=a[i]; a[1]=old; a[i].to_i64()+b[i].to_i64() }","f")?
+    let t = trace(p)?
+    assert t.owned && t.cycles.len() == 0 && t.scan is .None
+    assert byte_template(p,t)?.contains("machine.Choose(Nat,machine.same(")
+    for i in 0..9 {
+        assert normal_value(p,t,[i],"point update",true)? == (if i == 1 { 14 } else { 26 })
+    }
+    let (trap,_) = confirm_trap(p,t,[9],true)?
+    assert trap.trap == "bounds_check"
+}
+
+test "owned byte arrays cross nested and sequential loop headers without unrolling" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let p = compile("fn f(n: i64) -> i64 { let a=[0u8; 1000001]; let i=2i64; while i*i<=n { if a[i.to_u64()]==0 { let j=i*i; while j<=n { a[j.to_u64()]=1u8; j+=i } }; i+=1 }; let c=0i64; let k=2i64; while k<=n { if a[k.to_u64()]==0 { c+=1 }; k+=1 }; c }","f")?
+    let t = trace(p)?
+    assert t.owned && t.cycles.len() == 3 && t.steps.len() == 3
+    for s in t.cycles { assert s.cells[0].bytes == .Some(1000001) }
+    let goals = byte_template(p,t)?
+    assert goals.contains("fst(s)(snd(s))") && goals.contains("machine.Choose(Nat,machine.same(")
+    assert goals.contains("1000001") && goals.contains("more1(pair(")
+    for (n,r) in [(0u64,0u64),(2,1),(6,3),(9,4),(49,15),(100,25)] {
+        assert normal_value(p,t,[n],"nested marking",true)? == r
+    }
+}
+
+priv fn store_mode(p: Program, bounds: compiler.Bounds) -> Program fails { std.Malformed } {
+    let q = p.clone()
+    let edits = 0u64
+    for b in mut q.module.functions[0].function.blocks {
+        for inst in mut b.insts {
+            let op = inst.op.clone()
+            if op is .StorePlace { place, src } && place.projections.len() == 1 &&
+               place.projections[0] is .Index { index, elem_ty, .. } {
+                let at = place.clone()
+                at.projections[0] = .Index { index, elem_ty, bounds }
+                inst.op = .StorePlace { place: at, src }
+                edits += 1
+            }
+        }
+    }
+    assert edits == 1
+    repack(mut q)?
+    q
+}
+
+test "owned read and write safety distinguish a checked trap from a failed compiler proof" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let p = compile(std.sys.Fs.read_text("lean/Checks/owned/cells.blood")?,"demo.cells")?
+    let t = trace(p)?
+    assert store_mode(p,.Checked)?.bir == p.bir && indexed_variant(p,.Checked)?.bir == p.bir
+    assert (try trace(indexed_variant(p,.Proved,false)?)) is .Err
+    let goals = byte_template(p,t)?
+    for write in [false,true] {
+        let n = if write { 4u64 } else { 2u64 }
+        let (trap,_) = confirm_trap(p,t,[n],true)?
+        assert trap.trap == "bounds_check"
+        for b in [compiler.Bounds.Proved,.IndexMax { max: 0 },.IndexMax { max: 3 }] {
+            let q = if write { store_mode(p,b)? } else { indexed_variant(p,b)? }
+            let u = trace(q)?
+            let changed = byte_template(q,u)?
+            assert p.bir != q.bir && normal_value(q,u,[3],"index zero",true)? == 1
+            if b is .Proved { assert changed == goals }
+            else { assert changed != goals && changed.contains("machine.both(machine.le(") }
+            if b is .IndexMax { max: 3 } {
+                let (checked,_) = confirm_trap(q,u,[n],true)?
+                assert checked.trap == trap.trap
+            } else {
+                assert u.observe([n],true)? is .Fault { kind: .None, .. }
+                assert (try confirm_trap(q,u,[n],true)) is .Err
+                assert try { let _ = execute(q,u,[n])?; false } catch {
+                    blood.eval.Gap { what } => what.contains("bounds") || what.contains("index_max")
+                    blood.eval.Trap { .. } => false
+                }
+            }
+        }
+    }
+}
+
+test "owned slots reject whole-array copies, dynamic storage and invalid initializers" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    for body in ["let a=[3u8; 3]; let b=a; b[n.to_u64()].to_i64()",
+                 "let a=[3u16; 3]; a[n.to_u64()].to_i64()",
+                 "let a=[0u8,1u8,2u8]; a[n.to_u64()].to_i64()"] {
+        let p = compile("fn f(n: i64) -> i64 { $body }","f")?
+        assert (try trace(p)) is .Err
+    }
+    // Vec brings runtime bindings, so the scalar linker refuses it even
+    // before array admission.
+    let vec = "fn f(n: i64) -> i64 { let a=Vec.filled(3,0u8); a[n.to_u64()].to_i64() }"
+    assert (try compile(vec,"f")) is .Err(Problem { why }) && why.contains("self-contained BIR entry")
+    let p = compile(std.sys.Fs.read_text("lean/Checks/owned/cells.blood")?,"demo.cells")?
+    for mode in 0..3 {
+        let q = p.clone()
+        for b in mut q.module.functions[0].function.blocks {
+            for inst in mut b.insts {
+                if inst.op is .MakeArrayRepeat { dst, elem_ty, len, elem } {
+                    if mode == 0 { inst.op = .MakeArrayRepeat { dst, elem_ty, len: len+1, elem } }
+                    else if mode == 1 { inst.op = .MakeArrayRepeat { dst, elem_ty, len, elem: dst } }
+                    else { inst.op = .Copy { dst, src: elem } }
+                }
+            }
+        }
+        assert (try trace(q)) is .Err
+    }
+}

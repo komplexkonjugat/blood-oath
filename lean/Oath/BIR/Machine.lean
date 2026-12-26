@@ -1,6 +1,6 @@
 import Std
 
-/- The pure integer and pair fragment of Blood 0.0.23's BIR v31. No Oath syntax or symbolic
+/- The pure integer, pair and local array fragment of Blood 0.0.23's BIR v31. No Oath syntax or symbolic
    expressions enter the transition function. Registers and slots inhabit
    separate address spaces. The decoder checks their types; in this fragment
    all stored values are nonnegative, with unit represented by zero and
@@ -10,10 +10,11 @@ namespace Oath.BIR
 inductive Ty where
   | unit | bool | u8 | u16 | u32 | u64 | i64 | pair
   | view (size : Option Nat) -- immutable u32 slice or fixed array
+  | bytes (size : Nat) -- owned, local [u8; size]
   deriving DecidableEq, Repr
 
 def Ty.width : Ty → Nat
-  | .unit | .pair | .view _ => 0 | .bool => 1 | .u8 => 8 | .u16 => 16 | .u32 => 32
+  | .unit | .pair | .view _ | .bytes _ => 0 | .bool => 1 | .u8 => 8 | .u16 => 16 | .u32 => 32
   | .u64 | .i64 => 64
 
 def Ty.bits (t : Ty) := if t = .i64 then 63 else t.width
@@ -49,6 +50,12 @@ inductive Access where
   | call (dst id a b : Nat) (site : Origin)
   deriving DecidableEq, Repr
 
+inductive Memory where
+  | fill (dst size src : Nat)
+  | load (dst slot index : Nat) (bounds : Bounds) (site : Origin)
+  | store (slot index src : Nat) (bounds : Bounds) (site : Origin)
+  deriving DecidableEq, Repr
+
 inductive Instr where
   | const (dst : Nat) (type : Ty) (value : Nat)
   | copy (dst src : Loc) (take : Bool)
@@ -62,7 +69,17 @@ inductive Instr where
   | ret (reg : Nat)
   | trap (kind : Trap) (site : Origin)
   | access (op : Access)
+  | memory (op : Memory)
   deriving DecidableEq, Repr
+
+inductive FieldTy where
+  | num | bit | bytes (size : Nat)
+  deriving DecidableEq, Repr
+
+def Ty.field : Ty → FieldTy
+  | .bool => .bit
+  | .bytes n => .bytes n
+  | _ => .num
 
 -- Computed from the decoded blocks. Neither the step function nor the
 -- execution relation uses this decomposition.
@@ -71,7 +88,7 @@ structure Plan where
   header : Nat
   latch : Nat
   captures : List Nat
-  fields : List (Nat × Bool) -- slot, true for Bool and false for Nat
+  fields : List (Nat × FieldTy)
   deriving DecidableEq, Repr
 
 structure Function where
@@ -85,10 +102,16 @@ structure Program where
   params : List Ty
   result : Ty
   blocks : List (List Instr)
-  loop : Option Plan
+  plans : List Plan
   callees : List Function
   recursive : Option Nat
   deriving DecidableEq, Repr
+
+def Program.loop (p : Program) := p.plans.head?
+
+def Program.owned (p : Program) := p.blocks.any fun b => b.any fun
+  | .memory _ => true
+  | _ => false
 
 def Program.lookup (p : Program) : Nat → Option Function
   | 0 => some ⟨p.params,p.result,p.blocks⟩
@@ -115,7 +138,17 @@ def Frame.write (s : Frame α) (dst : Loc) (v : α) (kill : Option Loc := none) 
 inductive Value where
   | word (n : Nat)
   | pair (a b : Nat)
-  deriving DecidableEq, Repr
+  | bytes (size : Nat) (contents : Nat → Nat)
+
+-- A write changes a single observation. No equality of functions is
+-- required to express either the hit law or the frame property.
+def storeByte (a : Nat → Nat) (i v : Nat) := fun j => if j = i then v else a j
+
+theorem load_store_same (a : Nat → Nat) (i v : Nat) : storeByte a i v i = v :=
+  ite_eq_left rfl
+
+theorem load_store_other (a : Nat → Nat) (i v j : Nat) (h : j ≠ i) :
+    storeByte a i v j = a j := ite_eq_right h
 
 -- A saved frame still points at the call instruction. Returning writes
 -- exactly one destination and advances that frame to its successor.
@@ -196,11 +229,36 @@ def arithmetic (ty : Ty) (op : Bin) (inferred : Bool) (site : Origin)
 def leave (saved : List (Saved Value)) (v : Value) : Move :=
   match saved with
   | caller :: rest => .more (caller.resume rest v)
-  | [] => match v with | .word n => .stop (.normal n) | .pair .. => .stop .stuck
+  | [] => match v with | .word n => .stop (.normal n) | _ => .stop .stuck
+
+-- The evaluator checks the compiler-supplied maximum before checking
+-- the real extent. Violating an asserted fact never certifies a trap.
+def atIndex (size i : Nat) (b : Bounds) (site : Origin) (next : Move) : Move :=
+  let allowed := match b with | .indexMax m => decide (i ≤ m) | _ => true
+  if !allowed then .stop (.proofGap site)
+  else if i < size then next
+  else if b = .proved then .stop (.proofGap site) else .stop (.trap .bounds site)
+
+def memoryStep (s : State) : Memory → Move
+  | .fill d n src =>
+    match s.frame.get (.reg src) with
+    | some (.word v) => .more (s.write (.reg d) (.bytes n (fun _ => v)))
+    | _ => .stop .stuck
+  | .load d slot index b site =>
+    match s.frame.get (.slot slot), s.frame.get (.reg index) with
+    | some (.bytes n a), some (.word i) =>
+      atIndex n i b site (.more (s.write (.reg d) (.word (a i))))
+    | _, _ => .stop .stuck
+  | .store slot index src b site =>
+    match s.frame.get (.slot slot), s.frame.get (.reg index), s.frame.get (.reg src) with
+    | some (.bytes n a), some (.word i), some (.word v) =>
+      atIndex n i b site (.more (s.write (.slot slot) (.bytes n (storeByte a i v))))
+    | _, _, _ => .stop .stuck
 
 def step (p : Program) (mode : Mode) (depth : Nat) (s : State) : Move :=
   match s.frame.fetch p s.id with
   | none | some (.access _) => .stop .stuck
+  | some (.memory op) => memoryStep s op
   | some (.const dst _ v) => .more (s.write (.reg dst) (.word v))
   | some (.copy dst src take) =>
     match s.frame.get src with
