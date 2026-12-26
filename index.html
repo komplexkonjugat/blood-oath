@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Blood Oath — every promise has a proof, written in Blood</title>
-  <meta name="description" content="Formal contract verifier and 704-line zero-dependency dependent-type proof kernel written in Blood. Prove linked BIR functions on every permitted input, or get a replayable counterexample.">
+  <meta name="description" content="Formal contract verifier and 704-line zero-dependency dependent-type proof kernel written in Blood. Prove linked BIR functions (including read-only slices and binary search) on every permitted input, or get a replayable counterexample.">
   <meta name="theme-color" content="#090909">
   <meta property="og:title" content="Blood Oath — formal contract verifier for Blood">
-  <meta property="og:description" content="Every promise has a proof, written in Blood. 704-line proof kernel, millisecond portable certificates, verified algorithm substitution, Lean 4 + nanoda BIR certification.">
+  <meta property="og:description" content="Every promise has a proof, written in Blood. 704-line proof kernel, millisecond portable certificates, verified binary search and midpoint substitution, Lean 4 + nanoda BIR certification.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://blood-oath.bloodpkgs.org/">
   <meta property="og:image" content="https://blood-oath.bloodpkgs.org/card.png">
@@ -46,16 +46,16 @@
   <div class="ink-grain" aria-hidden="true"></div>
 
   <div class="topstrip">
-    <span>blood-oath <b>0.3.3</b> · blood 0.0.23 · bir v31</span>
+    <span>blood-oath <b>0.4.0</b> · blood 0.0.23 · bir v31</span>
     <nav class="links" aria-label="Primary">
       <a href="#why">why</a>
       <a href="#midpoint">midpoint</a>
-      <a href="#equiv">equiv</a>
+      <a href="#equiv">slices &amp; equiv</a>
       <a href="#replay">replay</a>
       <a href="#install">install</a>
       <a href="#trust">trust</a>
       <a href="#docs">docs</a>
-      <a class="accent" href="https://github.com/komplexkonjugat/blood-oath/releases/tag/v0.3.3">release v0.3.3</a>
+      <a class="accent" href="https://github.com/komplexkonjugat/blood-oath/releases/tag/v0.4.0">release v0.4.0</a>
       <a class="accent" href="https://github.com/komplexkonjugat/blood-oath">github</a>
     </nav>
   </div>
@@ -72,14 +72,14 @@
     </p>
 
     <p class="links">
-      <a href="#install">install v0.3.3</a>
-      <a href="https://github.com/komplexkonjugat/blood-oath/releases/tag/v0.3.3">linux x86-64 release</a>
+      <a href="#install">install v0.4.0</a>
+      <a href="https://github.com/komplexkonjugat/blood-oath/releases/tag/v0.4.0">linux x86-64 release</a>
       <a href="https://github.com/komplexkonjugat/blood-oath">source on github</a>
       <a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/PROGRESS.md">verification report</a>
     </p>
 
     <p class="caveat">
-      <b>experimental pre-alpha.</b> version <code>0.3.3</code> targets Blood <code>0.0.23</code> and verifies a small, pure scalar subset of Blood. proofs establish properties of linked BIR v31; source lowering, LLVM, and WebAssembly codegen remain <a href="#trust">outside the formal proof</a>.
+      <b>experimental pre-alpha.</b> version <code>0.4.0</code> targets Blood <code>0.0.23</code> and verifies a pure subset of Blood with scalars and read-only slices. proofs establish properties of linked BIR v31; source lowering, LLVM, and WebAssembly codegen remain <a href="#trust">outside the formal proof</a>.
     </p>
 
     <p class="aside">
@@ -92,16 +92,16 @@
         <div class="fact-desc">dependent-type proof kernel in pure Blood. zero dependencies. zero capabilities. zero user axioms.</div>
       </div>
       <div class="fact">
-        <div class="fact-num">1.3<span>–</span>5.3 <span>ms</span></div>
-        <div class="fact-desc">raw certificate replay from scratch — 4.6–7.1&times; faster than standalone compiled Lean. no solver at runtime.</div>
+        <div class="fact-num">1.4<span>–</span>7.8 <span>ms</span></div>
+        <div class="fact-desc">raw certificate replay from scratch — 5.1–8.0&times; faster than standalone compiled Lean on the exact same bytes.</div>
       </div>
       <div class="fact">
-        <div class="fact-num"><span>equiv</span></div>
-        <div class="fact-desc">freeze one Claim. rewrite the code and proofs without acquiring authority to weaken what must be proved.</div>
+        <div class="fact-num">2<sup>32</sup><span>−1</span></div>
+        <div class="fact-desc">verified <code>binary_search</code> reusing proved <code>midpoint_u32</code>, plus caller-level midpoint substitution across unsorted slices.</div>
       </div>
       <div class="fact">
-        <div class="fact-num">238 <span>roots</span></div>
-        <div class="fact-desc">zero-Mathlib Lean 4 + <code>nanoda</code> core soundness, DAG relocation, and independent BIR v31 execution (7,482 decls).</div>
+        <div class="fact-num">201 <span>roots</span></div>
+        <div class="fact-desc">zero-Mathlib Lean 4 + <code>nanoda</code> universal soundness &amp; BIR adequacy (7,226 decls) + 17 compiled-Lean validated BIR files.</div>
       </div>
     </div>
   </header>
@@ -163,7 +163,7 @@
 <span class="ok">PROVED</span>   example.midpoint_u32
   admitted  9,223,372,034,707,292,160 pairs (lo &lt; hi)
   excluded  9,223,372,039,002,259,456 pairs (lo &gt;= hi)
-  cert      15,362 B (.ocp) · 1.26 ms raw replay</code></pre>
+  cert      15,362 B (.ocp) · 1.40 ms raw replay</code></pre>
 
         <p>the range clause alone would allow returning <code>lo</code> every time. the second clause pins the exact floor average across all <b>2<sup>64</sup></b> <code>u32</code> input pairs.</p>
       </div>
@@ -172,29 +172,27 @@
     <section id="equiv">
       <div>
         <span class="sec-num">03</span>
-        <h2>verified substitution</h2>
-        <p>unmodified stock Blood functions. one consumer-approved Claim digest.</p>
+        <h2>slices &amp; substitution</h2>
+        <p>reuse proved callees inside read-only slices, and swap implementations under one pinned Claim.</p>
       </div>
       <div>
-        <p>freeze the domain and mathematical specification once and pin its Claim digest. a human or coding agent can then rewrite the code and replace every proof without gaining authority to narrow the domain or weaken the specification:</p>
-        <pre class="box"><code>f=examples/frozen
-blood-oath claim "$f/repeated.oath" --json
-approved=ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3
+        <p>reuse the <code>midpoint_u32.ocp</code> certificate directly inside Blood <code>binary_search</code> — proving termination, bounds safety on every slice of length <code>0..2<sup>32</sup>&minus;1</code>, exact lower/upper lookup on sorted slices, and caller-level midpoint substitution (while rejecting narrower <code>adjacent</code>-only helpers):</p>
+        <pre class="box"><code>s=examples/slices
+lower=5d5303db771ba803f3838d6caf732a8b542292f74e4b81808c5a531a2ca32d8a
 
-blood-oath equiv "$f/repeated.blood" demo.repeated "$f/double.blood" demo.double \
-  --frozen "$f/repeated.oath" --right-frozen "$f/double.oath" --expect-claim "$approved" \
-  --left-proof "$f/repeated.proof" --right-proof "$f/double.proof" --out build/equiv.ogp
+blood-oath prove examples example.binary_search --frozen "$s/lower.oath" \
+  --expect-claim "$lower" --proof "$s/lower.proof" --callee-proof build/midpoint_u32.ocp \
+  --budget 0 --emit-bir --out build/lower.ogp
 
-blood-oath equiv "$f/repeated.blood" demo.repeated "$f/double.blood" demo.double \
-  --frozen "$f/repeated.oath" --right-frozen "$f/double.oath" --expect-claim "$approved" \
-  --replay build/equiv.ogp</code></pre>
+blood-oath replay examples example.binary_search build/lower.ogp \
+  --frozen "$s/lower.oath" --expect-claim "$lower"</code></pre>
 
-        <p>replay relinks both stock Blood functions (<code>repeated</code> loop vs. <code>double</code> O(1) addition), checks all 8 modules in the combined <code>.ogs</code>/<code>.ogp</code> graph, and confirms concrete admissions on both sides — proving identical normal returns across all <b>1,000,001 inputs</b> (<code>0 &le; x &le; 1,000,000</code>). a faulty <code>x + 1</code> variant returns <mark>refuted</mark> at <code>5</code>: <b>expected 10, observed 6</b>.</p>
+        <p>for unmodified stock Blood functions without inline contracts, freeze the specification once and prove two implementations equivalent via <code>equiv</code> (e.g., <code>repeated</code> loop vs. <code>double</code> O(1) addition across all <b>1,000,001 inputs</b>, or swapping midpoint helpers inside <code>binary_search</code> across unsorted slices). a faulty <code>first_diff</code> comparison or wrong scalar answer returns <mark>refuted</mark> with checked expected vs. observed values.</p>
 
         <ul class="spec">
+          <li><b>read-only slices &amp; bounds:</b> genuine <code>[u32]</code> and <code>[u32; N]</code> entries via <code>EntryAbi.Library</code> without growing the 49-line patch, checking <code>Checked</code>/<code>Proved</code>/<code>IndexMax</code> bounds and multi-slice loops (<code>first_diff</code>).</li>
           <li><b>attach your own proof:</b> run <code>--dump-obligations</code>, fill the <code>.proof</code> holes, pass <code>--proof</code>. proving a new in-fragment function requires <b>zero verifier edits</b>.</li>
-          <li><b>loops &amp; recursion:</b> structured scalar <code>while</code> loops with producer-private invariants, bounded Boolean array scans, and directly recursive functions with 2-scalar tuple returns (<code>bisect</code> &harr; <code>split</code>).</li>
-          <li><b>modular DAGs:</b> independently numbered <code>OGS1</code>/<code>OGP1</code> graphs share checked libraries — <code>math/combined.proof</code> checks <b>33,502 nodes across 27 modules</b> under the unchanged 32,768-node per-module cap.</li>
+          <li><b>loops, recursion &amp; modular DAGs:</b> structured scalar <code>while</code> loops, direct recursion with 2-scalar tuple returns (<code>bisect</code> &harr; <code>split</code>), and independently numbered <code>OGS1</code>/<code>OGP1</code> graphs (<code>lower_swap</code> checks <b>44,159 nodes</b> under the unchanged 32,768-node per-module cap).</li>
         </ul>
       </div>
     </section>
@@ -224,61 +222,77 @@ blood-oath equiv "$f/repeated.blood" demo.repeated "$f/double.blood" demo.double
                 <td class="dim">linked u8</td>
                 <td class="num">7,803</td>
                 <td class="num">15,218 B</td>
-                <td class="num">1.46 ms</td>
-                <td class="num">6.71 ms</td>
+                <td class="num">1.36 ms</td>
+                <td class="num">7.23 ms</td>
               </tr>
               <tr>
                 <td><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/goals/midpoint_u32.txt">midpoint_u32</a></td>
                 <td class="dim">linked u32 (2<sup>64</sup>)</td>
                 <td class="num">7,947</td>
                 <td class="num">15,362 B</td>
-                <td class="num">1.26 ms</td>
-                <td class="num">6.84 ms</td>
+                <td class="num">1.40 ms</td>
+                <td class="num">7.22 ms</td>
               </tr>
               <tr>
                 <td><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/goals/first.txt">first</a></td>
                 <td class="dim">linked scan loop</td>
                 <td class="num">9,140</td>
                 <td class="num">17,731 B</td>
-                <td class="num">1.43 ms</td>
-                <td class="num">7.37 ms</td>
+                <td class="num">1.54 ms</td>
+                <td class="num">7.81 ms</td>
               </tr>
               <tr>
                 <td><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/examples/frozen/repeated.blood">equiv</a></td>
                 <td class="dim">loop &harr; O(1) (10<sup>6</sup>+1)</td>
                 <td class="num">17,409</td>
                 <td class="num">36,943 B</td>
-                <td class="num">2.44 ms</td>
-                <td class="num">17.42 ms</td>
+                <td class="num">2.62 ms</td>
+                <td class="num">18.47 ms</td>
               </tr>
               <tr>
                 <td><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/examples/frozen/bisect.blood">bisect-split</a></td>
                 <td class="dim">recursion &harr; pair</td>
                 <td class="num">20,317</td>
                 <td class="num">40,845 B</td>
-                <td class="num">2.93 ms</td>
-                <td class="num">20.54 ms</td>
-              </tr>
-              <tr>
-                <td><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/math/index.proof">index</a></td>
-                <td class="dim">pure math (stable index)</td>
-                <td class="num">28,595</td>
-                <td class="num">64,474 B</td>
-                <td class="num">4.56 ms</td>
-                <td class="num">29.23 ms</td>
+                <td class="num">3.27 ms</td>
+                <td class="num">21.98 ms</td>
               </tr>
               <tr>
                 <td><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/math/combined.proof">combined</a></td>
                 <td class="dim">pure math DAG (27 mods)</td>
                 <td class="num">33,502</td>
                 <td class="num">77,168 B</td>
-                <td class="num">5.33 ms</td>
-                <td class="num">35.65 ms</td>
+                <td class="num">5.74 ms</td>
+                <td class="num">37.07 ms</td>
+              </tr>
+              <tr>
+                <td><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/examples/first_diff.blood">first_diff</a></td>
+                <td class="dim">two slices</td>
+                <td class="num">37,096</td>
+                <td class="num">80,050 B</td>
+                <td class="num">6.30 ms</td>
+                <td class="num">46.60 ms</td>
+              </tr>
+              <tr>
+                <td><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/examples/binary_search.blood">lower</a></td>
+                <td class="dim">binary search</td>
+                <td class="num">42,451</td>
+                <td class="num">89,856 B</td>
+                <td class="num">7.10 ms</td>
+                <td class="num">54.07 ms</td>
+              </tr>
+              <tr>
+                <td><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/SLICES.md#substitute-a-helper">lower_swap</a></td>
+                <td class="dim">midpoint substitution</td>
+                <td class="num">44,159</td>
+                <td class="num">91,742 B</td>
+                <td class="num">7.76 ms</td>
+                <td class="num">62.17 ms</td>
               </tr>
             </tbody>
           </table>
         </div>
-        <p class="footnote">medians on Ryzen 9 9950X3D Linux x86-64 (<code>env -i PATH=/nonexistent</code>, 1 warm-up + 7 fresh processes). raw replay checks the full certificate against a chosen <code>.ocs</code>/<code>.ogs</code> statement file. full linked source replay in Blood also invokes the compiler/linker, reconstructs BIR obligations, and confirms a concrete admission witness in <code>blood.eval</code> (434–462 ms for <code>midpoint</code>/<code>midpoint_u32</code>/<code>first</code>; see <a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/BENCHMARKS.md">docs/BENCHMARKS.md</a>).</p>
+        <p class="footnote">medians on Ryzen 9 9950X3D Linux x86-64 (<code>PATH=/nonexistent</code>, 1 warm-up + 7 fresh processes). raw replay checks the full certificate against a chosen <code>.ocs</code>/<code>.ogs</code> statement file. full linked source replay in Blood also invokes the compiler/linker, reconstructs BIR obligations, and confirms a concrete admission witness in <code>blood.eval</code> (511 ms for <code>binary_search</code>, 876 ms for <code>lower_swap</code>; see <a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/BENCHMARKS.md">docs/BENCHMARKS.md</a>).</p>
       </div>
     </section>
 
@@ -289,12 +303,12 @@ blood-oath equiv "$f/repeated.blood" demo.repeated "$f/double.blood" demo.double
         <p>linux x86-64 prebuilt archive or clean build from source. no Lean or solver needed at runtime.</p>
       </div>
       <div>
-        <h3>prebuilt release (v0.3.3)</h3>
-        <p>bundles <code>bin/blood-oath</code>, sealed <code>bin/std-store-oath</code>, and all 82 proof/BIR artifacts for zero-build offline replay (<a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/OFFLINE.md">docs/OFFLINE.md</a>):</p>
-        <pre class="box"><code>curl -fsSLO https://github.com/komplexkonjugat/blood-oath/releases/download/v0.3.3/blood-oath-0.3.3-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz
-curl -fsSLO https://github.com/komplexkonjugat/blood-oath/releases/download/v0.3.3/blood-oath-0.3.3-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz.sha256
-sha256sum -c blood-oath-0.3.3-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz.sha256
-tar -xzf blood-oath-0.3.3-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz</code></pre>
+        <h3>prebuilt release (v0.4.0)</h3>
+        <p>bundles <code>bin/blood-oath</code>, sealed <code>bin/std-store-oath</code>, and all 111 proof, counterexample, and BIR artifacts for zero-build offline replay (<a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/OFFLINE.md">docs/OFFLINE.md</a>):</p>
+        <pre class="box"><code>curl -fsSLO https://github.com/komplexkonjugat/blood-oath/releases/download/v0.4.0/blood-oath-0.4.0-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz
+curl -fsSLO https://github.com/komplexkonjugat/blood-oath/releases/download/v0.4.0/blood-oath-0.4.0-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz.sha256
+sha256sum -c blood-oath-0.4.0-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz.sha256
+tar -xzf blood-oath-0.4.0-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz</code></pre>
 
         <h3>build from source (blood 0.0.23)</h3>
         <p>requires <a href="https://github.com/anomalyco/blood/tree/v0.0.23#get-started">Blood 0.0.23</a> (<code>blood-0.0.23-linux-x86_64.tar.gz</code> SHA-256 <code>22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a</code>), Git, and Clang/LLD 21:</p>
@@ -346,10 +360,10 @@ blood-oath prove examples</code></pre>
         </div>
 
         <ul class="spec">
-          <li><b>supported fragment (0.3.3):</b> pure scalar entries (&le; 64 input bits), branches, guarded arithmetic, direct calls, and either one structured <code>while</code> loop, a restricted Boolean scan, or one directly recursive function (including 2-scalar tuple returns). frozen mode supports nonnegative <code>i64</code>. slices, mutable arrays, nested loops, mutual recursion, and effects return <code>UNKNOWN</code>.</li>
-          <li><b>proved in Lean 4 + <code>nanoda</code>:</b> core consistency, soundness, and modular DAG relocation, plus independent BIR v31 operational semantics &amp; execution theorems for 8 serialized programs, both <code>equiv</code> substitutions, and 6 translator-fault controls (<b>238 roots / 7,482 declarations</b>, only <code>Quot.sound</code>, <code>propext</code>, <code>Classical.choice</code>).</li>
-          <li><b>tested:</b> 1,717 Blood&harr;Lean differential pairs, altered proofs/clauses/loops/recursion/dependencies, exhaustive evaluator sweeps, and native execution (<code>105/105</code> VM, <code>272/272</code> native, <code>0</code> lint).</li>
-          <li><b>still trusted:</b> ordinary CLI runs rely on Blood's source lowering, BIR translation, evaluator, Blood <code>oath.core</code> implementation, and runtime. independent Lean BIR theorems bypass the Blood translator for those judgments while trusting the formal BIR v31 model, chosen inputs, and Lean/<code>nanoda</code> kernels. LLVM and WebAssembly codegen remain outside the proof (<a href="https://github.com/komplexkonjugat/blood-oath/blob/main/DESIGN.md#trust-boundaries">DESIGN.md</a>).</li>
+          <li><b>supported fragment (0.4.0):</b> pure scalar entries (&le; 64 input bits), branches, guarded arithmetic, direct calls, one structured <code>while</code> loop, a restricted Boolean scan, or direct recursion (including 2-scalar tuple returns); plus read-only slice entries (<code>[u32]</code>, <code>[u32; N]</code>, <code>u32</code>/<code>u64</code>) with one optional loop and one verified midpoint helper. mutable arrays, nested loops, mutual recursion, and effects return <code>UNKNOWN</code>.</li>
+          <li><b>proved in Lean 4 + <code>nanoda</code>:</b> calculus consistency, checker soundness, modular DAG relocation, and universal BIR v31 operational semantics, adequacy, substitution &amp; refusal theorems across scalars, loops, recursion, and slices (<b>201 roots / 7,226 declarations</b> by default; <b>280 roots / 8,436 declarations</b> with opt-in <code>--full-artifacts</code>; only <code>Quot.sound</code>, <code>propext</code>, <code>Classical.choice</code>).</li>
+          <li><b>compiled Lean validation &amp; tests:</b> standalone compiled Lean validates every distributed certificate plus <b>17 BIR files</b>, 4 substitutions, and 4 slice counterexamples; <b>1,786 Blood&harr;Lean differential pairs</b>, 8 deliberately altered translations, and full native sweeps (<code>105/105</code> VM, <code>289/289</code> native, <code>0</code> lint).</li>
+          <li><b>still trusted:</b> ordinary CLI runs rely on Blood's source lowering, BIR translation, evaluator, Blood <code>oath.core</code> implementation, and runtime. independent Lean BIR checks trust the formal BIR v31 model, chosen inputs, and Lean/<code>nanoda</code> kernels. LLVM and WebAssembly codegen remain outside the proof (<a href="https://github.com/komplexkonjugat/blood-oath/blob/main/DESIGN.md#trust-boundaries">DESIGN.md</a>).</li>
         </ul>
 
         <pre class="box"><code><span class="cm"># reproduce full verification</span>
@@ -369,6 +383,7 @@ blood run integration/verify.blood
         <ul class="spec">
           <li><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/DESIGN.md">DESIGN.md</a> — architecture, verification boundaries, and trust analysis.</li>
           <li><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/kernel/RULES.md">kernel/RULES.md</a> — complete typing, reduction, and certificate rules of the 704-line kernel.</li>
+          <li><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/SLICES.md">docs/SLICES.md</a> — read-only slices, <code>binary_search</code>, helper substitution, and <code>first_diff</code>.</li>
           <li><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/BRIDGE.md">docs/BRIDGE.md</a> — linked BIR translation, loops, direct recursion, and independent validation.</li>
           <li><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/FROZEN.md">docs/FROZEN.md</a> — frozen Claims, <code>equiv</code> substitution, and wrong-value refutations.</li>
           <li><a href="https://github.com/komplexkonjugat/blood-oath/blob/main/docs/PROOFS.md">docs/PROOFS.md</a> — dependent <code>.proof</code> language, modular DAG imports, and attaching proofs.</li>
@@ -378,10 +393,10 @@ blood run integration/verify.blood
 
         <h3>what's next</h3>
         <ol class="spec">
-          <li><b>read-only slices &amp; verified callee reuse (0.4.0):</b> link genuine <code>[u32]</code> entries without growing the 49-line patch, verify Blood <code>binary_search</code> reusing proved <code>midpoint_u32</code>, and support caller-level callee substitution.</li>
-          <li><b>owned mutable arrays &amp; nested loops (0.4.x):</b> pointwise read/write framing, variable-divisor remainder, and verified prime-sieve algorithms backed by Lean BIR memory semantics.</li>
-          <li><b>bitwise ops, packed bitsets &amp; flagship apps (0.5.0+):</b> odd-only packed bitset sieves, Blood's UTF-8 validator, and bridging runtime implementations with <code>math/index.proof</code>.</li>
-          <li><b>closing the executable gap (0.6.0+):</b> proof-directed check elimination (<code>Checked &rarr; Proved/NoWrap</code>) and carrying guarantees past BIR into WebAssembly or native machine code.</li>
+          <li><b>owned mutable arrays &amp; nested loops (0.4.2):</b> pointwise read/write framing (no <code>funext</code>), variable remainder, and verified trial division + byte prime sieve backed by Lean BIR memory semantics.</li>
+          <li><b>bitwise ops &amp; packed bitset sieve (0.5.0):</b> odd-only packed bitset sieve proved equivalent to trial division across <code>0..10,000,000</code>.</li>
+          <li><b>proof-directed check elimination (0.6.0):</b> independently validated <code>Checked &rarr; Proved/NoWrap/NonZero</code> BIR rewrites with <code>--explain-opt</code> agent feedback.</li>
+          <li><b>everyday sequential Blood (0.7.0+):</b> ADTs, typed <code>fails</code> + scalar UTF-8 validation, full signed arithmetic, exclusive <code>mut</code> borrows, collection contracts, Blood <code>index</code>, and first-order <code>needs</code>/<code>provide</code> effect traces.</li>
         </ol>
       </div>
     </section>
