@@ -88,26 +88,30 @@ fn Approved.add_recursion(mut a: Approved, move extra: oath.core.Segment) fails 
 }
 
 fn source_problem(d: oath.proof.Diagnostic) -> Problem {
-    let detail = if d.expected == "" && d.inferred == "" { "" } else { "; expected ${d.expected}, inferred ${d.inferred}" }
-    Problem { why: "${d.file}:${d.at.line}:${d.at.column} ${d.declaration}: ${d.message}$detail" }
+    Problem { why: d.describe(), diagnostic: .Some(d.clone()) }
 }
 
-fn compile_graph(s: oath.math.Sources, machine: oath.core.Segment, template: bool = false,
+fn Meter.compile_graph(mut meter: Meter, s: oath.math.Sources, machine: oath.core.Segment, template: bool = false,
                  loops: Option<oath.core.Segment> = .None, recursion: Option<oath.core.Segment> = .None,
-                 views: Option<oath.core.Segment> = .None)
+                 views: Option<oath.core.Segment> = .None, goals: oath.core.Module = oath.core.Module {})
     -> Vec<oath.core.Segment> fails { Problem }
 {
-    let c = match (try oath.proof.elaborate_graph(s.imports,s.texts,template,.Some(machine.clone()),loops,recursion,views)) {
+    let options = oath.proof.ElabOptions { costs: meter.enabled }
+    let c = match (try oath.proof.elaborate_graph(s.imports,s.texts,template,.Some(machine.clone()),
+                                                  loops,recursion,views,goals,options)) {
         .Ok(result) => result
         .Err(d) => {
             s.locate(mut d)
             fail source_problem(d)
         }
     }
+    if meter.enabled {
+        meter.record(if goals.entries.len() == 0 { "specification" } else { "attachment" },move c.profile)
+    }
     move c.graph
 }
 
-fn specification(path: str, machine: oath.core.Segment) -> Approved needs { std.sys.Fs } fails { Problem } {
+fn Meter.specification(mut meter: Meter, path: str, machine: oath.core.Segment) -> Approved needs { std.sys.Fs } fails { Problem } {
     if machine.deps.len() != 0 { fail Problem { why: "unexpected imports in machine library" } }
     require_pin(machine.spec,MACHINE_SIZE,MACHINE_SHA256)?
     let m = manifest(path)?
@@ -117,8 +121,8 @@ fn specification(path: str, machine: oath.core.Segment) -> Approved needs { std.
         .Ok(s) => s
         .Err(d) => fail source_problem(d)
     }
-    let prefix = compile_graph(sources,machine)?
-    let claim = checked_claim(m,prefix)?
+    let prefix = meter.compile_graph(sources,machine)?
+    let claim = meter.checked_claim(m,prefix)?
     Approved { manifest: m, sources, prefix, claim }
 }
 
@@ -163,6 +167,14 @@ fn Approved.tree(a: Approved) -> Tree {
 struct Roots {
     spec: oath.core.Module = oath.core.Module {}
     roles: Vec<str> = []
+}
+
+// Only source-level role names are in scope while elaborating. The
+// consumer reapplies its own full labels and statement tables in seal_roles.
+fn Roots.goals(r: Roots) -> oath.core.Module {
+    let goals = r.spec.clone()
+    for i in 0..r.roles.len() { goals.entries[i].name = r.roles[i].clone() }
+    goals
 }
 
 fn Roots.add(mut roots: Roots, g: Tree, role: str, suffix: str, term: u32) fails { Problem } {
@@ -263,10 +275,12 @@ fn seal_roles(roots: Roots, mut part: oath.core.Segment) fails { Problem } {
     part.spec = roots.spec.clone()
 }
 
-fn attachment_graph(a: Approved, roots: Roots, path: str) -> oath.proof.GraphFrames needs { std.sys.Fs } fails { Problem } {
+fn Meter.attachment_graph(mut meter: Meter, a: Approved, roots: Roots, path: str)
+    -> oath.proof.GraphFrames needs { std.sys.Fs } fails { Problem }
+{
     let sources = a.sources.clone()
     if (try sources.attach(path)) is .Err(d) { fail source_problem(d) }
-    let graph = compile_graph(sources,a.prefix[0],false,a.loops,a.recursion)?
+    let graph = meter.compile_graph(sources,a.prefix[0],false,a.loops,a.recursion,.None,roots.goals())?
     let last = graph.len()-1
     seal_roles(roots,mut graph[last])?
     require_roots(a,roots,graph)?

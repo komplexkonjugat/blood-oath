@@ -1,0 +1,9 @@
+import views
+
+// Count by filtering the list. Neither order nor uniqueness is assumed.
+def FitsCount(xs: List<Nat>, key: Nat) -> Bool { le(length(Nat,xs),capacity(32)) }
+def Size(xs: List<Nat>, key: Nat) -> Nat { length(Nat,xs) }
+def Always(xs: List<Nat>, key: Nat) -> Bool { True }
+def CountLT(xs: List<Nat>, key: Nat) -> Nat {
+    length(Nat,filter(Nat,fn(x) => lt(x,key),xs))
+}

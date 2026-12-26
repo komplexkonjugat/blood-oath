@@ -8,6 +8,7 @@ struct Parser {
     slots: Map<str, u32> = Map.new<str, u32>()
     owner: str = ""
     compact_literals: bool = false
+    attachment: bool = false
     base: u64 = 0
     declarations: u64 = oath.core.MAX_DECLARATIONS
 }
@@ -257,16 +258,30 @@ priv fn Parser.item(mut p: Parser, statements_only: bool) fails { Diagnostic } {
     if p.tree.items.len() >= p.declarations {
         fail problem(p.at(), "limit", "too many declarations")
     }
-    let theorem = p.eat("theorem")
+    let attach = p.eat("attach")
+    if attach && (!p.attachment || statements_only) {
+        fail problem(p.at(),"attachment","`attach` requires a reconstructed proof obligation")
+    }
+    let theorem = attach || p.eat("theorem")
     if !theorem && !p.eat("def") {
         fail problem(p.at(), "syntax", "expected `def`, `theorem` or `infix`; axioms are unavailable")
     }
     let name = p.name(false)?
     if p.slots.contains(qualified(p.owner,name.text)) { fail problem(name.at, "name", "duplicate declaration `${name.text}`") }
-    let parameters: Vec<Parameter> = if p.sees("(") { p.parameters(false)? } else { [] }
-    p.expect("->")?
-    let result = p.expr(1)?
-    let body = p.body(theorem, statements_only)?
+    let parameters: Vec<Parameter> = []
+    let result: Option<u64> = .None
+    let body: Option<u64> = if attach {
+        if name.text != "entry" && name.text != "live" && name.text != "domain" && name.text != "expected" {
+            fail problem(name.at,"attachment","unexpected attachment role `${name.text}`")
+        }
+        p.expect(":=")?
+        .Some(p.expr(1)?)
+    } else {
+        if p.sees("(") { parameters = p.parameters(false)? }
+        p.expect("->")?
+        result = .Some(p.expr(1)?)
+        p.body(theorem, statements_only)?
+    }
     register(mut p.slots,p.owner,name.text,(p.base+p.tree.items.len()).to_u32())
     p.tree.items.push(Item { name, theorem, parameters, result, body })
 }

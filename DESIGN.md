@@ -13,7 +13,7 @@ The [Lean project](lean/README.md) certifies the calculus, a separate checking a
 
 ## Extending Blood
 
-**Every valid Blood program should remain valid unchanged.** Blood Oath 0.4.0 embeds [Blood 0.0.23](https://github.com/anomalyco/blood/tree/v0.0.23) with a [49-line patch](integration/blood-0.0.23.patch). The patch exposes the ordinary driver and recognizes a bare `@oath` on functions. Naming a function explicitly lets a project use the same source with stock Blood. Dependent types currently live in separate `.proof` files.
+**Every valid Blood program should remain valid unchanged.** Blood Oath 0.4.1 embeds [Blood 0.0.23](https://github.com/anomalyco/blood/tree/v0.0.23) with a [49-line patch](integration/blood-0.0.23.patch). The patch exposes the ordinary driver and recognizes a bare `@oath` on functions. Naming a function explicitly lets a project use the same source with stock Blood. Dependent types currently live in separate `.proof` files.
 
 The [compatibility tests](integration/cli_tests.blood) exercise ordinary packages with both compilers, including Blood's unmodified core tests and dot calls whose visibility changes with the [package dependencies](https://github.com/anomalyco/blood/blob/v0.0.23/docs/guide/packages.md). Verification respects the target's toolchain pin and the compiler's namespace rules for external packages.
 

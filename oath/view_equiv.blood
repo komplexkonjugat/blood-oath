@@ -5,14 +5,16 @@ namespace oath
 
 struct ViewComparison { left: ViewSide, right: ViewSide, subject: [u8;32] }
 
-fn view_comparison(p: Program, q: Program, opt: EquivOptions, graph: Vec<oath.core.Segment>)
+fn view_comparison(p: Program, q: Program, opt: EquivOptions, graph: Vec<oath.core.Segment>, mut meter: Meter)
     -> ViewComparison needs { std.sys.Fs } fails { Problem }
 {
     let bad = Problem { why: "expected the same immutable caller with one selected scalar definition on each side" }
     if !p.views || !q.views || p.leaves.len() != 1 || q.leaves.len() != 1 { fail bad }
     let library = if graph.len() == 0 { view_library(p.base)? } else { graph }
-    let a = approve_views(opt.left.manifest,view_manifest(opt.left.manifest)?,library)?
-    let b = approve_views(opt.right.manifest,view_manifest(opt.right.manifest)?,library)?
+    meter.side = "left "
+    let a = meter.approve_views(opt.left.manifest,view_manifest(opt.left.manifest)?,library)?
+    meter.side = "right "
+    let b = meter.approve_views(opt.right.manifest,view_manifest(opt.right.manifest)?,library)?
     if opt.expected != a.claim || opt.expected != b.claim { fail Problem { why: "structured specification differs from --expect-claim" } }
     if a.prefix.len() != b.prefix.len() { fail bad }
     for i in 0..a.prefix.len() {
@@ -29,10 +31,10 @@ fn view_comparison(p: Program, q: Program, opt: EquivOptions, graph: Vec<oath.co
     ViewComparison { left, right, subject }
 }
 
-fn ViewSide.evidence(s: ViewSide, p: Program, file: str, budget: u64) -> Vec<oath.core.Segment>
+fn ViewSide.evidence(s: ViewSide, p: Program, file: str, budget: u64, mut meter: Meter) -> Vec<oath.core.Segment>
     needs { std.sys.Fs } fails { Problem }
 {
-    let a = if file.ends_with(".ogp") { read_artifact(file)? } else { s.attachment(p,file,budget)? }
+    let a = if file.ends_with(".ogp") { read_artifact(file)? } else { s.attachment(p,file,budget,mut meter)? }
     let graph = a.decode()?
     s.check(graph,graph.len()-1)?
     graph
@@ -81,11 +83,13 @@ fn ViewComparison.equation(c: ViewComparison, graph: Vec<oath.core.Segment>, i: 
     oath.core.Segment { deps: [a.prefix.len()-1,i,j], spec, proofs: [g.close(proof)?] }
 }
 
-fn ViewComparison.compose(c: ViewComparison, p: Program, q: Program, opt: EquivOptions)
+fn ViewComparison.compose(c: ViewComparison, p: Program, q: Program, opt: EquivOptions, mut meter: Meter)
     -> Artifact needs { std.sys.Fs } fails { Problem }
 {
-    let a = c.left.evidence(p,opt.left.proof,opt.budget)?
-    let b = c.right.evidence(q,opt.right.proof,opt.budget)?
+    meter.side = "left "
+    let a = c.left.evidence(p,opt.left.proof,opt.budget,mut meter)?
+    meter.side = "right "
+    let b = c.right.evidence(q,opt.right.proof,opt.budget,mut meter)?
     try {
         let (graph,i,j) = oath.proof.compose(c.left.approved.prefix,a,b)?
         let root = c.equation(graph,i,j)?

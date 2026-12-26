@@ -123,7 +123,7 @@ fn confirm_trap(p: Program, t: Trace, input: Vec<u64>, frozen: bool) -> (Violati
 
 /// Rebuild the goal even for a freshly generated certificate. A rejected
 /// proof is never interpreted as a refutation.
-fn replay(p: Program, e: Evidence) -> Verdict fails { Problem } {
+fn Meter.replay(mut meter: Meter, p: Program, e: Evidence) -> Verdict fails { Problem } {
     let t = trace(p)?
     t.contract_mode()?
     if e.spec.len() == 0 {
@@ -140,6 +140,7 @@ fn replay(p: Program, e: Evidence) -> Verdict fails { Problem } {
         oath.core.Rejection { slot, reason } => fail Problem { why: "core rejected declaration $slot: ${refusal(reason)}" }
     }
     confirm_return(p,t,goal.policy.witness)?
+    meter.module(goal.spec,proofs,used)?
     let (admitted,excluded,total) = goal.policy.counts(t)
     let nodes = 0u64
     for d in goal.spec.entries {

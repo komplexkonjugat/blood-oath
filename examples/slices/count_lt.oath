@@ -1,0 +1,7 @@
+{
+    "version": 2, "mode": "slices", "model": "oath-bir-v4",
+    "target": "audit.count_lt", "callee": "",
+    "inputs": ["[u32]", "u32"], "result": "u32", "witness": [[2,1,2],2],
+    "spec": "tally.proof", "domain": "FitsCount", "limit": "Size",
+    "condition": "Always", "function": "CountLT"
+}

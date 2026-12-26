@@ -74,7 +74,7 @@ test "recursion needs a strict decrease and doubling needs the correct component
         assert text.contains(old)
         std.sys.Fs.write_atomic("$dir/negative.proof",text.replace(old,bad))?
         let r = invoke(exe,dir,["proof","check","negative.proof","--dag"],1)?
-        assert r.stdout.contains("in $lemma [type]")
+        assert r.stdout.contains("in $lemma [E_GOAL_MISMATCH]")
     }
 }
 

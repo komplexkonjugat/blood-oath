@@ -23,10 +23,22 @@ struct Elab {
     current: str = ""
     at: Position = Position {}
     depth: u64 = 0
+    costs: bool = false
+    traversal: u64 = 0
+}
+
+// Charge exactly the same ticks as before. Source traversals (motive
+// construction, rewriting, polynomial syntax) are distinct from the ticks
+// spent by core on synthesis and conversion.
+fn Elab.walk(mut e: Elab, depth: u64) fails { oath.core.Refusal } {
+    e.k.tick(depth)?
+    if e.costs { e.traversal += 1 }
 }
 
 fn Elab.fresh(e: Elab, name: Token) fails { Diagnostic } {
-    if e.locals.len() + e.aliases.len() >= MAX_LOCALS { fail problem(name.at, "limit", "local context limit exceeded") }
+    if e.locals.len() + e.aliases.len() >= MAX_LOCALS {
+        fail e.exhausted(name.at,"local context limit exceeded","locals")
+    }
     if name.text != "_" {
         for bound in e.locals {
             if bound == name.text { fail e.issue(name.at, "name", "duplicate local `$bound`", .None, .None) }
@@ -129,7 +141,7 @@ fn Elab.beta(mut e: Elab, id: u32, depth: u64) -> u32 fails { oath.core.Refusal 
 priv fn Elab.beta_spine(mut e: Elab, id: u32, depth: u64, mut args: Vec<u32>, more: bool)
     -> u32 fails { oath.core.Refusal }
 {
-    e.k.tick(depth)?
+    e.walk(depth)?
     let .App { callee, argument } = e.k.at(id) else { return id }
     let f = e.beta_spine(callee, depth + 1, mut args, true)?
     if e.k.at(f) is .Lam { body, .. } {
@@ -148,9 +160,20 @@ fn Elab.function(mut e: Elab, at: Position, ty: u32) -> Function fails { Diagnos
     Function { domain, body }
 }
 
-fn Elab.convert(mut e: Elab, at: Position, actual: u32, expected: u32) fails { Diagnostic, oath.core.Refusal } {
+fn Elab.convert(mut e: Elab, at: Position, actual: u32, expected: u32, site: str = "goal") fails { Diagnostic, oath.core.Refusal } {
     try { e.k.equal(actual, expected, 0)? } catch {
-        oath.core.Refusal.TypeMismatch => fail e.issue(at, "type", "type mismatch", .Some(expected), .Some(actual))
+        oath.core.Refusal.TypeMismatch => {
+            let d = e.issue(at, "E_GOAL_MISMATCH", "type mismatch", .Some(expected), .Some(actual))
+            d.conversion_site = site.clone()
+            d.budget = .Some(e.headroom("none"))
+            fail move d
+        }
+        oath.core.Refusal.Limit => {
+            let d = e.exhausted(at,"conversion resource limit exceeded","",.Some(expected))
+            d.inferred = e.render(actual,e.locals.len())
+            d.conversion_site = site.clone()
+            fail move d
+        }
         _ => ?
     }
 }
@@ -224,6 +247,15 @@ pub fn compact(g: oath.core.Terms, id: u32, remaining: u64 = oath.core.MAX_SOURC
     move out.table
 }
 
-fn Elab.export(e: Elab, id: u32, remaining: u64) -> oath.core.Terms fails { oath.core.Refusal } {
-    compact(e.k.sig.terms,id,remaining)?
+fn Elab.export(e: Elab, id: u32, remaining: u64) -> oath.core.Terms fails { Diagnostic, oath.core.Refusal } {
+    let out = Export { limit: std.num.min(remaining,oath.core.MAX_SOURCE) }
+    try { let _ = out.visit(e.k.sig.terms,id,0)? } catch {
+        oath.core.Refusal.Limit => {
+            let cause = if out.table.nodes.len() < out.limit { "term_depth" }
+                else if remaining <= oath.core.MAX_SOURCE { "export_nodes" } else { "table_nodes" }
+            fail e.exhausted(e.at,"term export resource limit exceeded",cause,.None,.Some(remaining-out.table.nodes.len()))
+        }
+        _ => ?
+    }
+    move out.table
 }

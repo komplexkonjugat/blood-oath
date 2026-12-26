@@ -22,7 +22,7 @@ priv fn counterexamples(module: str, names: Vec<str>) needs { std.sys.Fs }
         let text = sources.texts.clone()
         text.push("theorem mistaken -> $name { actual_$name }")
         let .Err(d) = try oath.proof.elaborate_sources(text) else { assert false; return }
-        assert d.code == "type" && d.declaration == "mistaken"
+        assert d.code == "E_GOAL_MISMATCH" && d.declaration == "mistaken"
         assert d.expected == name && d.inferred != "" && d.inferred != d.expected
 
         // Get the false statement independently of the failed elaboration.

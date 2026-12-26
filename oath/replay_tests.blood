@@ -1,5 +1,15 @@
 namespace oath
 
+fn generate(p: Program, limit: u64, attachment: Option<str> = .None) -> Evidence needs { std.sys.Fs } fails { Problem } {
+    let meter = Meter {}
+    meter.generate(p,limit,attachment)?
+}
+
+fn replay(p: Program, e: Evidence) -> Verdict fails { Problem } {
+    let meter = Meter {}
+    meter.replay(p,e)?
+}
+
 fn verified(p: Program) -> Verdict needs { std.sys.Fs } fails { Problem } {
     let e = generate(p,MAX_SEARCH)?
     replay(p,e)?

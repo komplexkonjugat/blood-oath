@@ -36,7 +36,7 @@ fn Elab.symmetry(mut e: Elab, p: Path) -> Typed fails { oath.core.Refusal } {
 
 priv fn Elab.congruence(mut e: Elab, at: Position, f: Typed, p: Path) -> Typed fails { Diagnostic, oath.core.Refusal } {
     let pi = e.function(at, f.ty)?
-    e.convert(at, pi.domain, p.carrier)?
+    e.convert(at, pi.domain, p.carrier, "cong domain")?
     let output = e.subst(pi.body, p.left)?
     e.small(at, output)?
     let b = e.lift(output, 1)?
@@ -89,8 +89,8 @@ fn Elab.path_form(mut e: Elab, tree: Syntax, at: Position, name: str, args: Vec<
     let endpoint = p.right
     for i in 1..args.len() {
         let q = e.path(tree, args[i])?
-        e.convert(at, q.carrier, p.carrier)?
-        e.convert(tree.nodes[args[i]].at, q.left, endpoint)?
+        e.convert(tree.nodes[args[i]].at, q.carrier, p.carrier, "trans carrier")?
+        e.convert(tree.nodes[args[i]].at, q.left, endpoint, "trans endpoint")?
         result = e.transport(q, fiber, result.term)?
         endpoint = q.right
     }
@@ -105,10 +105,10 @@ fn Elab.pair_form(mut e: Elab, tree: Syntax, at: Position, name: str, args: Vec<
     if name == "pair" {
         let ty = goal ?? fail e.issue(at, "goal", "`pair` needs an expected Sigma type", .None, .None)
         let args_ty = e.family(at, ty, .Sigma, 2)?
-        let x = e.lower(tree, args[0], .Some(args_ty[0]))?
+        let x = e.lower(tree, args[0], .Some(args_ty[0]), "first component")?
         let bx = e.call(args_ty[1], x.term)?
         let required = e.beta(bx, 0)?
-        let y = e.lower(tree, args[1], .Some(required))?
+        let y = e.lower(tree, args[1], .Some(required), "second component")?
         let term = e.builtin(.Pair, [args_ty[0], args_ty[1], x.term, y.term])?
         return Typed { term, ty }
     }

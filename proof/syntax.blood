@@ -16,6 +16,14 @@ pub struct Position { offset: u64 = 0, line: u64 = 1, column: u64 = 1 }
 pub struct Assumption { name: str, ty: str }
 
 @derive(std.Json)
+pub struct Budget {
+    cause: str
+    fuel_remaining: u64
+    arena_nodes_remaining: u64
+    export_nodes_remaining: Option<u64> = .None
+}
+
+@derive(std.Json)
 pub struct Diagnostic {
     at: Position
     file: str = ""
@@ -25,6 +33,10 @@ pub struct Diagnostic {
     expected: str = ""
     inferred: str = ""
     assumptions: Vec<Assumption> = []
+    @std.Json(omit_empty: true)
+    conversion_site: str = ""
+    @std.Json(omit_empty: true)
+    budget: Option<Budget> = .None
 }
 
 fn problem(at: Position, code: str, message: str) -> Diagnostic {
@@ -58,7 +70,8 @@ struct Item {
     name: Token
     theorem: bool
     parameters: Vec<Parameter>
-    result: u64
+    // Absent only for a body checked against a consumer-supplied role.
+    result: Option<u64>
     body: Option<u64>
 }
 
@@ -98,7 +111,7 @@ fn lex(source: str, origin: Position, limit: u64, qualified: bool = false) -> Ve
         } else if std.text.is_ascii_digit(c) {
             while i < source.len && std.text.is_ascii_digit(bytes[i]) { i += 1 }
         } else if i < source.len && ((c == '=' && (bytes[i] == '=' || bytes[i] == '>')) ||
-            (c == '-' && bytes[i] == '>')) {
+            (c == '-' && bytes[i] == '>') || (c == ':' && bytes[i] == '=')) {
             i += 1
         } else if c != '(' && c != ')' && c != '{' && c != '}' && c != '<' && c != '>' &&
             c != ':' && c != ',' && c != ';' && c != '?' && c != '+' && c != '-' && c != '*' && c != '=' &&

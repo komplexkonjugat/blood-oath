@@ -1,0 +1,10 @@
+import spec
+import interval
+
+attach entry := fn(f,hf,xs,key) =>
+    interval.finish(f,hf,xs,key,below(Nat,identity_key,key),below_down(Nat,identity_key,key))
+
+attach live := fn(f,hf) =>
+    let xs = Link(Nat,1,Link(Nat,1,Empty(Nat)));
+    let ok = goal.entry(f,hf,xs,1,refl);
+    pair(fst(ok),pair(refl,fst(snd(ok))))

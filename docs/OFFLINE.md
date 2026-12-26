@@ -4,7 +4,7 @@ For Linux x86-64, verify the release archive against a checksum you trust
 before extracting it:
 
 ```sh
-archive=blood-oath-0.4.0-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz
+archive=blood-oath-0.4.1-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz
 sha256sum -c "$archive.sha256"
 tar -xzf "$archive"
 cd blood-oath
@@ -13,7 +13,7 @@ cd blood-oath
 Run the following checks from that directory. Keep the executable with
 `bin/std-store-oath` and unset `BLOOD_STD_STORE` so it uses the bundled
 library. No network access, separate Blood installation or Lean installation
-is required. `--version --json` should report Blood Oath `0.4.0`, Blood
+is required. `--version --json` should report Blood Oath `0.4.1`, Blood
 `0.0.23` (revision `f3fc22cb0beab5bef698feaf274a7d472deb61af`) and BIR
 version `31`. Regenerate linked proofs and caches when changing compiler images.
 
@@ -136,6 +136,48 @@ bin/blood-oath prove examples example.binary_search --frozen "$s/lower.oath" \
   --expect-claim "$lower" --proof "$s/lower.proof" --callee-proof proofs/midpoint_u32.ocp \
   --budget 0 --out lower.ogp --emit-bir
 for f in lower.ogs lower.ogp lower.bir; do cmp "$f" "proofs/$f" || exit 1; done
+```
+
+## Try a short attachment
+
+The verifier supplies the statements for `attach entry := ...` and
+`attach live := ...`. The short `first_diff` attachment reproduces both
+packaged files. `--costs` reports fuel, conversion, table sizes and
+remaining budgets for the whole graph, each module and each declaration.
+It adds `costs.checking` and `costs.elaboration` to JSON reports.
+
+```sh
+s=examples/slices
+diff=a5df3ecd1c829b67dc0471a4427461602297671c116db162a6e53caca0abc10a
+bin/blood-oath prove examples example.first_diff --frozen "$s/first_diff.oath" \
+  --expect-claim "$diff" --proof "$s/first_diff_short.proof" --budget 0 \
+  --out first_diff.ogp --costs --json > first_diff.costs.json
+for f in first_diff.ogs first_diff.ogp; do cmp "$f" "proofs/$f" || exit 1; done
+```
+
+The archive also includes a source exercise. Review `tally.proof`:
+`count_lt` must count all words strictly below the key, in any order,
+through length `2³²−1`. Generate its pair locally:
+
+```sh
+count=cc04f940b0e87f9d2578962b0c13e5157ead280836235a5e8912e34d66d271d8
+bin/blood-oath prove "$s/count_lt.blood" audit.count_lt --frozen "$s/count_lt.oath" \
+  --expect-claim "$count" --proof "$s/count_lt_short.proof" --budget 0 \
+  --out count_lt.ogp --costs --json > count_lt.costs.json
+bin/blood-oath replay "$s/count_lt.blood" audit.count_lt count_lt.ogp \
+  --frozen "$s/count_lt.oath" --expect-claim "$count"
+```
+
+The `<=` variant returns 3 instead of 1. Its `attach domain` and
+`attach expected` terms prove the pointwise premises. Both commands
+below print `REFUTED` and exit 1.
+
+```sh
+bin/blood-oath prove "$s/count_lt.blood" audit.count_lt_bug --frozen "$s/count_lt_bug.oath" \
+  --expect-claim "$count" --proof "$s/count_lt_bug.proof" --budget 0 \
+  --counterexample '[[2,1,2],2]:1' --out count_lt_bug.ocv
+bin/blood-oath replay "$s/count_lt.blood" audit.count_lt_bug count_lt_bug.ocv \
+  --frozen "$s/count_lt_bug.oath" --expect-claim "$count"
 ```
 
 ## Regenerate the scalar examples

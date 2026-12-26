@@ -36,7 +36,7 @@ priv fn Elab.bind(mut e: Elab, tree: Syntax, lambda: bool, parameters: Vec<Param
             let f = e.function(at, ty)?
             if param.annotation is .Some(ann) {
                 let declared = e.annotation(tree, ann)?
-                e.convert(at, declared, f.domain)?
+                e.convert(at, declared, f.domain, "binder annotation")?
             }
             expected = .Some(f.body)
             f.domain
@@ -49,7 +49,7 @@ priv fn Elab.bind(mut e: Elab, tree: Syntax, lambda: bool, parameters: Vec<Param
         e.push(param.name, domain)?
     }
     if lambda {
-        let b = e.lower(tree, body, expected)?
+        let b = e.lower(tree, body, expected, "lambda body")?
         let term = e.close(start, b.term, true)?
         let ty = e.close(start, b.ty, false)?
         Typed { term, ty }
@@ -61,6 +61,21 @@ priv fn Elab.bind(mut e: Elab, tree: Syntax, lambda: bool, parameters: Vec<Param
     }
 }
 
+// An attachment already has a closed statement. For a leading lambda,
+// bind checks each domain (including written annotations) and checks the
+// body against the residual goal. Re-converting the entire synthesized Pi
+// here would repeat that last conversion under all the same binders.
+fn Elab.attachment_body(mut e: Elab, tree: Syntax, id: u64, goal: u32) -> u32 fails { Diagnostic, oath.core.Refusal } {
+    let node = tree.nodes[id]
+    if node.form is .Bind { lambda: true, parameters, body } {
+        e.at = node.at
+        e.depth += 1
+        defer { e.depth -= 1 }
+        return e.bind(tree,true,parameters,body,.Some(goal))?.term
+    }
+    e.lower(tree,id,.Some(goal))?.term
+}
+
 fn Elab.small(mut e: Elab, at: Position, carrier: u32) fails { Diagnostic, oath.core.Refusal } {
     if e.k.sort(carrier, 0)? != 0 {
         fail e.issue(at, "universe", "identity requires a carrier in Type", .None, .Some(carrier))
@@ -70,7 +85,7 @@ fn Elab.small(mut e: Elab, at: Position, carrier: u32) fails { Diagnostic, oath.
 priv fn Elab.equality(mut e: Elab, tree: Syntax, left: u64, right: u64) -> Typed fails { Diagnostic, oath.core.Refusal } {
     let x = e.lower(tree, left, .None)?
     e.small(tree.nodes[left].at, x.ty)?
-    let y = e.lower(tree, right, .Some(x.ty))?
+    let y = e.lower(tree, right, .Some(x.ty), "equality operand")?
     let term = e.builtin(.Id, [x.ty, x.term, y.term])?
     Typed { term, ty: e.k.emit(.Universe(0))? }
 }
@@ -104,7 +119,7 @@ priv fn Elab.apply(mut e: Elab, tree: Syntax, callee: u64, args: Vec<u64>, goal:
         let id = args[i]
         let pi = e.function(tree.nodes[id].at, f.ty)?
         let domain = e.k.instantiate(pi.domain, pending.view_of(), 0)?
-        let x = e.lower(tree, id, .Some(domain))?
+        let x = e.lower(tree, id, .Some(domain), "function argument")?
         let term = e.call(f.term, x.term)?
         let delay = i + 1 < args.len() && e.k.at(pi.body) is .Pi { .. }
         let ty = e.k.bind_argument(pi.body, x.term, mut pending, delay, 0)?
@@ -113,11 +128,22 @@ priv fn Elab.apply(mut e: Elab, tree: Syntax, callee: u64, args: Vec<u64>, goal:
     f
 }
 
-fn Elab.lower(mut e: Elab, tree: Syntax, id: u64, goal: Option<u32>) -> Typed fails { Diagnostic, oath.core.Refusal } {
+fn Elab.lower(mut e: Elab, tree: Syntax, id: u64, goal: Option<u32>, site: str = "goal") -> Typed
+    fails { Diagnostic, oath.core.Refusal }
+{
+    try { e.expression(tree,id,goal,site)? } catch {
+        oath.core.Refusal.Limit => fail e.exhausted(tree.nodes[id].at,"elaboration resource limit exceeded","",goal)
+        _ => ?
+    }
+}
+
+priv fn Elab.expression(mut e: Elab, tree: Syntax, id: u64, goal: Option<u32>, site: str) -> Typed
+    fails { Diagnostic, oath.core.Refusal }
+{
     let node = tree.nodes[id]
     let at = node.at
     e.at = at
-    if e.depth >= MAX_NESTING { fail problem(at, "limit", "elaboration nesting limit exceeded") }
+    if e.depth >= MAX_NESTING { fail e.exhausted(at,"elaboration nesting limit exceeded","nesting",goal) }
     e.depth += 1
     defer { e.depth -= 1 }
     let value = match node.form {
@@ -164,22 +190,22 @@ fn Elab.lower(mut e: Elab, tree: Syntax, id: u64, goal: Option<u32>) -> Typed fa
         .Let { name, annotation, value, body } => {
             e.fresh(name)?
             let ty: Option<u32> = if annotation is .Some(ann) { .Some(e.annotation(tree, ann)?) } else { .None }
-            let v = e.lower(tree, value, ty)?
+            let v = e.lower(tree, value, ty, "let annotation")?
             // A local abbreviation may have no uses and vanish from the
             // exported graph. Check its complete expansion before erasing it.
             let frontier = e.k.sig.terms.nodes.len()
             let actual = e.k.infer(v.term, 0)?
-            e.convert(name.at, actual, v.ty)?
+            e.convert(name.at, actual, v.ty, "let value")?
             e.k.truncate(frontier)
             let n = e.aliases.len()
             defer e.aliases.truncate(n)
             let alias = Typed { term: v.term, ty: ty ?? v.ty }
             e.aliases.push(Alias { name: name.text.clone(), scope: e.locals.len(), value: alias })
-            e.lower(tree, body, goal)?
+            e.lower(tree, body, goal, site)?
         }
         .Hole => fail e.issue(at, "hole", "a complete term is required here", goal, .None)
     }
     e.at = at
-    if goal is .Some(expected) { e.convert(at, value.ty, expected)? }
+    if goal is .Some(expected) { e.convert(at, value.ty, expected, site)? }
     value
 }

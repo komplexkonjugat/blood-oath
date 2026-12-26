@@ -1,0 +1,13 @@
+import spec
+import count_inv
+
+attach entry := fn(xs,key,h) =>
+    let legal = both(both(words32(xs),le(length(Nat,xs),capacity(64))),both(le(key,capacity(32)),True));
+    let fit = both_right(legal,FitsCount(xs,key),h);
+    loop_total(Cursor,Counting(xs,key),Remaining(xs),CountResult(xs,key),count_step(xs,key),
+        count_progress(xs,key,fit),pair(0,0),pair(refl,pair(refl,refl)))
+
+attach live :=
+    let xs = Link(Nat,2,Link(Nat,1,Link(Nat,2,Empty(Nat))));
+    let ok = goal.entry(xs,2,refl);
+    pair(fst(ok),pair(refl,fst(snd(ok))))
