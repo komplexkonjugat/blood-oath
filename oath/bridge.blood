@@ -130,7 +130,8 @@ priv fn Tree.invoke(mut g: Tree, leaf: Option<u32>, x: u32, y: u32) -> u32 fails
 fn execution(mut g: Tree, t: Trace, ws: Widths, xs: Vec<u32>, depth: u64 = 0, frozen: bool = false,
                   leaf: Option<u32> = .None)
     -> u32 fails { Problem } {
-    let loop_vars = loop_terms(mut g,t,depth)
+    let steps: Vec<LoopTerms> = []
+    for step in t.steps { steps.push(loop_terms(mut g,t.cycles[step.plan],depth,step.outer.len())) }
     let rec = rec_terms(mut g,t,depth)
     let ids = xs.clone()
     for i in t.inputs..t.values.len() {
@@ -147,7 +148,7 @@ fn execution(mut g: Tree, t: Trace, ws: Widths, xs: Vec<u32>, depth: u64 = 0, fr
             .Formal => g.var(depth+1)
             .Bound(result) => rec.bound(mut g,result)
             .Tuple { first, second } => g.tuple(ids[first],ids[second])
-            .Carried(index) => loop_vars.fields[index]
+            .Carried { step, index } => steps[step].fields[index]
             // scan_step binds xs, i and the continuation at levels 0,1,2.
             .Cursor => g.var(1)
             .Read(index) => { let array = g.var(0); g.app(array,ids[index]) }
@@ -185,12 +186,14 @@ fn execution(mut g: Tree, t: Trace, ws: Widths, xs: Vec<u32>, depth: u64 = 0, fr
             }
             .Continue(next_index) => { let k = g.var(2); g.app(k,ids[next_index]) }
             .Back(index) => {
+                let loop_vars = steps[t.destinations[index]]
                 let state = loop_vars.tuple(mut g,ids,t.states[index])?
                 g.app(loop_vars.more,state)
             }
             .Enter(index) => {
-                let init = loop_vars.tuple(mut g,ids,t.states[index])?
-                loop_vars.enter(mut g,runs[t.step_start],init)
+                let step = t.destinations[index]
+                let init = steps[step].tuple(mut g,ids,t.states[index])?
+                steps[step].enter(mut g,runs[t.steps[step].start],init)
             }
             .Trap { .. } if inner => g.call("abort",[rec.result,rec.zero])
             .Trap { kind: .RequiresViolation, caller: .None, .. } if !frozen => g.call("denied",[])

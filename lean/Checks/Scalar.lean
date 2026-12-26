@@ -143,10 +143,15 @@ private def doubleTests (r : Runner) (dir : System.FilePath) : IO Unit := do
       reconstruct square .frozen == reconstruct inferredSquare .frozen)
   for code in [3,4,30,31] do
     let byInput ← machine (bytes.set (f+107) code)
-    require "division or remainder by a register" ((reconstruct byInput .frozen).isNone &&
-      run byInput 5 0 .frozen == some (.normal (if code == 3 || code == 30 then 1 else 0)) &&
+    let div := code == 3 || code == 30
+    require "only remainder admits a register divisor" ((reconstruct byInput .frozen).isNone == div &&
+      run byInput 5 0 .frozen == some (.normal (if div then 1 else 0)) &&
       run byInput 0 0 .frozen == some (if code < 27 then .trap .divisionByZero (some 0)
         else .proofGap (some 0)))
+    if !div then
+      let a := Expr.input 0
+      require "both remainder modes guard the real divisor" (reconstruct byInput .frozen ==
+        some (.guard (.lt (.lit 0) a) (.returned (.rem a a))))
   let (s,e) ← Oath.Frame.graphFiles (dir / "double.ogs") (dir / "double.ogp")
   let .ok g := Oath.Frame.decodeGraph s e | throw (IO.userError "double graph")
   require "frozen validation" (doubleClaim.validate bytes g && doubleClaim.validate inferred g)

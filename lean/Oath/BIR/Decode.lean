@@ -333,7 +333,7 @@ def slotChanges : List (Option Bool) → List (Instr × Option (Nat × Bool)) �
 
 -- A body-local temporary may be live on the latch and dead at first
 -- entry. Recompute the join from scratch instead of accepting arbitrary
--- Maybe annotations. In this single-loop fragment a last store or take
+-- Maybe annotations. In a finite CFG a last store or take
 -- reaches every possible destination along a simple path.
 def checkJoins (blocks : List (List Instr)) (os : List Ownership) (ns np : Nat) : Bool := Id.run do
   if !os.any (fun o => o.initialized.any Option.isNone) then return true
@@ -435,7 +435,7 @@ def walk (blocks : List (List Instr)) (os : List Ownership) :
 structure Body where
   fn : Function
   regs : List Ty
-  plan : Option Plan
+  plans : List Plan
   exported : Option (List Nat)
 
 def targets (blocks : List (List Instr)) :=
@@ -521,8 +521,9 @@ def functionBody (types : List Ty) (id : Nat) (library := false) : Read Body := 
   guard (written.Nodup ∧ (!library || written.all fun i => !(regs[i]?.any Ty.isView)))
   guard (checkJoins blocks os ns np)
   let some back := walk blocks os 256 [⟨0,[],(List.range np).map Loc.slot⟩] [] [] | failure
-  let some plan := CFG.validate blocks slots np back | failure
-  return ⟨⟨args.map Prod.snd,result,blocks⟩,regs,plan,exported⟩
+  guard (!library || back.length ≤ 1)
+  let some plans := CFG.plans blocks slots np back | failure
+  return ⟨⟨args.map Prod.snd,result,blocks⟩,regs,plans,exported⟩
 
 -- Resolve calls only after reading all signatures. Remove the single
 -- allowed self edge; all remaining edges must form a reachable DAG.
@@ -531,14 +532,14 @@ def link (bodies : List Body) (name : List Nat) : Option Program := do
   let mut recursive := none
   let mut edges := []
   for (body,i) in bodies.zipIdx do
-    guard (bodies.length = 1 ∨ body.plan.isNone)
+    guard (bodies.length = 1 ∨ body.plans.isEmpty)
     for ins in body.fn.blocks.flatten do
       if let .call dst j arg _ := ins then
         let callee ← bodies[j]?
         guard (callee.fn.params = [← body.regs[arg]?] ∧ body.regs[dst]? = some callee.fn.result)
     let js := targets body.fn.blocks
     if i ∈ js then
-      guard (recursive.isNone ∧ body.plan.isNone)
+      guard (recursive.isNone ∧ body.plans.isEmpty)
       recursive := some i
     edges := edges ++ [js.erase i]
   let mut reached := [0]
@@ -549,7 +550,7 @@ def link (bodies : List Body) (name : List Nat) : Option Program := do
       !done.contains i && (edges[i]?.getD []).all (done.contains ·)
     done := i :: done
   guard (reached.length = bodies.length)
-  return ⟨name,head.fn.params,head.fn.result,head.fn.blocks,head.plan,bodies.tail.map (·.fn),recursive⟩
+  return ⟨name,head.fn.params,head.fn.result,head.fn.blocks,head.plans,bodies.tail.map (·.fn),recursive⟩
 
 def envelope : Read Program := do
   [66,73,82,1,31].forM expect

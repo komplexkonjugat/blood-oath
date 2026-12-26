@@ -213,6 +213,31 @@ theorem remainder (a : Denotes D x n) (b : Denotes D y d) (nz : 0 < d) :
     ((two (L .divmod) (numeral n) (numeral d)).conv.trans (L.division d nz n))
   exact (two (L .remainder) x y).conv.trans ((Conv.arg _ pair).trans (.root .snd))
 
+-- A symbolic expression is total even in an unchosen arm. At divisor
+-- zero the library resets the second projection on each successor.
+-- The separate guard prevents this value from justifying a BIR step.
+theorem guarded_rem (a : Denotes D x n) (b : Denotes D y d) :
+    Denotes D (glob 79 ⋆ x ⋆ y) (if d = 0 then 0 else n%d) := by
+  split
+  · subst d
+    have pair := ((Conv.arg (glob 77) a).app b).trans
+      (two (L .divmod) (numeral n) Z).conv
+    refine (two (L .remainder) x y).conv.trans ((Conv.arg _ pair).trans ?_)
+    change Denotes D (proj .second N N
+      (foldN (andT N N) (mkPair N N Z Z) (divideStep Z) n)) 0
+    clear a pair
+    induction n with
+    | zero => exact (Conv.arg _ (.root .nz)).trans (.root .snd)
+    | succ n ih =>
+      let prev := foldN (andT N N) (mkPair N N Z Z) (divideStep Z) n
+      have e : Conv D (divideStep Z ⋆ numeral n ⋆ prev) (glob 76 ⋆ Z ⋆ prev) :=
+        (two (Red.refl (a := divideStep Z)) _ _).conv
+      have c := L.lt (m := 1) (.arg S ih) (y := Z) (n := 0) (.refl _)
+      refine (Conv.arg _ ((unfold_succ _ _ _ n).conv.trans
+        (e.trans ((two (L .advance) _ _).conv.trans (L.choose (andT N N) c _ _))))).trans ?_
+      exact .root .snd
+  · exact L.remainder a b (Nat.pos_of_ne_zero ‹_›)
+
 theorem fits (a : Denotes D x n) (w : Denotes D width bits) :
     Truth D (lessEq x (glob 45 ⋆ width)) (decide (n < 2 ^ bits)) := by
   have e : (n ≤ 2 ^ bits - 1) = (n < 2 ^ bits) := by

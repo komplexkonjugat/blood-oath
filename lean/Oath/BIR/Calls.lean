@@ -31,7 +31,7 @@ def liftExpr : Expr → Expr
   | .sub a b => .sub (liftExpr a) (liftExpr b)
   | .mul a b => .mul (liftExpr a) (liftExpr b)
   | .div a d => .div (liftExpr a) d
-  | .rem a d => .rem (liftExpr a) d
+  | .rem a d => .rem (liftExpr a) (liftExpr d)
   | .half a => .half (liftExpr a)
 
 def liftTest : Test → Test

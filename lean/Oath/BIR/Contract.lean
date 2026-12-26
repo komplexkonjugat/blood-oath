@@ -16,8 +16,8 @@ def Expr.inScope (arity : Nat) : Expr → Bool
   | .input i => i < arity
   | .field _ => false
   | .lit n => n ≤ 64
-  | .add a b | .sub a b | .mul a b => a.inScope arity && b.inScope arity
-  | .div a d | .rem a d => a.inScope arity && d < 64
+  | .add a b | .sub a b | .mul a b | .rem a b => a.inScope arity && b.inScope arity
+  | .div a d => a.inScope arity && d < 64
   | .half a => a.inScope arity
 
 def Test.inScope (arity : Nat) : Test → Bool

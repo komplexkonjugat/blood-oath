@@ -21,6 +21,7 @@ deriving instance Lean.ToExpr for Test
 deriving instance Lean.ToExpr for Cell
 deriving instance Lean.ToExpr for Tree
 deriving instance Lean.ToExpr for Loop.Body
+deriving instance Lean.ToExpr for Structured.Path
 deriving instance Lean.ToExpr for Calls.Path
 deriving instance Lean.ToExpr for Calls.Body
 deriving instance Lean.ToExpr for Computation

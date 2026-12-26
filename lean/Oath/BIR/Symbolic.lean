@@ -13,7 +13,7 @@ inductive Expr where
   | sub (x y : Expr)
   | mul (x y : Expr)
   | div (x : Expr) (pred : Nat) -- the constant divisor is pred+1
-  | rem (x : Expr) (pred : Nat)
+  | rem (x d : Expr)
   | half (x : Expr)
   deriving Repr, DecidableEq
 
@@ -77,7 +77,9 @@ def Expr.atState (x : Nat → Nat) (s : Values) : Expr → Nat
   | .sub a b => a.atState x s - b.atState x s
   | .mul a b => a.atState x s * b.atState x s
   | .div a d => a.atState x s / (d+1)
-  | .rem a d => a.atState x s % (d+1)
+  | .rem a d =>
+    let b := d.atState x s
+    if b = 0 then 0 else a.atState x s % b
   | .half a => a.atState x s / 2
 
 def Test.atState (x : Nat → Nat) (s : Values) : Test → Bool
@@ -145,10 +147,7 @@ def calculate (t : Ty) (a b : Expr) : Bin → Option (Cell × Option Test)
       let q := if t ≠ .i64 ∧ d = 1 then Expr.half a else .div a d
       some (.num q,some (.lt (.lit 0) b))
     | _ => none
-  | .rem =>
-    match b with
-    | .lit (d+1) => some (.num (.rem a d),some (.lt (.lit 0) b))
-    | _ => none
+  | .rem => if b = .lit 0 then none else some (.num (.rem a b),some (.lt (.lit 0) b))
   | .eq => some (.bit (.eq a b),none)
   | .ne => some (.bit (.ne a b),none)
   | .lt => some (.bit (.lt a b),none)
@@ -160,8 +159,8 @@ def calculate (t : Ty) (a b : Expr) : Bin → Option (Cell × Option Test)
 -- exponentially large expression on export. Check before every extension.
 def Expr.depth : Expr → Nat
   | .input _ | .field _ | .lit _ => 0
-  | .half a | .div a _ | .rem a _ => a.depth+1
-  | .add a b | .sub a b | .mul a b => max a.depth b.depth+1
+  | .half a | .div a _ => a.depth+1
+  | .add a b | .sub a b | .mul a b | .rem a b => max a.depth b.depth+1
 
 def constant (t : Ty) (v : Nat) : Option Cell :=
   if t = .bool then

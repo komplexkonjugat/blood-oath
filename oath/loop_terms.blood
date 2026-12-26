@@ -12,10 +12,10 @@ struct LoopTerms {
     pairs: Vec<(u32,u32)> = []
 }
 
-priv fn loop_terms(mut g: Tree, t: Trace, depth: u64) -> LoopTerms {
-    let s = t.cycle ?? return LoopTerms { fuel: 0, state: 0, more: 0 }
+priv fn loop_terms(mut g: Tree, s: Loop, depth: u64, outer: u64) -> LoopTerms {
     let nat = g.prim(.Nat)
-    let out = LoopTerms { fuel: g.var(depth), state: nat, more: g.var(depth+2) }
+    let level = depth + 2*outer
+    let out = LoopTerms { fuel: g.var(depth), state: nat, more: g.var(level+2) }
     for j in 0..s.cells.len() {
         let v = s.cells[s.cells.len()-1-j]
         let ty = if v.width == 1 { g.prim(.Bool) } else { nat }
@@ -24,7 +24,7 @@ priv fn loop_terms(mut g: Tree, t: Trace, depth: u64) -> LoopTerms {
         out.pairs.push((ty,family))
         out.state = g.call("And",[ty,out.state])
     }
-    let rest = g.var(depth+1)
+    let rest = g.var(level+1)
     for i in 0..out.pairs.len() {
         let (ty,family) = out.pairs[out.pairs.len()-1-i]
         out.fields.push(g.builtin(.First,[ty,family,rest]))

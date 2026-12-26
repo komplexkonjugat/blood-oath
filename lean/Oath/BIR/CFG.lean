@@ -63,4 +63,47 @@ def validate (blocks : List (List Instr)) (slots : List Ty) (args : Nat)
   let (fixed,cells) := needed.partition fun (_,i) => i < args && i ∉ changed
   return some ⟨pre,header,latch,fixed.map Prod.snd,cells.map fun (t,i) => (i,t == .bool)⟩
 
+-- For multiple cuts, compute closure on the original graph. A read
+-- can be exposed across an inner latch and a later enclosing visit.
+private def reach (bs : List (List Instr)) (start skip : Nat) : List Nat := Id.run do
+  let mut seen := [start]
+  for _ in [:bs.length] do
+    let next := (seen ++ seen.flatMap fun i =>
+      (successors (bs[i]?.getD [])).erase skip).eraseDups
+    if next == seen then break
+    seen := next
+  return seen
+
+private def liveIn (bs : List (List Instr)) : List (List Nat) := Id.run do
+  let mut live := List.replicate bs.length []
+  for _ in [:bs.length] do
+    let next := bs.map fun ops =>
+      ops.foldr before ((successors ops).flatMap fun i => live[i]?.getD []).eraseDups
+    if next == live then break
+    live := next
+  return live
+
+def plans (bs : List (List Instr)) (slots : List Ty) (args : Nat)
+    (back : List (Nat × Nat)) : Option (List Plan) := do
+  if back.length ≤ 1 then return (← validate bs slots args back).toList
+  guard (back.length ≤ 8 ∧ (back.map Prod.snd).Nodup)
+  let cut := bs.zipIdx.map fun (ops,i) => if i ∈ back.map Prod.fst then [] else ops
+  let _ ← gather bs.length bs.length cut bs.length (List.range bs.length) []
+  let live := liveIn bs
+  let changed := bs.flatten.filterMap writes
+  back.mapM fun (latch,header) => do
+    guard (header ≠ 0 ∧ header ≠ latch)
+    let [pre] := bs.zipIdx.filterMap fun (b,i) =>
+        if header ∈ successors b && i != latch then some i else none
+      | none
+    guard ((← bs[pre]?).getLast? = some (.jump header))
+    guard ((← bs[latch]?).getLast? = some (.jump header))
+    let body := reach bs header header
+    guard (latch ∉ reach bs 0 header ∧ latch ∈ body)
+    guard (body.any fun i => (bs[i]?.getD []).getLast?.any fun | .ret _ => true | _ => false)
+    let reads ← live[header]?
+    let needed := slots.zipIdx.filter fun (_,i) => i ∈ reads
+    let (fixed,cells) := needed.partition fun (_,i) => i < args && i ∉ changed
+    return ⟨pre,header,latch,fixed.map Prod.snd,cells.map fun (t,i) => (i,t == .bool)⟩
+
 end Oath.BIR.CFG

@@ -106,16 +106,22 @@ theorem calculate_sound (h : calculate t a b op = some (v,c))
       · rename_i e; cases h; rw [e.2]; rfl
       · cases h; rfl
   | rem =>
-    cases b <;> try contradiction
-    rename_i d
-    cases d with
-    | zero => contradiction
-    | succ d => cases h; rfl
+    rw [calculate] at h
+    split at h
+    · contradiction
+    cases h
+    simp only [Option.map_some,Option.getD_some,Test.atState,arithmetic,Cell.atState,Expr.atState]
+    split
+    · rename_i nz; simp only [ite_eq_right (Nat.ne_of_gt (of_decide_eq_true nz))]
+    · rename_i zero; rw [ite_eq_left (Nat.eq_zero_of_not_pos (mt decide_eq_true zero))]
+      cases inf
+      · exact ⟨.trap .divisionByZero site,rfl,by nofun,rfl⟩
+      · exact ⟨.proofGap site,rfl,by nofun,rfl⟩
 
 def Simulates (δ : State → Move) (s : Frame Value) (r : Result) :=
   ∃ o, Finishes δ (.top s) o ∧ o ≠ .stuck ∧ o.observe = r
 
-private theorem Simulates.prepend (h : Simulates δ t r) (e : δ (.top s) = .more (.top t)) :
+theorem Simulates.prepend (h : Simulates δ t r) (e : δ (.top s) = .more (.top t)) :
     Simulates δ s r := by
   obtain ⟨o,fin,ok,eq⟩ := h
   exact ⟨o,.more e fin,ok,eq⟩
@@ -147,7 +153,7 @@ theorem collected (h : collect s fields = some xs) (a : Agrees x w s f)
       rw [r]
       cases b <;> simp [Plan.variable,Cell.atState,Test.atState,Expr.atState,transfer,eq]
 
-private theorem finish_sound (h : Cut.finish edge s = some t) (a : Agrees x w s f) :
+theorem Cut.finish_sound (h : Cut.finish edge s = some t) (a : Agrees x w s f) :
     ∃ xs, t = .resume xs ∧
       Agrees x (transfer x w xs) edge.plan.abstractFrame (f.goto edge.plan.header) := by
   unfold Cut.finish at h
@@ -213,7 +219,7 @@ theorem explore_sound (h : explore p mode cut fuel s = some tree)
         by_cases eq : j = edge.plan.header
         · subst j
           simp only [ite_true] at rest
-          obtain ⟨xs,rfl,ready⟩ := finish_sound rest a
+          obtain ⟨xs,rfl,ready⟩ := Cut.finish_sound rest a
           exact resume edge rfl _ _ ready (ok rfl)
         · simp only [ite_eq_right eq] at rest
           exact ih rest (a.goto j) ok

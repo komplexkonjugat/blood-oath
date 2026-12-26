@@ -43,7 +43,7 @@ def Expr.render (enc : Encoding) (ρ : Nat → Term) (φ : Bindings) : Expr → 
   | .mul a b => enc.product ⋆ a.render enc ρ φ ⋆ b.render enc ρ φ
   | .half a => glob 52 ⋆ a.render enc ρ φ
   | .div a d => glob 78 ⋆ a.render enc ρ φ ⋆ numeral (d+1)
-  | .rem a d => glob 79 ⋆ a.render enc ρ φ ⋆ numeral (d+1)
+  | .rem a d => glob 79 ⋆ a.render enc ρ φ ⋆ d.render enc ρ φ
 
 def Test.render (enc : Encoding) (ρ : Nat → Term) (φ : Bindings) : Test → Term
   | .lit b => boolean b
@@ -171,7 +171,7 @@ theorem expr (e : enc.supported D) (h : ∀ i, Denotes D (ρ i) (x i))
   | mul _ _ p q => exact L.product e.mul p q
   | half _ p => exact L.half p
   | div _ d p => exact L.quotient p (.refl _) (Nat.succ_pos d)
-  | rem _ d p => exact L.remainder p (.refl _) (Nat.succ_pos d)
+  | rem _ _ p q => exact L.guarded_rem p q
 
 theorem condition (e : enc.supported D) (h : ∀ i, Denotes D (ρ i) (x i))
     (s : Reads D φ w) (c : Test) : Truth D (c.render enc ρ φ) (c.atState x w) := by

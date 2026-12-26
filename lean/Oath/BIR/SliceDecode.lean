@@ -25,7 +25,7 @@ def viewType (prior : List Ty) : Read Ty := do
   | _ => failure
 
 def program (name : List Nat) (b : Body) : Program :=
-  ⟨name,b.fn.params,b.fn.result,b.fn.blocks,b.plan,[],none⟩
+  ⟨name,b.fn.params,b.fn.result,b.fn.blocks,b.plans,[],none⟩
 
 def envelope : Read Image := do
   [66,73,82,1,31].forM expect
@@ -69,7 +69,7 @@ def envelope : Read Image := do
   let calls := targets main.blocks
   guard (calls.length = ids.tail.length ∧ ids.tail.all calls.contains)
   let leaves ← (ids.tail.zip rest).mapM fun (id,b,name) => do
-    guard (b.fn.params = [.u32,.u32] ∧ b.fn.result = .u32 ∧ b.plan.isNone ∧
+    guard (b.fn.params = [.u32,.u32] ∧ b.fn.result = .u32 ∧ b.plans.isEmpty ∧
       (targets b.fn.blocks).isEmpty)
     return (id, program name b)
   return ⟨main,leaves⟩

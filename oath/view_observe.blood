@@ -35,7 +35,7 @@ fn Trace.validate_args(t: Trace, args: Vec<ViewArg>) fails { Problem } {
 fn Trace.observe_views(t: Trace, args: Vec<ViewArg>, leaves: Vec<LeafTrace>) -> Outcome fails { Problem } {
     t.validate_args(args)?
     let input: Vec<u64> = [a.word for a in args]
-    let state: Vec<u64> = if t.cycle is .Some(s) { Vec.filled(s.cells.len(),0u64) } else { [] }
+    let state: Vec<u64> = []
     let current = Activation {}
     let cost = t.values.len()+t.events.len()+1
     for v in t.values {
@@ -50,8 +50,8 @@ fn Trace.observe_views(t: Trace, args: Vec<ViewArg>, leaves: Vec<LeafTrace>) -> 
         if work < cost { break }
         work -= cost
         let result = t.visit(input,0,true,current,mut state,args,leaves)?
-        if !(result is .Repeat) { return result }
-        current.resume = t.step_start
+        let .Repeat(start) = result else { return result }
+        current.resume = start
     }
     fail Problem { why: "structured observation budget exhausted" }
 }

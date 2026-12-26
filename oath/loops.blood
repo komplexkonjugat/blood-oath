@@ -1,5 +1,5 @@
-/// Recover a single natural loop from edges, independently of block numbers,
-/// source loop markers and the proof. A join is not a second back edge.
+/// Recover natural loops from edges, independently of block numbers,
+/// source loop markers and the proof. Each header has its own live slots.
 namespace oath
 
 struct Loop {
@@ -13,6 +13,15 @@ struct Loop {
     cells: Vec<Scalar> = []
 }
 
+// A step is shared by all entries under the same enclosing continuations.
+// On exit the next header may start a fresh step or resume any ancestor.
+struct LoopStep {
+    plan: u64
+    outer: Vec<u64>
+    start: u64 = 0
+    resumed: bool = false
+}
+
 priv fn successors(b: compiler.BirBlock) -> Vec<u32> fails { Problem } {
     match b.term {
         .Jump { target } => [target]
@@ -22,10 +31,9 @@ priv fn successors(b: compiler.BirBlock) -> Vec<u32> fails { Problem } {
     }
 }
 
-// Search from the entry with an explicit gray stack. With exactly one
-// edge to an ancestor, postorder is a reverse topological order after
-// cutting it. Require a unique Jump from outside and a unique Jump back.
-priv fn scalar_loop(p: Program) -> Option<Loop> fails { Problem } {
+// Search from the entry with an explicit gray stack. Postorder is a
+// reverse topological order after cutting the edges to gray ancestors.
+priv fn scalar_loops(p: Program) -> Vec<Loop> fails { Problem } {
     let m = p.module
     let f = m.functions[0].function
     let n = f.blocks.len()
@@ -33,7 +41,7 @@ priv fn scalar_loop(p: Program) -> Option<Loop> fails { Problem } {
     let todo: Vec<(u32,u32,bool)> = [(0,0,false)]
     let order: Vec<u32> = []
     let visited = 0u64
-    let back: Option<(u32,u32)> = .None
+    let back: Vec<(u32,u32)> = []
     while todo.len() > 0 {
         let (from,i,done) = todo.pop() ?? fail Problem { why: "missing DFS frame" }
         let at = i.to_u64()
@@ -42,8 +50,10 @@ priv fn scalar_loop(p: Program) -> Option<Loop> fails { Problem } {
             color[at] = 2
             order.push(i)
         } else if color[at] == 1 {
-            if back is .Some { fail Problem { why: "multiple loop back edges" } }
-            back = .Some((from,i))
+            if back.len() >= 8 || p.views && back.len() != 0 {
+                fail Problem { why: "too many loop headers" }
+            }
+            back.push((from,i))
         } else if color[at] == 0 {
             if visited >= 2048 { fail Problem { why: "symbolic path budget exhausted" } }
             visited += 1
@@ -52,40 +62,53 @@ priv fn scalar_loop(p: Program) -> Option<Loop> fails { Problem } {
             for dest in successors(f.blocks[at])? { todo.push((i,dest,false)) }
         }
     }
-    let (latch,header) = back ?? return .None
-    if order.len() != n || n > 2048 || header == 0 || header == latch {
-        fail Problem { why: "expected one reachable structured loop with a preheader" }
+    if back.len() == 0 { return [] }
+    if order.len() != n || n > 2048 { fail Problem { why: "unreachable blocks in loop graph" } }
+    let required = 0u64
+    for check in p.sources[0].checks { if !check.promise { required += 1 } }
+    let plans: Vec<Loop> = []
+    for (latch,header) in back {
+        if header == 0 || header == latch || plans.any(|s| s.header == header) {
+            fail Problem { why: "expected a unique loop latch and a preheader" }
+        }
+        let preheader = preheader_of(f,header,latch)?
+        plans.push(Loop { preheader, header, latch, required })
     }
+    loop_state(mut plans,m,f,order,p.views)?
+    plans
+}
+
+priv fn preheader_of(f: compiler.BirFunction, header: u32, latch: u32) -> u32 fails { Problem } {
     let pre: Option<u32> = .None
-    let returns = Vec.filled(n,false)
-    let reaches = Vec.filled(n,false)
-    for i in order {
-        let at = i.to_u64()
-        let b = f.blocks[at]
-        returns[at] = b.term is .Return
-        reaches[at] = i == latch
+    for i in 0..f.blocks.len() {
+        let b = f.blocks[i]
         for dest in successors(b)? {
             if dest == header {
                 if !(b.term is .Jump) { fail Problem { why: "branch directly into loop header" } }
-                if i == latch { continue }
+                if i == latch.to_u64() { continue }
                 if pre is .Some { fail Problem { why: "multiple loop preheaders" } }
-                pre = .Some(i)
+                pre = .Some(i.to_u32())
             }
-            returns[at] = returns[at] || returns[dest.to_u64()]
-            if dest != header && reaches[dest.to_u64()] { reaches[at] = true }
         }
     }
-    // If the latch is reachable from block zero without entering the
-    // header, some path enters the body on the side. Never abstract it.
-    if reaches[0] || !reaches[header.to_u64()] || !returns[header.to_u64()] {
-        fail Problem { why: "loop requires a dominating header and a returning exit" }
+    // Test dominance on the entire CFG, including other cycles.
+    for start in [0u32,header] {
+        let seen = Vec.filled(f.blocks.len(),false)
+        let todo: Vec<u32> = [start]
+        let returns = false
+        while todo.len() != 0 {
+            let i = todo.pop() ?? fail Problem { why: "missing block" }
+            if seen[i.to_u64()] { continue }
+            seen[i.to_u64()] = true
+            let b = f.blocks[i.to_u64()]
+            if b.term is .Return { returns = true }
+            for dest in successors(b)? { if dest != header { todo.push(dest) } }
+        }
+        if seen[latch.to_u64()] != (start == header) || (start == header && !returns) {
+            fail Problem { why: "loop requires a dominating header and a returning exit" }
+        }
     }
-    let preheader = pre ?? fail Problem { why: "missing loop preheader" }
-    let required = 0u64
-    for check in p.sources[0].checks { if !check.promise { required += 1 } }
-    let plan = Loop { preheader, header, latch, required }
-    plan.state(m,f,order,p.views)?
-    .Some(move plan)
+    pre ?? fail Problem { why: "missing loop preheader" }
 }
 
 priv fn location(s: u32, n: u64) -> u64 fails { Problem } {
@@ -93,76 +116,94 @@ priv fn location(s: u32, n: u64) -> u64 fails { Problem } {
     s.to_u64()
 }
 
+priv fn live_before(b: compiler.BirBlock, live: Vec<Vec<bool>>, mut written: Vec<bool>,
+                    mut defined: Vec<bool>, first: bool, views: bool) -> Vec<bool> fails { Problem }
+{
+    let n = written.len()
+    let need = Vec.filled(n,false)
+    for dest in successors(b)? {
+        for j in 0..n { if live[dest.to_u64()][j] { need[j] = true } }
+    }
+    for k in 0..b.insts.len() {
+        let inst = b.insts[b.insts.len()-1-k]
+        let (dst,_) = compiler.op_defs(inst.op)
+        if first && dst is .Some(d) {
+            if defined.get_cloned(d.to_u64()) != .Some(false) { fail Problem { why: "invalid loop register definition" } }
+            defined[d.to_u64()] = true
+        }
+        match inst.op {
+            .LoadPlace { place, .. } | .LendPlace { place, .. } | .SliceLen { place, .. } => {
+                let j = location(if views { place.root } else { slot(place)? },n)?
+                need[j] = true
+            }
+            .StorePlace { place, .. } => {
+                let j = location(slot(place)?,n)?
+                written[j] = true
+                need[j] = false
+            }
+            .TakeSlot { slot: s, .. } | .DropSlot { slot: s } => {
+                let j = location(s,n)?
+                written[j] = true
+                need[j] = inst.op is .TakeSlot
+            }
+            .Call { args, .. } => for arg in args {
+                if arg is .ByPlace { place, .. } {
+                    let j = location(slot(place)?,n)?
+                    need[j] = true
+                }
+            }
+            _ => ()
+        }
+    }
+    need
+}
+
 // A slot is live on entry if some path reads it before a definition.
-// The cut edge contributes the empty set: a value needed in a later visit
-// must already be read on some path in this same one-visit graph. We check
-// availability of the resulting set again at *every* incoming transfer.
-priv fn Loop.state(mut plan: Loop, m: compiler.BirModule, f: compiler.BirFunction, order: Vec<u32>, views: bool)
+// Every such read has a simple path, traversing each back edge at most
+// once. Propagate reads across cuts too: an inner loop may need a slot
+// solely to forward it to a later visit of its parent.
+priv fn loop_state(mut plans: Vec<Loop>, m: compiler.BirModule, f: compiler.BirFunction, order: Vec<u32>, views: bool)
     fails { Problem }
 {
     let n = f.slots.len()
     let live = Vec.filled(f.blocks.len(),Vec.filled(n,false))
     let written = Vec.filled(n,false)
     let defined = Vec.filled(f.reg_types.len(),false)
-    for i in order {
-        let b = f.blocks[i.to_u64()]
-        let need = Vec.filled(n,false)
-        for dest in successors(b)? {
-            if i == plan.latch && dest == plan.header { continue }
-            for j in 0..n { if live[dest.to_u64()][j] { need[j] = true } }
-        }
-        for k in 0..b.insts.len() {
-            let inst = b.insts[b.insts.len()-1-k]
-            let (dst,_) = compiler.op_defs(inst.op)
-            if dst is .Some(d) {
-                if defined.get_cloned(d.to_u64()) != .Some(false) { fail Problem { why: "invalid loop register definition" } }
-                defined[d.to_u64()] = true
-            }
-            match inst.op {
-                .LoadPlace { place, .. } | .LendPlace { place, .. } | .SliceLen { place, .. } => {
-                    let j = location(if views { place.root } else { slot(place)? },n)?
-                    need[j] = true
-                }
-                .StorePlace { place, .. } => {
-                    let j = location(slot(place)?,n)?
-                    written[j] = true
-                    need[j] = false
-                }
-                .TakeSlot { slot: s, .. } | .DropSlot { slot: s } => {
-                    let j = location(s,n)?
-                    written[j] = true
-                    need[j] = inst.op is .TakeSlot
-                }
-                .Call { args, .. } => for arg in args {
-                    if arg is .ByPlace { place, .. } {
-                        let j = location(slot(place)?,n)?
-                        need[j] = true
-                    }
-                }
-                _ => ()
+    for pass in 0..(plans.len()+1) {
+        let changed = false
+        for i in order {
+            let need = live_before(f.blocks[i.to_u64()],live,mut written,mut defined,pass == 0,views)?
+            if live[i.to_u64()] != need {
+                changed = true
+                live[i.to_u64()] = move need
             }
         }
-        live[i.to_u64()] = move need
+        if !changed { break }
     }
-    for j in 0..n {
-        if !live[plan.header.to_u64()][j] { continue }
-        let param = for i in 0..f.params.len() {
-            if f.params[i].slot.to_u64() == j { break Option<u64>.Some(i) }
-        } else { Option<u64>.None }
-        if !written[j] && param is .Some(id) {
-            plan.captures.push((j.to_u32(),id))
-            continue
+    for plan in mut plans {
+        for j in 0..n {
+            if !live[plan.header.to_u64()][j] { continue }
+            let param = for i in 0..f.params.len() {
+                if f.params[i].slot.to_u64() == j { break Option<u64>.Some(i) }
+            } else { Option<u64>.None }
+            if !written[j] && param is .Some(id) {
+                plan.captures.push((j.to_u32(),id))
+                continue
+            }
+            let ty = f.slots[j].ty
+            let expr = Expression.Carried { step: 0, index: plan.slots.len() }
+            plan.slots.push(j.to_u32())
+            plan.cells.push(Scalar { width: width(m,ty)?, signed: is_signed(m,ty), expr })
         }
-        let ty = f.slots[j].ty
-        let expr = Expression.Carried(plan.slots.len())
-        plan.slots.push(j.to_u32())
-        plan.cells.push(Scalar { width: width(m,ty)?, signed: is_signed(m,ty), expr })
     }
 }
 
-fn Trace.transfer(mut t: Trace, f: Frame) fails { Problem } {
-    let s = t.cycle ?? fail Problem { why: "unexpected loop transfer" }
-    let first = t.step_start == 0
+fn Trace.transfer(mut t: Trace, f: Frame, plan: u64) fails { Problem } {
+    let s = t.cycles[plan]
+    let existing = for i in f.outer {
+        if t.steps[i].plan == plan { break Option<u64>.Some(i) }
+    } else { Option<u64>.None }
+    let first = existing is .None
     if f.block != (if first { s.preheader } else { s.latch }) ||
        f.checked != s.required || f.rejecting {
         fail Problem { why: "loop edge bypasses entry checks or repeats a contract clause" }
@@ -172,23 +213,40 @@ fn Trace.transfer(mut t: Trace, f: Frame) fails { Problem } {
     }
     let state: Vec<u64> = []
     for id in s.slots { state.push(read(f.slots,id)?) }
+    let step = if existing is .Some(id) {
+        t.steps[id].resumed = true
+        id
+    } else {
+        for id in 0..t.steps.len() {
+            if t.steps[id].plan == plan && t.steps[id].outer == f.outer { break id }
+        } else {
+            let id = t.steps.len()
+            if id >= 128 { fail Problem { why: "loop continuation budget exhausted" } }
+            t.steps.push(LoopStep { plan, outer: f.outer.clone() })
+            id
+        }
+    }
     let i = t.states.len()
     t.states.push(move state)
+    t.destinations.push(step)
     t.events.push(if first { .Enter(i) } else { .Back(i) })
 }
 
-fn Trace.header_frame(mut t: Trace, f: compiler.BirFunction) -> Frame fails { Problem } {
-    let s = t.cycle ?? fail Problem { why: "missing loop header" }
-    if t.states.len() == 0 { fail Problem { why: "unreachable loop preheader" } }
+fn Trace.header_frame(mut t: Trace, f: compiler.BirFunction, step: u64) -> Frame fails { Problem } {
+    let s = t.cycles[t.steps[step].plan]
+    let outer = t.steps[step].outer.clone()
+    outer.push(step)
     // No preheader register, temporary or stale value survives abstraction.
     let slots = Vec.filled(f.slots.len(),Option<u64>.None)
     for (id,input) in s.captures { slots[id.to_u64()] = .Some(input) }
     for i in 0..s.cells.len() {
         slots[s.slots[i].to_u64()] = .Some(t.values.len())
-        t.values.push(s.cells[i])
+        let v = s.cells[i]
+        v.expr = .Carried { step, index: i }
+        t.values.push(v)
     }
     if t.values.len() > 65536 { fail Problem { why: "symbolic expression budget exhausted" } }
-    t.step_start = t.events.len()
-    Frame { function: 0, block: s.header, checked: s.required, slots,
+    t.steps[step].start = t.events.len()
+    Frame { function: 0, block: s.header, checked: s.required, slots, outer,
             regs: Vec.filled(f.reg_types.len(),Option<u64>.None), caller: .None, dst: 0 }
 }

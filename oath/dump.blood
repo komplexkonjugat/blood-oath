@@ -188,6 +188,8 @@ priv fn Display.loop_names(mut out: Display, g: Tree) {
     out.bind(g,"more")
     if g.slots.contains("with_depth") {
         for i in 0..8 { out.bind(g,"result$i") }
+    } else {
+        for i in 1..8 { out.bind(g,"s$i"); out.bind(g,"more$i") }
     }
 }
 
@@ -207,7 +209,7 @@ fn contract_template(p: Program, t: Trace, goal: Goals) -> str fails { Problem }
     let witness = std.text.join(inputs,", ")
     let out = Display {}
     let text = "// base OCS SHA-256 $digest\n// subject ${p.key.hex()}\n// witness ($witness)\n"
-    if t.cycle is .Some(plan) { text = "$text${plan.comments()}" }
+    for plan in t.cycles { text = "$text${plan.comments()}" }
     for i in t.base_size()..m.entries.len() {
         let d = m.entries[i]
         let ty = d.statement
@@ -277,8 +279,9 @@ fn frozen_template(p: Program, a: Approved, roots: Roots) -> str fails { Problem
             header = "${header}import recursion\n"
             deps.push(a.prefix.len()+1)
         } else {
-            let loop_info = trace(p)?.cycle ?? fail Problem { why: "missing loop in linked template" }
-            header = "$header${loop_info.comments()}"
+            let t = trace(p)?
+            if t.cycles.len() == 0 { fail Problem { why: "missing loop in linked template" } }
+            for plan in t.cycles { header = "$header${plan.comments()}" }
         }
     }
     let text = ""
@@ -329,7 +332,7 @@ fn view_template(p: Program, t: Trace, a: ViewSpec, roots: Roots) -> str fails {
     let g = a.tree()
     let m = view_labels(g)
     let header = "import spec\n"
-    if t.cycle is .Some(plan) { header = "$header${plan.comments()}" }
+    for plan in t.cycles { header = "$header${plan.comments()}" }
     let text = ""
     for i in 0..roots.roles.len() {
         let role = roots.roles[i]

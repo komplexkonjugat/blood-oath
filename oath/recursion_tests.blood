@@ -82,13 +82,14 @@ test "recursive signed arithmetic distinguishes negative results from genuine ov
         let source = "namespace demo\nfn double(n: i64) -> i64 { if n == 0 { return 0 }; double(0) % $divisor }"
         let r = compile(source,"demo.double")?
         let u = trace(r)?
+        require_interface(d,r,u)?
+        assert normal_value(r,u,[5],"remainder",true)? == 0
         if divisor == "2" {
             // Stock Blood rejects literal % 0 before lowering. Mutate the
             // decoded constant to exercise the verifier's own rejection.
-            require_interface(d,r,u)?
             for v in mut u.values { if v.expr is .Literal(2) { v.expr = .Literal(0) } }
+            assert (try require_interface(d,r,u)) is .Err(Problem { why: "literal zero divisor in frozen remainder" })
         }
-        assert (try require_interface(d,r,u)) is .Err(Problem { why: "frozen division and remainder require constant divisors greater than zero" })
     }
 }
 

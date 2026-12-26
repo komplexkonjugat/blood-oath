@@ -85,10 +85,12 @@ structure Program where
   params : List Ty
   result : Ty
   blocks : List (List Instr)
-  loop : Option Plan
+  plans : List Plan
   callees : List Function
   recursive : Option Nat
   deriving DecidableEq, Repr
+
+def Program.loop (p : Program) := p.plans.head?
 
 def Program.lookup (p : Program) : Nat → Option Function
   | 0 => some ⟨p.params,p.result,p.blocks⟩

@@ -56,13 +56,13 @@ fn Trace.contract_mode(t: Trace) fails { Problem } {
 
 fn Trace.base_size(t: Trace) -> u64 {
     if t.recursion is .Some { return RECURSION_SIZE }
-    if t.cycle is .Some { return LOOPS_SIZE }
+    if t.cycles.len() != 0 { return LOOPS_SIZE }
     if t.scan is .Some { SCAN_SIZE } else if t.compact() { MACHINE_SIZE } else { BASE_SIZE }
 }
 
 fn Trace.pin(t: Trace) -> str {
     if t.recursion is .Some { return RECURSION_SHA256 }
-    if t.cycle is .Some { return LOOPS_SHA256 }
+    if t.cycles.len() != 0 { return LOOPS_SHA256 }
     if t.scan is .Some { SCAN_SHA256 } else if t.compact() { MACHINE_SHA256 } else { BASE_SHA256 }
 }
 
@@ -119,7 +119,7 @@ fn decode(subject: blood.Hash, bytes: [u8]) -> Claim fails { Problem } {
 
 fn Trace.library(t: Trace, p: Program) -> str {
     if t.recursion is .Some { return "${p.base}-recursion" }
-    if t.cycle is .Some { return "${p.base}-loops" }
+    if t.cycles.len() != 0 { return "${p.base}-loops" }
     if t.scan is .Some { "${p.base}-scan" } else if t.compact() { "${p.base}-machine" } else { p.base.clone() }
 }
 
@@ -161,7 +161,7 @@ fn Meter.generate(mut meter: Meter, p: Program, limit: u64, attachment: Option<s
         if examples(t,limit)? is .Some(input) {
             return Evidence { body: encode(p.key,move Claim.Violation(move input)) }
         }
-        if t.cycle is .Some { fail Problem { why: "scalar loops require an attached proof; use --dump-obligations" } }
+        if t.cycles.len() != 0 { fail Problem { why: "scalar loops require an attached proof; use --dump-obligations" } }
         if t.recursion is .Some { fail Problem { why: "recursive calls require an attached proof; use --dump-obligations" } }
     }
     let goal = obligations(p,t)?
