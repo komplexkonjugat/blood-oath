@@ -4,6 +4,7 @@ import Checks.Computation
 import Checks.Graph
 import Checks.Calls
 import Checks.Owned
+import Checks.PrimeTests
 import Checks.Immutable
 import Checks.SearchTests
 import Checks.DifferenceTests

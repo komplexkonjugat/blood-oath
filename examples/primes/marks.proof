@@ -1,0 +1,69 @@
+import primes
+
+// A byte is 1 exactly when P holds, and otherwise 0. Keep the two
+// implications in the directions needed by the two branches of a read.
+def Mark(v: Nat, P: Type) -> Type { And(Fails(same(v,0)) -> P,P -> v == 1) }
+theorem marked(v: Nat, P: Type, h: Mark(v,P), one: v == 1) -> P {
+    fst(h)(rw(one,refl))
+}
+theorem unmarked(v: Nat, P: Type, h: Mark(v,P), zero: Holds(same(v,0))) -> P -> Void {
+    fn(f) => clash(same(v,0),zero,rw(snd(h)(f),refl))
+}
+theorem reclassify(v: Nat, P: Type, Q: Type, h: Mark(v,P), forward: P -> Q, backward: Q -> P)
+    -> Mark(v,Q) {
+    pair(fn(m) => forward(fst(h)(m)),fn(f) => snd(h)(backward(f)))
+}
+
+def Bytes -> Type { Nat -> Nat }
+def blank(t: Nat) -> Nat { 0 }
+def put(a: Bytes, j: Nat, t: Nat) -> Nat { Choose(Nat,same(t,j),1,a(t)) }
+theorem put_here(a: Bytes, j: Nat) -> put(a,j,j) == 1 {
+    choose_yes(Nat,same(j,j),1,a(j),same_refl(j))
+}
+theorem put_other(a: Bytes, j: Nat, t: Nat, neq: Fails(same(t,j))) -> put(a,j,t) == a(t) {
+    choose_no(Nat,same(t,j),1,a(t),neq)
+}
+
+// Before candidate p, the marked indices are precisely the numbers
+// t=d*q with 2 <= d < p and d <= q. Assertions are pointwise on 0..n.
+def Covered(p: Nat, t: Nat) -> Type { Sigma(Nat,fn(d) => And(Lt(d,p),Divisor(t,d))) }
+def Rows(n: Nat, p: Nat, a: Bytes) -> Type {
+    forall(t: Nat) -> Le(t,n) -> Mark(a(t),Covered(p,t))
+}
+theorem no_rows(n: Nat) -> Rows(n,2,blank) {
+    fn(t,_) => pair(fn(h) => void(Covered(2,t),symm(h)),fn(f) =>
+        void(0 == 1,impossible(fst(f),2,fst(snd(f)),fst(snd(snd(f))))))
+}
+theorem include_old(p: Nat, t: Nat, f: Covered(p,t)) -> Covered(p+1,t) {
+    let d = fst(f);
+    pair(d,pair(le_trans(Succ(d),p,p+1,fst(snd(f)),le_add(p,1)),snd(snd(f))))
+}
+theorem include_row(p: Nat, t: Nat, f: Divisor(t,p)) -> Covered(p+1,t) {
+    pair(p,pair(rw(add_one(p),le_refl(Succ(p))),f))
+}
+theorem remove_row(p: Nat, t: Nat, replace: Divisor(t,p) -> Covered(p,t), f: Covered(p+1,t))
+    -> Covered(p,t) {
+    let d = fst(f);
+    let leq: Le(d,p) = rewrite(add_one(p),Lt(d),fst(snd(f)));
+    cases le(p,d) {
+        True(h) => replace(rewrite(le_antisym(d,p,leq,h),Divisor(t),snd(snd(f))))
+        False(e) => pair(d,pair(not_le(p,d,e),snd(snd(f))))
+    }
+}
+theorem skip_row(n: Nat, p: Nat, a: Bytes, go: Le(p,n), h: Rows(n,p,a), nonzero: Fails(same(a(p),0)))
+    -> Rows(n,p+1,a) {
+    let f = fst(h(p,go))(nonzero);
+    fn(t,ht) => reclassify(a(t),Covered(p,t),Covered(p+1,t),h(t,ht),include_old(p,t),
+        remove_row(p,t,fn(row) => pair(fst(f),pair(fst(snd(f)),skip_composite(t,p,fst(f),snd(snd(f)),row)))))
+}
+
+def Complete(n: Nat, a: Bytes) -> Type {
+    forall(t: Nat) -> Le(t,n) -> Mark(a(t),Composite(t))
+}
+theorem all_rows(n: Nat, p: Nat, a: Bytes, stop: Lt(n,p*p), h: Rows(n,p,a)) -> Complete(n,a) {
+    fn(t,ht) =>
+    let below = le_trans(Succ(t),Succ(n),p*p,ht,stop);
+    reclassify(a(t),Covered(p,t),Composite(t),h(t,ht),
+        fn(f) => pair(fst(f),snd(snd(f))),
+        fn(f) => pair(fst(f),pair(factor_passed(t,p,fst(f),snd(f),below),snd(f))))
+}

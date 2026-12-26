@@ -53,7 +53,7 @@ private def check (modules names : Array String) : IO Unit := IO.FS.withTempDir 
 
 def main (args : List String) : IO Unit := do
   let names ← roots "Audit.lean"
-  unless names.size >= 206 &&
+  unless names.size >= 212 &&
       ["Oath.action_replace","Oath.action_up","Oath.Red.betaMany","Oath.Ty.appMany",
        "Oath.checkModule_sound","Oath.consistency","Oath.module_consistency",
        "Oath.extension_consistency","Oath.checkModule_prefixes","Oath.Red.opaqueSlot",
@@ -105,7 +105,9 @@ def main (args : List String) : IO Unit := do
         "Oath.BIR.Slice.Body.denotes","Oath.BIR.Slice.Callee.covered","Oath.BIR.Slice.Callee.sound",
         "Oath.BIR.Slice.Spec.checkGraph_adequate","Oath.BIR.Slice.Spec.refuse",
          "Oath.BIR.Slice.Spec.checkGraph_substitution","Oath.BIR.Slice.Spec.counter_sound",
-         "Oath.BIR.Slice.Spec.checkGraph_refutes"].all names.contains do
+          "Oath.BIR.Slice.Spec.checkGraph_refutes","Checks.Primes.pairs_iff","Checks.Primes.recurrence",
+          "Checks.Primes.count_denotes","Checks.Primes.interprets","Checks.Primes.adequate",
+          "Checks.Primes.refuted"].all names.contains do
     throw (IO.userError "incomplete formal theorem selection")
   let refusals ← roots "Refusal.lean"
   unless ["refuse_entry","observation","mismatch","mismatchView","guard_refused","branch_refused",
@@ -114,7 +116,7 @@ def main (args : List String) : IO Unit := do
           "stale_refused","nest_refused",
           "budget"].all (fun n => refusals.contains s!"Refusal.{n}") do
     throw (IO.userError "incomplete universal refusal or kernel smoke suite")
-  let base := #["Oath","Oath.Examples","Refusal"]
+  let base := #["Oath","Oath.Examples","Refusal","Checks.PrimeSpec"]
   let names := names ++ refusals
   match args with
   | [] => check base names

@@ -1,0 +1,75 @@
+import scan
+import crossing
+
+def Row -> Type { And(Bytes,Nat) }
+def Next(n: Nat, p: Nat, outer: Row -> Run) -> Type {
+    forall(a: Bytes) -> Rows(n,p+1,a) -> Returns(Answer(n),outer(pair(a,p+1)))
+}
+def advance_row(a: Bytes, p: Nat, outer: Row -> Run) -> Run {
+    guard(I64NatBool(p+1),outer(pair(a,p+1)))
+}
+theorem next_row(n: Nat, a: Bytes, p: Nat, outer: Row -> Run, cap: Small(n), go: Le(p,n),
+                 again: Next(n,p,outer), h: Rows(n,p+1,a)) -> Returns(Answer(n),advance_row(a,p,outer)) {
+    visit_guard(Answer(n),I64NatBool(p+1),outer(pair(a,p+1)),increment_ok(p,smaller(p,n,go,cap)),again(a,h))
+}
+theorem stride_ok(n: Nat, j: Nat, p: Nat, cap: Small(n), inside: Le(j,n), go: Le(p,n))
+    -> Holds(I64NatBool(j+p)) {
+    let bound = plus_mono(j,p,10000000,10000000,smaller(j,n,inside,cap),smaller(p,n,go,cap));
+    let fits: I64Nat(10000000+10000000) = rw(num_add(10000000,10000000),
+        i64_bound(20000000,num_bound(20000000,63)));
+    i64_below(j+p,10000000+10000000,bound,fits)
+}
+
+// The inner state is (marked, p, j). A write changes exactly one byte;
+// on exit the outer continuation receives the entire resulting array.
+def InRow(n: Nat, a: Bytes, p: Nat, j: Nat, outer: Row -> Run) -> Type {
+    And(Le(p,n),And(Next(n,p,outer),And(Divisor(j,p),Partial(n,p,j,a))))
+}
+def marking(n: Nat, outer: Row -> Run, s: Triple) -> Type {
+    InRow(n,fst(s),fst(snd(s)),snd(snd(s)),outer)
+}
+def store(a: Bytes, p: Nat, j: Nat, more: Triple -> Run) -> Run {
+    guard(lt(j,1000001),guard(I64NatBool(j+p),more(pair(put(a,j),pair(p,j+p)))))
+}
+def mark(n: Nat, outer: Row -> Run, s: Triple, more: Triple -> Run) -> Run {
+    let a = fst(s);
+    let p = fst(snd(s));
+    let j = snd(snd(s));
+    branch(le(j,n),store(a,p,j,more),advance_row(a,p,outer))
+}
+theorem after_write(n: Nat, a: Bytes, p: Nat, j: Nat, outer: Row -> Run, h: InRow(n,a,p,j,outer))
+    -> InRow(n,put(a,j),p,j+p,outer) {
+    let at = fst(snd(snd(h)));
+    pair(fst(h),pair(fst(snd(h)),pair(row_stride(p,j,at),write_byte(n,p,j,a,at,snd(snd(snd(h)))))))
+}
+theorem mark_progress(n: Nat, outer: Row -> Run, h: Holds(D(n)))
+    -> Progress(Triple,marking(n,outer),distance(n),Answer(n),mark(n,outer)) {
+    fn(s,more,ok,resume) =>
+    let a = fst(s);
+    let p = fst(snd(s));
+    let j = snd(snd(s));
+    let next: Triple = pair(put(a,j),pair(p,j+p));
+    let cap = small_domain(n,h);
+    visit_branch(Answer(n),le(j,n),store(a,p,j,more),advance_row(a,p,outer),
+        fn(go) =>
+            let less = decreases(n,j,j+p,go,stride_positive(p,j,fst(snd(snd(ok)))));
+            visit_guard(Answer(n),lt(j,1000001),guard(I64NatBool(j+p),more(next)),in_bounds(n,j,h,go),
+                visit_guard(Answer(n),I64NatBool(j+p),more(next),stride_ok(n,j,p,cap,go,fst(ok)),
+                    resume(next,after_write(n,a,p,j,outer,ok),less))),
+        fn(e) => next_row(n,a,p,outer,cap,fst(ok),fst(snd(ok)),
+            end_row(n,p,j,a,not_le(j,n,e),snd(snd(snd(ok))))))
+}
+def run_row(n: Nat, a: Bytes, p: Nat, k: Nat, outer: Row -> Run) -> Run {
+    guard(I64NatBool(p*p),visits(Triple,mark(n,outer),k,pair(a,pair(p,p*p))))
+}
+theorem mark_total(n: Nat, a: Bytes, p: Nat, outer: Row -> Run, h: Holds(D(n)), go: Le(p,n),
+                   lo: Le(2,p), bound: Cursor(p), rows: Rows(n,p,a), again: Next(n,p,outer))
+    -> Returns(Answer(n),run_row(n,a,p,Succ(Succ(n)),outer)) {
+    let start: Triple = pair(a,pair(p,p*p));
+    let first: Divisor(p*p,p) = pair(lo,pair(p,pair(le_refl(p),refl)));
+    let init: marking(n,outer,start) = pair(go,pair(again,pair(first,begin_row(n,p,a,rows))));
+    let step = mark(n,outer);
+    let ok = loop_bound(Triple,marking(n,outer),distance(n),Answer(n),step,mark_progress(n,outer,h),
+        Succ(n),start,init,sub_bound(p*p,Succ(n)));
+    visit_guard(Answer(n),I64NatBool(p*p),visits(Triple,step,Succ(Succ(n)),start),square_ok(p,bound),ok)
+}

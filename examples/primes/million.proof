@@ -1,0 +1,23 @@
+import machine
+
+def D(n: Nat) -> Bool { le(n,1000000) }
+
+// For t = k+1, the k values 2..t are exactly the allowed factors.
+// The two inner folds compute an existential over all ordered pairs.
+def pi(n: Nat) -> Nat {
+    induction n {
+        Zero => 0
+        Succ(k,total) =>
+            let composite: Bool = induction k {
+                Zero => False
+                Succ(i,seen) =>
+                    let row: Bool = induction k {
+                        Zero => False
+                        Succ(j,found) =>
+                            Choose(Bool,same(Succ(k),Succ(Succ(i))*Succ(Succ(j))),True,found)
+                    };
+                    Choose(Bool,row,True,seen)
+            };
+            Choose(Nat,both(le(2,Succ(k)),neg(composite)),Succ(total),total)
+    }
+}

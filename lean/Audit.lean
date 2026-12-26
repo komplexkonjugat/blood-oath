@@ -1,5 +1,6 @@
 import Oath
 import Oath.Examples
+import Checks.PrimeSpec
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 
@@ -211,6 +212,12 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Slice.Spec.checkGraph_substitution
 #print axioms Oath.BIR.Slice.Spec.counter_sound
 #print axioms Oath.BIR.Slice.Spec.checkGraph_refutes
+#print axioms Checks.Primes.pairs_iff
+#print axioms Checks.Primes.recurrence
+#print axioms Checks.Primes.count_denotes
+#print axioms Checks.Primes.interprets
+#print axioms Checks.Primes.adequate
+#print axioms Checks.Primes.refuted
 
 open Lean in
 run_cmd
@@ -221,13 +228,14 @@ run_cmd
   let mut count : Nat := 0
   for (name,_) in env.constants do
     let some idx := env.getModuleIdxFor? name | continue
-    unless `Oath |>.isPrefixOf env.header.moduleNames[idx.toNat]! do continue
+    let origin := env.header.moduleNames[idx.toNat]!
+    unless (`Oath).isPrefixOf origin || origin == `Checks.PrimeSpec do continue
     for ax in ← collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains ax do
         throwError "{name} depends on forbidden axiom {ax}"
     count := count + 1
   if count == 0 then throwError "expected imported Oath declarations"
-  logInfo m!"Audited {count} declarations in the imported Oath modules"
+  logInfo m!"Audited {count} declarations in the imported Oath modules and Checks.PrimeSpec"
 
 /- Charge the literal fuel of every closed checker equation in the
    kernel smoke module, including negative cases. A new success or refusal

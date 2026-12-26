@@ -1,0 +1,62 @@
+import machine
+
+// Each header gets the same fuel n+2. Even a stride that overshoots n
+// decreases the truncated distance from the first excluded index.
+def left(n: Nat, i: Nat) -> Nat { sub(Succ(n),i) }
+theorem sub_bound(i: Nat) -> forall(m: Nat) -> Le(sub(m,i),m) {
+    induction i {
+        Zero => fn(m) => le_refl(m)
+        Succ(k,ih) => fn(m) => induction m {
+            Zero => refl
+            Succ(j,_) => raise(sub(j,k),j,ih(j))
+        }
+    }
+}
+theorem exhausted(i: Nat) -> forall(m: Nat) -> Le(m,i) -> sub(m,i) == 0 {
+    induction i {
+        Zero => fn(m,h) => le_antisym(m,0,h,refl)
+        Succ(k,ih) => fn(m) => induction m {
+            Zero => fn(_) => refl
+            Succ(j,_) => ih(j)
+        }
+    }
+}
+theorem decreases(n: Nat, i: Nat, j: Nat, go: Le(i,n), step: Lt(i,j)) -> Lt(left(n,j),left(n,i)) {
+    let m = Succ(n);
+    cases le(j,m) {
+        True(in_range) =>
+            let a = sub(m,j);
+            let b = sub(m,i);
+            let small: Le(Succ(i)+a,j+a) = plus_mono(Succ(i),a,j,a,step,le_refl(a));
+            let bound: Le(i+(1+a),i+b) = rw(symm(add_assoc(i,1,a)),add_one(i),restore(i,m,raise(i,n,go)),
+                rewrite(restore(j,m,in_range),Le(Succ(i)+a),small));
+            add_cancel(i,1+a,b,bound)
+        False(e) =>
+            let z: left(n,j) == 0 = exhausted(j,m,weaken(m,j,not_le(j,m,e)));
+            rw(z,positive_difference(i,m,go))
+    }
+}
+theorem next_lt(i: Nat) -> Lt(i,i+1) { rw(add_one(i),le_refl(Succ(i))) }
+
+// The last square test can be on the successor of a candidate. Bound
+// every such multiplication, including those on the exit paths.
+def Small(n: Nat) -> Type { Le(n,10000000) }
+def Cursor(i: Nat) -> Type { Le(i,10000001) }
+theorem smaller(i: Nat, n: Nat, h: Le(i,n), cap: Small(n)) -> Small(i) {
+    le_trans(i,n,10000000,h,cap)
+}
+theorem next_cursor(i: Nat, h: Small(i)) -> Cursor(i+1) {
+    rewrite(num_add(10000000,1),Le(i+1),plus_mono(i,1,10000000,1,h,refl))
+}
+theorem input_ok(n: Nat, h: Small(n)) -> Holds(I64NatBool(n)) {
+    i64_below(n,10000000,h,i64_bound(10000000,num_bound(10000000,63)))
+}
+theorem increment_ok(i: Nat, h: Small(i)) -> Holds(I64NatBool(i+1)) {
+    i64_below(i+1,10000001,next_cursor(i,h),i64_bound(10000001,num_bound(10000001,63)))
+}
+theorem square_ok(i: Nat, h: Cursor(i)) -> Holds(I64NatBool(i*i)) {
+    let bound = mul_mono(i,i,10000001,10000001,h,h);
+    let fits: I64Nat(10000001*10000001) = rw(num_mul(10000001,10000001),
+        i64_bound(100000020000001,num_bound(100000020000001,63)));
+    i64_below(i*i,10000001*10000001,bound,fits)
+}

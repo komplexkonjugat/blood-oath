@@ -1,0 +1,55 @@
+import spec
+import loops
+import primes
+import bounds
+
+// Unfold the mathematical library once against the consumer's two folds.
+// No implementation, witness or loop bound enters this equality.
+theorem reference(n: Nat) -> prime_count(n) == pi(n) { refl }
+def Answer(n: Nat, r: Nat) -> Type { r == pi(n) }
+
+// Before considering t, c counts exactly 2..t-1. The exit clause also
+// handles the initial state at n=0, where t is already two past n.
+def Tally(n: Nat, t: Nat, c: Nat) -> Type {
+    And(Le(2,t),And(c == prime_count(sub(t,1)),Lt(n,t) -> c == prime_count(n)))
+}
+theorem initial(n: Nat) -> Tally(n,2,0) { pair(refl,pair(refl,count_start(n))) }
+theorem finish(n: Nat, t: Nat, c: Nat, h: Tally(n,t,c), stop: Fails(le(t,n)))
+    -> Returns(Answer(n),returned(c)) {
+    pair(refl,trans(snd(snd(h))(not_le(t,n,stop)),reference(n)))
+}
+theorem advance_count(n: Nat, t: Nat, x: Nat, lo: Le(2,t), go: Le(t,n), next: x == prime_count(t))
+    -> Tally(n,t+1,x) {
+    rw(add_one(t),pair(raise(2,t,lo),pair(next,fn(stop) =>
+        trans(next,cong(prime_count,le_antisym(t,n,go,stop))))))
+}
+theorem count_safe(n: Nat, t: Nat, c: Nat, h: Tally(n,t,c), go: Le(t,n), cap: Small(n))
+    -> Holds(I64NatBool(c+1)) {
+    let bound = le_trans(prime_count(sub(t,1)),sub(t,1),t,count_bound(sub(t,1)),sub_bound(1,t));
+    increment_ok(c,smaller(c,t,rw(fst(snd(h)),bound),smaller(t,n,go,cap)))
+}
+
+// The two counting loops have different states and different tests.
+// Both continuations need the same justification for the next pair.
+def Again(n: Nat, t: Nat, k: Nat -> Nat -> Run) -> Type {
+    forall(x: Nat) -> Tally(n,t+1,x) -> Returns(Answer(n),k(x,t+1))
+}
+def tick(t: Nat, x: Nat, k: Nat -> Nat -> Run) -> Run {
+    guard(I64NatBool(t+1),k(x,t+1))
+}
+def bump(t: Nat, c: Nat, k: Nat -> Nat -> Run) -> Run {
+    guard(I64NatBool(c+1),tick(t,c+1,k))
+}
+theorem add_prime(n: Nat, t: Nat, c: Nat, k: Nat -> Nat -> Run, h: Tally(n,t,c), go: Le(t,n),
+                  cap: Small(n), resume: Again(n,t,k), yes: Prime(t)) -> Returns(Answer(n),bump(t,c,k)) {
+    let eq: c+1 == prime_count(t) = rw(add_one(c),fst(snd(h)),count_prime(t,yes),refl);
+    let keep = advance_count(n,t,c+1,fst(h),go,eq);
+    visit_guard(Answer(n),I64NatBool(c+1),tick(t,c+1,k),count_safe(n,t,c,h,go,cap),
+        visit_guard(Answer(n),I64NatBool(t+1),k(c+1,t+1),increment_ok(t,smaller(t,n,go,cap)),resume(c+1,keep)))
+}
+theorem skip_value(n: Nat, t: Nat, c: Nat, k: Nat -> Nat -> Run, h: Tally(n,t,c), go: Le(t,n),
+                   cap: Small(n), resume: Again(n,t,k), no: Composite(t)) -> Returns(Answer(n),tick(t,c,k)) {
+    let eq = trans(fst(snd(h)),symm(count_composite(t,no)));
+    let keep = advance_count(n,t,c,fst(h),go,eq);
+    visit_guard(Answer(n),I64NatBool(t+1),k(c,t+1),increment_ok(t,smaller(t,n,go,cap)),resume(c,keep))
+}

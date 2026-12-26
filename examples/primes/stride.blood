@@ -1,0 +1,24 @@
+namespace demo
+
+// Deliberate error: after crossing out 4 the next write is at 7.
+pub fn stride(n: i64) -> i64 {
+    let marked = [0u8; 1000001]
+    let p = 2i64
+    while p * p <= n {
+        if marked[p.to_u64()] == 0 {
+            let j = p * p
+            while j <= n {
+                marked[j.to_u64()] = 1u8
+                j += p + 1
+            }
+        }
+        p += 1
+    }
+    let count = 0i64
+    let t = 2i64
+    while t <= n {
+        if marked[t.to_u64()] == 0 { count += 1 }
+        t += 1
+    }
+    count
+}
