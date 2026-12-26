@@ -124,7 +124,7 @@ def walk (p : Program) (id : Option Nat) (cut : Option Cut) :
       return .branch c yes no
     | .ret r => return .returned (← numeric s r)
     | .trap .. => return .fault
-    | .tuple .. | .project .. | .call .. | .memory _ => none
+    | .tuple .. | .project .. | .call .. | .memory _ | .trunc .. | .toSigned .. => none
 
 structure Body where
   fields : Fields

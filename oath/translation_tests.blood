@@ -15,6 +15,13 @@ priv fn translator_fault(dir: str, name: str, opt: Options, p: Program, t: Trace
     let fixture = "lean/Checks/$name-fault"
     let proof = if name == "owned/nest" { "lean/Checks/owned/nest.proof" }
         else if name.starts_with("owned/") { "lean/Checks/owned/point.proof" }
+        else if name == "words/width" || name == "words/mask" || name == "words/arithmetic" {
+            "lean/Checks/$name.proof"
+        }
+        else if name == "words/checked" || name == "words/inferred" { "lean/Checks/words/unbounded.proof" }
+        else if name.starts_with("words/") {
+            if t.owned { "lean/Checks/owned/point.proof" } else { "lean/Checks/words/point.proof" }
+        }
         else { "$fixture.proof" }
     std.sys.Fs.write_atomic("$dir/goal.proof",std.sys.Fs.read_text(proof)?.replace("POINT","$witness"))?
     let a = specification(manifest,machine_library(p.base)?)?

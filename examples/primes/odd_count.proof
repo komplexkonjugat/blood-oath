@@ -1,0 +1,40 @@
+import counting
+import odds
+
+theorem plus_two(p: Nat) -> p+2 == (p+1)+1 { symm(add_assoc(p,1,1)) }
+theorem two_more(p: Nat) -> Lt(p,p+2) {
+    rewrite(add_one(p),fn(x) => Le(x,p+2),add_mono(p,1,2,refl))
+}
+
+// The skipped successor t can be beyond n. In that case the existing
+// exit clause supplies the count; otherwise n=t at this exit.
+theorem skip_even_count(n: Nat, t: Nat, c: Nat, h: Tally(n,t,c), no: Composite(t)) -> Tally(n,t+1,c) {
+    let eq = trans(fst(snd(h)),symm(count_composite(t,no)));
+    rw(add_one(t),pair(raise(2,t,fst(h)),pair(eq,fn(stop) => cases le(t,n) {
+        True(go) => trans(eq,cong(prime_count,le_antisym(t,n,go,stop)))
+        False(f) => snd(snd(h))(not_le(t,n,f))
+    })))
+}
+theorem advance_odd(n: Nat, p: Nat, x: Nat, lo: Le(3,p), go: Le(p,n), o: Odd(p),
+                    eq: x == prime_count(p)) -> Tally(n,p+2,x) {
+    let next = advance_count(n,p,x,weaken(2,p,lo),go,eq);
+    let even = even_composite(p+1,even_next(p,o),rw(add_one(p),lo));
+    rw(plus_two(p),skip_even_count(n,p+1,x,next,even))
+}
+theorem next_odd_ok(p: Nat, h: Small(p)) -> Holds(I64NatBool(p+2)) {
+    let bound = plus_mono(p,2,10000000,2,h,refl);
+    let fits: I64Nat(10000000+2) = rw(num_add(10000000,2),i64_bound(10000002,num_bound(10000002,63)));
+    i64_below(p+2,10000000+2,bound,fits)
+}
+theorem double_bound(p: Nat, h: Small(p)) -> Le(2*p,20000000) {
+    rewrite(num_mul(2,10000000),Le(2*p),times_mono(2,p,10000000,h))
+}
+theorem stride_safe(j: Nat, p: Nat, a: Small(j), b: Small(p)) ->
+    And(Holds(I64NatBool(2*p)),Holds(I64NatBool(j+2*p))) {
+    let d = double_bound(p,b);
+    let bound = plus_mono(j,2*p,10000000,20000000,a,d);
+    let fits: I64Nat(10000000+20000000) = rw(num_add(10000000,20000000),
+        i64_bound(30000000,num_bound(30000000,63)));
+    pair(i64_below(2*p,20000000,d,i64_bound(20000000,num_bound(20000000,63))),
+        i64_below(j+2*p,10000000+20000000,bound,fits))
+}

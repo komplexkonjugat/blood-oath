@@ -36,6 +36,10 @@ def liftExpr : Expr → Expr
   | .div a d => .div (liftExpr a) d
   | .rem a d => .rem (liftExpr a) (liftExpr d)
   | .half a => .half (liftExpr a)
+  | .narrow w a => .narrow w (liftExpr a)
+  | .zip b w x y => .zip b w (liftExpr x) (liftExpr y)
+  | .shl w x y => .shl w (liftExpr x) (liftExpr y)
+  | .shr x y => .shr (liftExpr x) (liftExpr y)
   | .get a i => .get (liftBytes a) (liftExpr i)
 
 def liftBytes : ByteExpr → ByteExpr
@@ -147,6 +151,13 @@ def walk (p : Program) (mode : Mode) (r : Region) : Nat → Nat → Stack Atom �
       walk p mode r fuel leaves (s.write d (← s.frame.get src) (if take then some src else none))
     | .extend d src _ _ =>
       walk p mode r fuel leaves (s.write (.reg d) (← s.frame.get (.reg src)))
+    | .trunc d src _ t =>
+      let .num a ← s.frame.get (.reg src) | none
+      guard (a.depth < 10)
+      walk p mode r fuel leaves (s.write (.reg d) (.num (.narrow t.width a)))
+    | .toSigned d src _ =>
+      let .num a ← s.frame.get (.reg src) | none
+      return .guard (.fits .i64 a) (← walk p mode r fuel leaves (s.write (.reg d) (.num a)))
     | .binary d t op _ i j _ =>
       let .num a ← s.frame.get (.reg i) | none
       let .num b ← s.frame.get (.reg j) | none

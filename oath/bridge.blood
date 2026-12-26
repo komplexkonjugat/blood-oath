@@ -58,12 +58,27 @@ priv fn operation(mut g: Tree, t: Trace, ws: Widths, ids: Vec<u32>, op: compiler
             else { g.call("quotient",[a,b]) }
         }
         .IntRemChecked | .IntRemNonZero => g.call("remainder",[a,b])
+        .BitAnd | .BitOr => {
+            let w = g.num(t.values[x].width)
+            g.word_zip(op is .BitOr,w,a,b)
+        }
+        .ShlChecked | .ShlInRange => {
+            let w = g.num(t.values[x].width)
+            let scale = g.power(b)
+            let shifted = g.call("mul",[a,scale])
+            g.narrow(w,shifted)
+        }
+        .ShrChecked | .ShrInRange => {
+            let scale = g.power(b)
+            g.call("quotient",[a,scale])
+        }
         _ => fail Problem { why: "unsupported scalar expression" }
     }
 }
 
 priv fn guard_term(mut g: Tree, t: Trace, ws: Widths, ids: Vec<u32>, i: u64, leaf: Option<u32>) -> u32 fails { Problem } {
     let v = t.values[i]
+    if v.expr is .ToSigned(x) { return g.call("I64NatBool",[ids[x]]) }
     if v.expr is .Indexed { .. } | .Byte { .. } {
         let (index,bounds,n) = match v.expr {
             .Indexed { input, index, bounds } => (index,bounds,g.view_length(ids[input]))
@@ -113,6 +128,10 @@ priv fn guard_term(mut g: Tree, t: Trace, ws: Widths, ids: Vec<u32>, i: u64, lea
             let zero = g.num(0)
             g.call("lt",[zero,ids[y]])
         }
+        .ShlChecked | .ShlInRange | .ShrChecked | .ShrInRange => {
+            let w = g.num(v.width)
+            g.call("lt",[ids[y],w])
+        }
         _ => fail Problem { why: "unsupported arithmetic guard" }
     }
 }
@@ -146,7 +165,11 @@ fn execution(mut g: Tree, t: Trace, ws: Widths, xs: Vec<u32>, depth: u64 = 0, fr
         let id = match v.expr {
             .Input | .View => fail Problem { why: "unexpected input expression" }
             .Length(input) => g.view_length(ids[input])
-            .Trunc(x) => g.call("views.narrow32",[ids[x]])
+            .Trunc(x) if t.views => g.call("views.narrow32",[ids[x]])
+            .Trunc(x) => {
+                let w = g.num(v.width)
+                g.narrow(w,ids[x])
+            }
             .Indexed { input, index, .. } => g.call("views.read32",[ids[input],ids[index]])
             .Invoke { x, y, .. } => {
                 let run = g.invoke(leaf,ids[x],ids[y])?
@@ -173,7 +196,7 @@ fn execution(mut g: Tree, t: Trace, ws: Widths, xs: Vec<u32>, depth: u64 = 0, fr
             .Read(index) => { let array = g.var(0); g.app(array,ids[index]) }
             .Literal(n) => if v.width == 1 { g.prim(if n == 1 { .True } else { .False }) } else { g.num(n) }
             .Not(x) => if g.args(ids[x],"neg",1) is .Some(a) { a[0] } else { g.call("neg",[ids[x]]) }
-            .Extend(x) => ids[x]
+            .Extend(x) | .ToSigned(x) => ids[x]
             .Binary { op, x, y } => operation(mut g,t,ws,ids,op,x,y)?
         }
         ids.push(id)

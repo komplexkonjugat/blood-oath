@@ -1,0 +1,13 @@
+namespace demo
+
+// Keep the low eight bits of the reversed binary expansion.
+pub fn turn(n: i64) -> i64 {
+    let x = n.to_u64()
+    let y = 0u8
+    while x > 0 {
+        y = y << 1
+        if (x.to_u8() & 1) != 0 { y = y | 1 }
+        x = x >> 1
+    }
+    if y == 0 { 0 } else { 1 }
+}

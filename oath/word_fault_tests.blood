@@ -1,0 +1,183 @@
+namespace oath
+
+// The physical program remains fixed during each translation fault. Two
+// additional linked subjects model false inferences in v31 annotations.
+priv fn right_inferred(mut p: Program) fails { std.Malformed } {
+    let count = 0u64
+    for b in mut p.module.functions[0].function.blocks {
+        for inst in mut b.insts {
+            if inst.op is .Binary { dst, op: .ShrChecked, lhs, rhs, operand_ty } {
+                inst.op = .Binary { dst, op: .ShrInRange, lhs, rhs, operand_ty }
+                count += 1
+            }
+        }
+    }
+    assert count == 1
+    repack(mut p)?
+}
+
+priv fn word_change(mut t: Trace, fault: str) {
+    for i in 0..t.values.len() {
+        let value = t.values[i]
+        if fault == "width" && value.expr is .Trunc {
+            assert value.width == 16
+            t.values[i].width = 8
+            return
+        }
+        if fault == "proved" && value.expr is .Byte { bounds: .Proved, write: .Some, .. } {
+            for j in 0..t.events.len() {
+                if t.events[j] is .Guard { result, trap: .None, .. } && result == i {
+                    return omit_check(mut t,j)
+                }
+            }
+        }
+        let .Binary { op, x, y } = value.expr else { continue }
+        if op is .ShlInRange && fault == "mask" {
+            assert t.values[y].expr is .Literal(4)
+            // Preserve the count guard; compare x * 16 without truncating.
+            let factor = t.values.len()
+            t.values.push(Scalar { width: 64, expr: .Literal(16) })
+            t.values.push(Scalar { width: 64, expr: .Binary { op: .IntMulNoWrap, x, y: factor } })
+            for j in 0..t.events.len() {
+                if t.events[j] is .Branch { condition, other } &&
+                    t.values[condition].expr is .Binary { op: .Eq, x: left, y: right } && left == i {
+                    let eq = Expression.Binary { op: .Eq, x: factor+1, y: right }
+                    t.events[j] = .Branch { condition: factor+2, other }
+                    t.values.push(Scalar { width: 1, expr: eq })
+                    return
+                }
+            }
+        }
+        if op is .ShrChecked | .ShrInRange {
+            if fault == "arithmetic" {
+                assert t.values[x].expr is .Literal(255)
+                // Sign-extending -1 by any in-range count gives -1.
+                for j in i+1..t.values.len() {
+                    if t.values[j].expr is .Binary { op: .Eq, x: left, y: right } && left == i {
+                        t.values[j].expr = .Binary { op: .Eq, x, y: right }
+                        return
+                    }
+                }
+            } else {
+                assert (fault == "checked" && op is .ShrChecked) || (fault == "inferred" && op is .ShrInRange)
+                assert t.events[0] is .Guard { result, .. } && result == i
+                return omit_check(mut t,0)
+            }
+        }
+        if fault == "and" && op is .BitAnd {
+            t.values[i].expr = .Binary { op: .BitOr, x, y }
+            return
+        }
+        if fault == "neighbor" && op is .BitOr {
+            assert t.values[y].expr is .Literal(1)
+            t.values[i].expr = .Extend(y)
+            return
+        }
+    }
+    assert false
+}
+
+priv fn word_fault(dir: str, name: str, fault: str, n: u64, wrong: u64, actual: u64)
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process }
+    fails { Problem, std.sys.IoError, std.Malformed, oath.core.BadFrame }
+{
+    let opt = repeated_options()
+    opt.file = "lean/Checks/words/$name.blood"
+    opt.target = "demo.$name"
+    let p = compile(std.sys.Fs.read_text(opt.file)?,opt.target)?
+    if fault == "inferred" { right_inferred(mut p)? }
+    if fault == "proved" { p = store_mode(p,.Proved)? }
+    let wire = if fault == "inferred" || fault == "proved" { fault.clone() } else { name.clone() }
+    let hex = std.enc.hex_str(p.module.bytes.view_of())
+    assert std.sys.Fs.read_text("lean/Checks/words/$wire-bir.hex")? == "$hex\n"
+    let t = trace(p)?
+    if fault == "inferred" || fault == "proved" {
+        assert t.observe([n],true)? is .Fault { kind: .None, .. }
+        assert (try confirm_trap(p,t,[n],true)) is .Err
+        let gap = try { let _ = execute(p,t,[n])?; false } catch {
+            blood.eval.Gap { what } => if fault == "inferred" { what == "unsound proved arithmetic" }
+                else { what.contains("bounds") }
+            blood.eval.Trap { .. } => false
+        }
+        assert gap
+    } else if fault == "checked" {
+        let (v,_) = confirm_trap(p,t,[n],true)?
+        assert v.trap == "shift_out_of_bounds"
+    } else {
+        assert actual != wrong && normal_value(p,t,[n],fault,true)? == actual
+    }
+    word_change(mut t,fault)
+    translator_fault(dir,"words/$fault",opt,p,t,
+        "def D(n: Nat) -> Bool { same(n,$n) }\ndef S(n: Nat) -> Nat { $wrong }",n)?
+}
+
+test "eight word translation faults require distinct checked roots under their real subjects" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio } {
+    let temp = std.r#test.TempDir.with_prefix("oath-word")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let failures = 0u64
+    for (name,fault,n,wrong,actual) in [
+        ("clip","width",1u64,0u64,256u64),("left","mask",16,0,1),("right","arithmetic",1,1,0),
+        ("count","checked",8,0,0),("count","inferred",9,0,0),("parity","and",0,0,1),
+        ("paint","neighbor",0,1,3),("paint","proved",2,2,0)] {
+        try { word_fault(temp.path(),name,fault,n,wrong,actual)? } catch {
+            Problem { why } => { std.sys.Stdio.write_err_bytes("$fault: $why\n")?; failures += 1 }
+            _ => ?
+        }
+    }
+    assert failures == 0
+}
+
+test "word proof replay rechecks the shift loop and distinguishes inferred counts from checked traps" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-word-replay")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let root = "lean/Checks/words"
+    for file in ["flag","flag_rule"] {
+        std.sys.Fs.write_atomic("$dir/$file.proof",std.sys.Fs.read_text("$root/$file.proof")?)?
+    }
+    std.sys.Fs.write_atomic("$dir/words.proof",std.sys.Fs.read_text("math/words.proof")?)?
+    for (name,proof,claim) in [
+        ("flag","flag","cc44a48152cce702d7da3ddc7319bb6f4afea9ae60ab93fce8f6ae363eac6719"),
+        ("turn","turn","9dbd8df31c3c8fa9be3ad86f102c88fb0f3c0d31e90eebd1f4b32bc30a6ee107"),
+        ("count","trap","ac355cc958c43a3dc1e861c8f068af595650cfcd9ab53d0f9b623d0ece13a8a3")] {
+        let opt = Options { file: "$root/$name.blood", target: "demo.$name", frozen: .Some("$root/$name.oath"),
+            expected: .Some(claim.clone()), attachment: .Some(if name == "flag" { "$dir/flag.proof" } else { "$root/$proof.proof" }),
+            cache: .Some(dir.clone()),
+            counter: if name == "count" { .Some("8:trap") } else { .None }, budget: 0 }
+        let src = std.sys.Fs.read_text(opt.file)?
+        let p = compile(src,opt.target)?
+        let first = frozen_report(p,opt)?
+        assert !first.cached
+        let other = p.clone()
+        if name == "flag" {
+            assert first.code() == 0 && first.witness == [3u64]
+            assert first.graph is .Some(g) && (g.modules,g.fuel,g.peak_nodes,g.nodes) == (5,515457,6253,18826)
+            other = compile(src.replace("| 2u64","| 1u64"),opt.target)?
+            assert normal_value(other,trace(other)?,[2],"changed neighboring bit",true)? == 1
+        } else if name == "turn" {
+            assert first.code() == 0 && first.witness == [1u64]
+            assert first.graph is .Some(g) && (g.modules,g.fuel,g.peak_nodes,g.nodes) == (4,451817,6775,16079)
+            other = compile(src.replace("y | 1","y & 1"),opt.target)?
+            assert normal_value(other,trace(other)?,[1],"changed low bit",true)? == 0
+        } else {
+            assert first.code() == 1 && first.evidence_format == "OCV2"
+            let (h,_) = read_counter(first.evidence)?
+            assert h.observation is .Trap { kind: "shift_out_of_bounds", function: 0, origin: .Some(1) }
+            right_inferred(mut other)?
+            assert (try frozen_report(other,opt)) is .Err
+        }
+        assert p.bir != other.bir && binding(claim,implementation(other)) != first.subject
+        opt.attachment = .None
+        opt.counter = .None
+        let cold = opt.clone()
+        cold.cache = .None
+        cold.evidence = .Some(first.evidence.clone())
+        p.base = "$dir/no-producer-library"
+        for request in [cold.clone(),opt.clone()] {
+            let replayed = frozen_report(p,request)?
+            assert replayed.code() == first.code() && replayed.cached == (request.cache is .Some)
+            assert replayed.evidence_id == first.evidence_id
+            assert (try frozen_report(other,request)) is .Err
+        }
+    }
+}

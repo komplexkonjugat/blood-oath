@@ -128,6 +128,13 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Library.bytes
 #print axioms Oath.BIR.load_store_same
 #print axioms Oath.BIR.load_store_other
+#print axioms Oath.BIR.Words.sub_fold
+#print axioms Oath.BIR.Words.power_denotes
+#print axioms Oath.BIR.Words.narrow_denotes
+#print axioms Oath.BIR.Words.fold_denotes
+#print axioms Oath.BIR.Words.bit
+#print axioms Oath.BIR.Words.mask_test
+#print axioms Oath.BIR.Words.store_bit
 #print axioms Oath.BIR.Library.quotient
 #print axioms Oath.BIR.Library.expr
 #print axioms Oath.BIR.Library.test
@@ -217,7 +224,9 @@ import Lean.Util.CollectAxioms
 #print axioms Checks.Primes.count_denotes
 #print axioms Checks.Primes.interprets
 #print axioms Checks.Primes.adequate
+#print axioms Checks.Primes.substitution
 #print axioms Checks.Primes.refuted
+#print axioms Checks.Primes.mask_refuted
 
 open Lean in
 run_cmd

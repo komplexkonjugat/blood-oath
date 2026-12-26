@@ -1,0 +1,9 @@
+namespace demo
+
+// At 0, the low bit is set and its neighbor must survive. At 2,
+// the read is valid but the store requires an independent bound.
+pub fn paint(n: i64) -> i64 {
+    let a = [2u8; 2]
+    a[n.to_u64()] = a[(n % 2).to_u64()] | 1u8
+    a[0].to_i64()
+}

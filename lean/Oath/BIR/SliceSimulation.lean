@@ -126,7 +126,7 @@ theorem walk_sound (h : walk p.main target cut fuel offset s = some path)
       change x (i+offset) = original i
       exact outer i
     cases ins with
-    | tuple | project | call | memory => contradiction
+    | tuple | project | call | memory | trunc | toSigned => contradiction
     | access op =>
       obtain ⟨⟨d,e⟩,effect,h⟩ := Option.bind_eq_some_iff.mp rest
       obtain ⟨_,next,q⟩ := Option.bind_eq_some_iff.mp h

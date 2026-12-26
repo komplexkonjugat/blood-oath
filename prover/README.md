@@ -39,7 +39,7 @@ let usage = oath.core.replay_module(m,bytes.view_of())?
 ```
 
 `compile` and `certificate` can produce incorrect candidates. Only the
-last line checks the evidence. Neither diagram data nor a proposed
+last line checks the certificate. Neither diagram data nor a proposed
 witness can choose the statements. A different valid witness changes
 the OCP alone. An exhausted search or failed replay is inconclusive.
 Search accepts at most 32 input bits. The compiler bounds its fork and
@@ -93,5 +93,5 @@ Both checkers have a 2,000,000-tick budget. Lean spends more ticks here:
 Parity 8 and Addition 4 pass Blood but exhaust Lean fuel. A diagnostic
 counted 2,199,986 and 2,095,770 visits respectively to finish those
 checks. The public checkers retain their limits. These optional circuits
-are separate from the [24 standalone modules and 24 graphs](../docs/BENCHMARKS.md#repeatable-costs)
+are separate from the [24 standalone modules and 27 graphs](../docs/BENCHMARKS.md#repeatable-costs)
 in the distribution, which pass both checkers.

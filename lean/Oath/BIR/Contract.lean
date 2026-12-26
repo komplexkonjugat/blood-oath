@@ -16,7 +16,9 @@ def Expr.inScope (arity : Nat) : Expr → Bool
   | .input i => i < arity
   | .field _ | .get .. => false
   | .lit n => n ≤ 64
-  | .add a b | .sub a b | .mul a b | .rem a b => a.inScope arity && b.inScope arity
+  | .add a b | .sub a b | .mul a b | .rem a b | .shr a b => a.inScope arity && b.inScope arity
+  | .zip _ w a b | .shl w a b => w ≤ 64 && a.inScope arity && b.inScope arity
+  | .narrow w a => w ≤ 64 && a.inScope arity
   | .div a d => a.inScope arity && d < 64
   | .half a => a.inScope arity
 
@@ -120,7 +122,7 @@ def live (t : Computation) :=
 def validate (bytes : List Nat) (m : Module) :=
   (linkRun .contract bytes).any fun (p,t) =>
     c.inScope && decide (c.shape p ∧ c.validInput c.witness.1 c.witness.2 ∧
-      (p.owned = true → c.compact = true) ∧
+      ((p.owned || p.wide) = true → c.compact = true) ∧
       (c.compact = true → definitionAt m 125 = some doubleBody ∧
         definitionAt m 126 = some oddBody ∧ definitionAt m 127 = some productBody) ∧
       t.extensions m 202 = true) &&

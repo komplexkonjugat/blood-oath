@@ -30,6 +30,7 @@ enum Expression {
     Literal(u64)
     Not(u64)
     Extend(u64)
+    ToSigned(u64)
     Binary { op: compiler.BirBinOp, x: u64, y: u64 }
 }
 
@@ -178,6 +179,9 @@ priv fn Trace.operation(mut t: Trace, m: compiler.BirModule, ty: u32, op: compil
     let trap: Option<compiler.BirTrapKind> = match op {
         .Eq | .Ne | .Lt | .Le | .Gt | .Ge => return Scalar { width: 1, expr }
         .IntAddWrap | .IntSubWrap if !signed => return Scalar { width: size, expr }
+        .BitAnd | .BitOr if !signed => return Scalar { width: size, expr }
+        .ShlChecked | .ShrChecked if !signed => .Some(.ShiftOutOfBounds)
+        .ShlInRange | .ShrInRange if !signed => .None
         // Negative differences are outside the representation. Two
         // nonnegative i64 operands cannot cause signed subtraction overflow.
         .IntSubChecked if signed => .None
@@ -275,6 +279,14 @@ fn Trace.instruction(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst
         .Binary { dst, op, lhs, rhs, operand_ty } => {
             (dst,t.operation(m,operand_ty,op,read(frame.regs,lhs)?,read(frame.regs,rhs)?,site)?)
         }
+        .Cast { dst, src, src_ty, dst_ty, kind: .IntTrunc } => {
+            let x = read(frame.regs,src)?
+            let b = width(m,dst_ty)?
+            if !t.values[x].has_type(m,src_ty)? || b < 8 || is_signed(m,dst_ty) || width(m,src_ty)? <= b {
+                fail Problem { why: "expected a strictly narrower unsigned destination" }
+            }
+            (dst,Scalar { width: b, expr: .Trunc(x) })
+        }
         .Cast { dst, src, src_ty, dst_ty, kind: .IntExtendUnsigned } => {
             let x = read(frame.regs, src)?
             let a = width(m,src_ty)?
@@ -286,13 +298,16 @@ fn Trace.instruction(mut t: Trace, m: compiler.BirModule, mut frame: Frame, inst
         }
         .Cast { dst, src, src_ty, dst_ty, kind: .Bitcast } => {
             let x = read(frame.regs,src)?
-            // An i64 already has a proof of nonnegativity. The reverse
-            // direction would need a separate upper-bound obligation.
-            if !t.values[x].has_type(m,src_ty)? || !t.values[x].signed ||
-               width(m,dst_ty)? != 64 || is_signed(m,dst_ty) {
+            if !t.values[x].has_type(m,src_ty)? || width(m,src_ty)? != 64 ||
+               width(m,dst_ty)? != 64 || is_signed(m,src_ty) == is_signed(m,dst_ty) {
                 fail Problem { why: "unresolved sign change" }
             }
-            (dst,Scalar { width: 64, expr: .Extend(x) })
+            if is_signed(m,dst_ty) {
+                // A set high bit leaves the nonnegative profile. The
+                // machine itself does not trap on this conversion.
+                t.events.push(.Guard { result: t.values.len(), site, trap: .None })
+                (dst,Scalar { width: 64, signed: true, expr: .ToSigned(x) })
+            } else { (dst,Scalar { width: 64, expr: .Extend(x) }) }
         }
         _ => fail Problem { why: "unsupported BIR instruction: ${compiler.bir_op_name(inst.op)}" }
     }

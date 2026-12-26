@@ -1,0 +1,4 @@
+import machine
+
+def D(n: Nat) -> Bool { I64NatBool(n) }
+def S(n: Nat) -> Nat { Choose(Nat,same(remainder(n,2),1),1,0) }

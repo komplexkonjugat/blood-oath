@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "mode": "frozen",
+  "model": "oath-bir-v4",
+  "target": "demo.turn",
+  "inputs": ["i64"],
+  "result": "i64",
+  "spec": "spec.proof",
+  "domain": "D",
+  "function": "S",
+  "witness": [1]
+}

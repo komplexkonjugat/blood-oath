@@ -1,0 +1,4 @@
+import machine
+
+def D(n: Nat) -> Bool { same(n,1) }
+def S(n: Nat) -> Nat { 1 }

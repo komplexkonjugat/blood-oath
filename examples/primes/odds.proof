@@ -1,0 +1,53 @@
+import words
+import primes
+
+// Keep the half as data. The marking loop advances two multiples at
+// once: the first successor is even, the second is odd again.
+def Odd(t: Nat) -> Type { Sigma(Nat,fn(x) => bit1(x) == t) }
+def Even(t: Nat) -> Type { Sigma(Nat,fn(x) => bit0(x) == t) }
+theorem doubled(x: Nat) -> 2*x == bit0(x) { cong(add(x),add_zero(x)) }
+theorem odd_step(p: Nat, h: Odd(p)) -> Odd(p+2) {
+    let x = fst(h);
+    pair(x+1,trans(symm(sum10(x,1,x+1,refl)),cong(fn(z: Nat) => z+2,snd(h))))
+}
+theorem odd_square(p: Nat, h: Odd(p)) -> Odd(p*p) {
+    let x = fst(h);
+    let y = x*bit1(x);
+    let e = product1(x,bit1(x),y,bit1(x+y),refl,sum10(x,y,x+y,refl));
+    pair(x+y,trans(symm(e),map2(Nat,Nat,Nat,mul,bit1(x),p,bit1(x),p,snd(h),snd(h))))
+}
+theorem odd_stride(j: Nat, p: Nat, h: Odd(j)) -> Odd(j+2*p) {
+    let x = fst(h);
+    pair(x+p,trans(symm(sum10(x,p,x+p,refl)),cong(fn(z: Nat) => z+bit0(p),snd(h)),
+        cong(add(j),symm(doubled(p)))))
+}
+theorem even_next(p: Nat, h: Odd(p)) -> Even(p+1) {
+    let x = fst(h);
+    pair(Succ(x),trans(bit0_next(x),cong(Succ,snd(h)),symm(add_one(p))))
+}
+theorem even_between(j: Nat, p: Nat, a: Odd(j), b: Odd(p)) -> Even(j+p) {
+    let x = fst(a);
+    let y = fst(b);
+    pair(Succ(x+y),trans(symm(sum11(x,y,Succ(x+y),refl)),
+        map2(Nat,Nat,Nat,add,bit1(x),j,bit1(y),p,snd(a),snd(b))))
+}
+theorem distinct_parity(t: Nat, u: Nat, h: Odd(t), k: Even(u)) -> Fails(same(t,u)) {
+    let yes = rewrite(snd(h),fn(x) => Holds(low(x)),snd(odd_digit(fst(h))));
+    let no = rewrite(snd(k),fn(x) => Fails(low(x)),snd(even_digit(fst(k))));
+    cases same(t,u) {
+        True(eq) => void(Fails(same(t,u)),clash(low(u),rewrite(same_eq(t,u,eq),fn(x) => Holds(low(x)),yes),no))
+        False(f) => f
+    }
+}
+theorem no_even_factor(t: Nat, d: Nat, h: Odd(t), k: Even(d), f: Divisor(t,d)) -> Void {
+    let x = fst(k);
+    let q = fst(snd(f));
+    let e = trans(symm(product0(x,q,x*q,refl)),cong(fn(z: Nat) => z*q,snd(k)),snd(snd(snd(f))));
+    clash(same(t,t),same_refl(t),distinct_parity(t,t,h,pair(x*q,e)))
+}
+theorem even_composite(t: Nat, h: Even(t), lo: Le(4,t)) -> Composite(t) {
+    let q = fst(h);
+    let eq = trans(doubled(q),snd(h));
+    let bound = times_cancel_le(2,2,q,refl,rewrite(symm(eq),Le(4),lo));
+    order_pair(t,2,q,refl,bound,eq)
+}

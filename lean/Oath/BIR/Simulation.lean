@@ -66,7 +66,17 @@ theorem calculate_sound (h : calculate t a b op = some (v,c))
     if (c.map (Test.atState x w)).getD true then m = k (v.atState x w)
     else ∃ o, m = .stop o ∧ o ≠ .stuck ∧ o.observe = .fault := by
   cases op with
-  | eq | ne | lt | le | gt | ge => cases h; rfl
+  | eq | ne | lt | le | gt | ge | bitAnd | bitOr => cases h; rfl
+  | shl | shr =>
+    cases h
+    simp only [Option.map_some,Option.getD_some,Test.atState,arithmetic,Cell.atState,
+      Expr.atState,Nat.shiftLeft_eq,Nat.shiftRight_eq_div_pow]
+    split
+    · rename_i h; rw [ite_eq_left (of_decide_eq_true h)]
+    · rename_i h; rw [ite_eq_right (fun p => h (decide_eq_true p))]
+      cases inf
+      · exact ⟨.trap .shiftOutOfBounds site,rfl,by nofun,rfl⟩
+      · exact ⟨.proofGap site,rfl,by nofun,rfl⟩
   | sub =>
     cases h
     by_cases signed : t = .i64
@@ -210,6 +220,28 @@ theorem explore_sound (h : explore p mode cut fuel s = some tree)
       obtain ⟨v,e,r⟩ := Option.bind_eq_some_iff.mp rest
       apply (ih r (a.write _ v none) ok).prepend
       simp only [step,Stack.top,Stack.write,atPC,a.read e]
+    | trunc d src _ t =>
+      obtain ⟨v,e,r⟩ := Option.bind_eq_some_iff.mp rest
+      cases v <;> try contradiction
+      rename_i u
+      obtain ⟨_,_,r⟩ := Option.bind_eq_some_iff.mp r
+      apply (ih r (a.write _ (.num (.narrow t.width u)) none) ok).prepend
+      simp only [step,Stack.top,Stack.write,atPC,a.read e,Cell.atState,Expr.atState]
+    | toSigned d src site =>
+      obtain ⟨v,e,r⟩ := Option.bind_eq_some_iff.mp rest
+      cases v <;> try contradiction
+      rename_i u
+      obtain ⟨body,ebody,q⟩ := Option.bind_eq_some_iff.mp r
+      cases q
+      simp only [Tree.run,Test.atState,Ty.bits,ite_true,decide_eq_true_eq] at ok ⊢
+      split
+      · rename_i good
+        rw [ite_eq_left good] at ok
+        apply (ih ebody (a.write _ (.num u) none) ok).prepend
+        simp only [step,Stack.top,Stack.write,atPC,a.read e,Cell.atState,ite_eq_left good]
+      · rename_i bad
+        refine ⟨.outsideProfile site,.stop ?_,by nofun,rfl⟩
+        simp only [step,Stack.top,atPC,a.read e,Cell.atState,ite_eq_right bad]
     | jump j =>
       have move : step p mode 0 (.top f) = .more (.top (f.goto j)) := by
         simp only [step,Stack.top,Stack.goto,atPC]

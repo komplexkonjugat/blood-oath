@@ -146,6 +146,23 @@ theorem walk_sound (h : walk p mode r fuel leaves s = some path)
       obtain ⟨v,e,h⟩ := Option.bind_eq_some_iff.mp h
       refine .more ?_ (ih h exit)
       simp only [step,pc,write,get e]
+    | trunc d src _ t =>
+      obtain ⟨v,e,h⟩ := Option.bind_eq_some_iff.mp h
+      cases v <;> try contradiction
+      obtain ⟨_,_,h⟩ := Option.bind_eq_some_iff.mp h
+      refine .more ?_ (ih h exit)
+      simp only [step,pc,write,get e,eval,Expr.atState]
+    | toSigned d src site =>
+      obtain ⟨v,e,h⟩ := Option.bind_eq_some_iff.mp h
+      cases v <;> try contradiction
+      obtain ⟨_,rest,q⟩ := Option.bind_eq_some_iff.mp h
+      cases q
+      simp only [Path.run,Test.eval,Test.atState,Ty.bits,ite_true,decide_eq_true_eq] at exit
+      split at exit
+      · rename_i good
+        refine .more ?_ (ih rest exit)
+        simp only [step,pc,write,get e,eval,ite_eq_left good]
+      · exact False.elim exit
     | jump j =>
       refine .more ?_ (ih h exit)
       rw [step,pc]; rfl

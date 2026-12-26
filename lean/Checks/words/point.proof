@@ -1,0 +1,10 @@
+import spec
+
+// Witness and domain are replaced together by the native fixture.
+attach entry := fn(n,h) =>
+    let fit: Holds(I64NatBool(POINT)) = i64_bound(POINT,num_bound(POINT,63));
+    rw(same_eq(n,POINT,h),rw(fit,pair(refl,refl)))
+
+attach live :=
+    let h = same_refl(POINT);
+    pair(h,fst(goal.entry(POINT,h)))

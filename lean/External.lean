@@ -53,7 +53,7 @@ private def check (modules names : Array String) : IO Unit := IO.FS.withTempDir 
 
 def main (args : List String) : IO Unit := do
   let names ← roots "Audit.lean"
-  unless names.size >= 212 &&
+  unless names.size >= 221 &&
       ["Oath.action_replace","Oath.action_up","Oath.Red.betaMany","Oath.Ty.appMany",
        "Oath.checkModule_sound","Oath.consistency","Oath.module_consistency",
        "Oath.extension_consistency","Oath.checkModule_prefixes","Oath.Red.opaqueSlot",
@@ -83,7 +83,10 @@ def main (args : List String) : IO Unit := do
        "Oath.BIR.Loop.Pins.exactRun","Oath.BIR.Loop.Pins.live","Oath.BIR.Loop.Pins.equalRuns",
         "Oath.BIR.Loop.Body.denotes","Oath.BIR.Loop.normal_execution","Oath.BIR.Loop.denied_execution",
         "Oath.BIR.Library.guarded_rem","Oath.BIR.Library.number","Oath.BIR.Library.put_denotes",
-        "Oath.BIR.Library.bytes","Oath.BIR.load_store_same","Oath.BIR.load_store_other",
+         "Oath.BIR.Library.bytes","Oath.BIR.load_store_same","Oath.BIR.load_store_other",
+         "Oath.BIR.Words.sub_fold","Oath.BIR.Words.power_denotes","Oath.BIR.Words.narrow_denotes",
+         "Oath.BIR.Words.fold_denotes","Oath.BIR.Words.bit","Oath.BIR.Words.mask_test",
+         "Oath.BIR.Words.store_bit","Oath.BIR.Library.expr",
         "Oath.BIR.Structured.index_sound","Oath.BIR.Structured.maximum_first","Oath.BIR.Structured.outside",
         "Oath.BIR.Structured.memory_sound","Oath.BIR.Structured.Resumes.install_step",
         "Oath.BIR.Structured.walk_sound","Oath.BIR.Structured.Path.render_denotes",
@@ -107,13 +110,15 @@ def main (args : List String) : IO Unit := do
          "Oath.BIR.Slice.Spec.checkGraph_substitution","Oath.BIR.Slice.Spec.counter_sound",
           "Oath.BIR.Slice.Spec.checkGraph_refutes","Checks.Primes.pairs_iff","Checks.Primes.recurrence",
           "Checks.Primes.count_denotes","Checks.Primes.interprets","Checks.Primes.adequate",
-          "Checks.Primes.refuted"].all names.contains do
+           "Checks.Primes.substitution","Checks.Primes.refuted","Checks.Primes.mask_refuted"].all names.contains do
     throw (IO.userError "incomplete formal theorem selection")
   let refusals ← roots "Refusal.lean"
   unless ["refuse_entry","observation","mismatch","mismatchView","guard_refused","branch_refused",
           "mul_refused","back_refused","rise_refused","field_refused","read_refused","call_refused",
           "point_mismatch","rem_refused","store_refused","load_refused","index_refused",
-          "stale_refused","nest_refused",
+           "stale_refused","nest_refused",
+           "word_refusal","width_refused","mask_refused","arithmetic_refused","checked_refused",
+           "inferred_refused","andOr_refused","neighbor_refused","proved_refused",
           "budget"].all (fun n => refusals.contains s!"Refusal.{n}") do
     throw (IO.userError "incomplete universal refusal or kernel smoke suite")
   let base := #["Oath","Oath.Examples","Refusal","Checks.PrimeSpec"]
@@ -157,7 +162,11 @@ def main (args : List String) : IO Unit := do
     let views ← roots "ViewReplay.lean"
     unless views.contains "views_graph_checked" do
       throw (IO.userError "missing immutable library replay")
+    let words ← roots "WordReplay.lean"
+    unless ["width","mask","arithmetic","checked","inferred","andOr","neighbor","proved"].all
+        (fun n => words.contains s!"WordReplay.{n}_linked") do
+      throw (IO.userError "missing linked word refusal")
     check (base ++ #["KernelReplay","ScalarReplay","LoopReplay","LoopSemantics",
-             "FaultReplay","ViewReplay"] ++ recursion)
-      (names ++ pairs ++ scalar ++ runs ++ loops ++ controls ++ results ++ views)
+             "FaultReplay","ViewReplay","WordReplay"] ++ recursion)
+      (names ++ pairs ++ scalar ++ runs ++ loops ++ controls ++ results ++ views ++ words)
   | _ => throw (IO.userError "usage: lean --run External.lean [--full-artifacts]")

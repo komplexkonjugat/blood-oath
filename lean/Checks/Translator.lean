@@ -46,9 +46,10 @@ def faultGraph (g : Graph) (name : String) : IO Graph := do
     throw (IO.userError s!"expected {name} roles")
   let some base := g[0]? | throw (IO.userError "missing machine")
   let first := [base,Segment.mk [0] spec []]
-  if name == "mul" then return first ++ [⟨[1],root,ps⟩]
+  let paint := name == "words/neighbor" || name == "words/proved"
+  if name == "mul" || (name.startsWith "words/" && !paint) then return first ++ [⟨[1],root,ps⟩]
   let some loops := g[2]? | throw (IO.userError "missing loop library")
-  if name == "back" || name.startsWith "owned/" then return first ++ [loops,⟨[1,2],root,ps⟩]
+  if name == "back" || name.startsWith "owned/" || paint then return first ++ [loops,⟨[1,2],root,ps⟩]
   let some recursive := g[3]? | throw (IO.userError "missing recursion library")
   return first ++ [loops,recursive,⟨[1,2,3],root,ps⟩]
 
