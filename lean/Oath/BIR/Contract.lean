@@ -23,7 +23,7 @@ def Expr.inScope (arity : Nat) : Expr → Bool
 def Test.inScope (arity : Nat) : Test → Bool
   | .lit _ => true
   | .flag _ => false
-  | .eq a b | .lt a b | .le a b => a.inScope arity && b.inScope arity
+  | .eq a b | .ne a b | .lt a b | .le a b => a.inScope arity && b.inScope arity
   | .fits _ a => a.inScope arity
   | .both a b => a.inScope arity && b.inScope arity
 

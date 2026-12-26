@@ -1,0 +1,31 @@
+namespace example
+
+fn common_prefix(a: [u32], b: [u32]) -> u32 {
+    let n = if a.len < b.len { a.len } else { b.len }
+    for i in 0..n {
+        if a[i] != b[i] { return i.to_u32() }
+    }
+    n.to_u32()
+}
+
+test "first difference handles empty, overlapping, equal and unequal views" {
+    let xs = [0u32,1u32,2u32,0u32,1u32,4294967295u32]
+    for i in 0..7 {
+        for j in i..7 {
+            for k in 0..7 {
+                for l in k..7 {
+                    let a = xs[i..j]
+                    let b = xs[k..l]
+                    assert first_diff(a,b) == common_prefix(a,b)
+                }
+            }
+        }
+    }
+}
+
+test "the one-sided comparison misses a larger word at index one" {
+    let a = [1u32,3u32]
+    let b = [1u32,2u32]
+    assert first_diff(a,b) == 1 && first_diff(b,a) == 1
+    assert first_diff_bug(a,b) == 2 && first_diff_bug(b,a) == 1
+}

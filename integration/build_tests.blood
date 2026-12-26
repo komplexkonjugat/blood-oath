@@ -48,9 +48,11 @@ test "distribution proof and replay require the bundled standard library" provid
     let temp = std.r#test.TempDir.with_prefix("oath-dist")?
     let stage = temp.path()
     defer std.r#test.TempDir.close_quiet(move temp)
-    let bin = "$stage/blood-oath/bin"
+    let producer = "$stage/blood-oath"
+    let bin = "$producer/bin"
     std.sys.Fs.make_dir_all(bin)?
     for entry in std.fs_ops.walk_dir(OUTPUT)? {
+        if entry.path == "$OUTPUT/.oath-build" { continue }
         if entry.path == "$OUTPUT/proofs" || entry.path.starts_with("$OUTPUT/proofs/") { continue }
         let dest = "$bin${entry.path[OUTPUT.len()..]}"
         if entry.is_dir { std.sys.Fs.make_dir_all(dest)? }
@@ -58,19 +60,42 @@ test "distribution proof and replay require the bundled standard library" provid
     }
 
     // Both verification processes must succeed despite an unusable host override.
+    let root = "$stage/unpacked/blood-oath"
     let invalid = std.sys.Env.snapshot().set("BLOOD_STD_STORE", "$stage/missing")?
     provide { std.sys.Env.Fixed(move invalid) } {
-        let _ = bundle(stage)?
+        if std.sys.Fs.exists("$OUTPUT/proofs")? {
+            // --dist already proved and replayed the whole corpus. Prove a
+            // fresh midpoint to identify the archive, then test a private
+            // extraction of the exact installation before removing files.
+            copy_slice_sources(producer)?
+            std.sys.Fs.make_dir_all("$producer/proofs")?
+            let prove = bundled_command(producer, ["prove","examples","example.midpoint","--out","proofs/midpoint.ocp","--json"])?
+            assert prove.env == .Some(["PATH=/nonexistent"])
+            let fresh = checked(prove)?
+            let name = archive_name(fresh,"midpoint")?
+            std.sys.Fs.make_dir_all("$stage/unpacked")?
+            let _ = run("tar", ["-xzf","build/$name","-C","$stage/unpacked"])?
+            require_same_package("$root/bin",bin)?
+            require_same_package("$root/proofs","$OUTPUT/proofs")?
+            assert fresh == std.sys.Fs.read_text("$root/midpoint.json")?
+            let replay = bundled_command(root, ["replay","examples","example.midpoint","proofs/midpoint.ocp","--json"])?
+            assert replay.env == .Some(["PATH=/nonexistent"])
+            assert checked(replay)? == fresh
+        } else {
+            // A plain build has no distribution to unpack.
+            let _ = bundle(stage)?
+        }
     }
 
-    let root = "$stage/unpacked/blood-oath"
     let report = std.sys.Fs.read_text("$root/midpoint.json")?
     let mid = std.json.Value.parse(report)?
     let version = std.json.Value.parse(checked(bundled_command(root,["--version","--json"])?)?)?
     assert version.get("version")? == mid.get("oath_version")?
     assert version.get("compiler_image")? == mid.get("compiler_image")?
     assert mid.get("compiler_image")?.len() == 64 && mid.get("std_store")?.len() == 64
-    for name in ["midpoint_u32","first","remaining","countdown","recede","double","repeated","equiv","bisect","split","bisect-split"] {
+    let names: Vec<str> = ["midpoint_u32","first","remaining","countdown","recede","double","repeated","equiv","bisect","split","bisect-split"]
+    for c in slice_cases() { names.push(c.name.clone()) }
+    for name in names {
         let other = std.json.Value.parse(std.sys.Fs.read_text("$root/$name.json")?)?
         for field in ["oath_version","blood_version","blood_revision","bir_version","platform","compiler_image","std_store"] {
             assert other.get(field)? == mid.get(field)?
@@ -82,7 +107,13 @@ test "distribution proof and replay require the bundled standard library" provid
     for name in ["double","repeated","equiv","bisect","split","bisect-split"] {
         for ext in ["ogs","ogp"] { assert linked.contains("  proofs/$name.$ext\n") }
     }
-    for name in ["remaining","double","midpoint_u32","countdown","repeated","recede","bisect","split"] {
+    let envelopes: Vec<str> = ["remaining","double","midpoint_u32","countdown","repeated","recede","bisect","split"]
+    for c in slice_cases() {
+        if c.recipe is .Refute { assert linked.contains("  proofs/${c.name}.ocv\n") }
+        else { for ext in ["ogs","ogp"] { assert linked.contains("  proofs/${c.name}.$ext\n") } }
+        if !(c.recipe is .Swap) { envelopes.push(c.name.clone()) }
+    }
+    for name in envelopes {
         assert linked.contains("  proofs/$name.bir\n")
         let bytes = std.sys.Fs.read("$root/proofs/$name.bir")?
         let digest = std.enc.hex_str(std.hash.blake3_derive_key("oath.bir.v1",bytes.view_of()))
@@ -114,6 +145,20 @@ test "distribution proof and replay require the bundled standard library" provid
         for ext in ["ocs","ocp"] { assert linked.contains("  proofs/$t.$ext\n") }
         let replay = bundled_command(root, ["replay","examples","example.$t","proofs/$t.ocp","--json"])?
         assert checked(replay)? == std.sys.Fs.read_text("$root/$t.json")?
+    }
+    for name in ["ranges","replace","interval","midpoint_alt","lower","upper","tie","bounds","adjacent",
+                 "suffix","first_diff","first_diff_bug"] {
+        std.sys.Fs.remove("$root/examples/slices/$name.proof")?
+    }
+    for ext in ["ogs","ogp"] { std.sys.Fs.remove("$root/bin/bridge-views.$ext")? }
+    for ext in ["ocs","ocp"] { std.sys.Fs.remove("$root/proofs/midpoint_u32.$ext")? }
+    // Drop the individual DAGs before replaying the substitutions. Each
+    // swap must carry everything it needs to check both closed callers.
+    for c in slice_cases() {
+        assert slice_report(root,c,true)? == std.sys.Fs.read_text("$root/${c.name}.json")?
+        if c.recipe is .Prove {
+            for ext in ["ogs","ogp"] { std.sys.Fs.remove("$root/proofs/${c.name}.$ext")? }
+        }
     }
     // OCS replay needs neither a Blood compiler store nor proof sources.
     std.sys.Fs.remove_tree("$root/math")?

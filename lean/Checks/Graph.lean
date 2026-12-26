@@ -228,11 +228,25 @@ def graphTests (r : Runner) : IO Unit := do
   fuelLimits
   IO.println "Checked modular framing, reachability, slot permutations, opaque replacement and graph limits"
 
+def graphFuel (r : Runner) (name : String) (g : Graph) (cost : Nat)
+    (s p : System.FilePath) : IO Unit := do
+  let remaining := Segments.remainingGraph .start (Graph.layout g) Graph.maxFuel
+  require s!"{name}: fuel" (remaining == some (Graph.maxFuel-cost) &&
+    checkGraph cost g && !checkGraph (cost-1) g)
+  if let some (lean,_) := r.executables then
+    for (fuel,code) in [(cost,0),(cost-1,1)] do
+      let out ← IO.Process.output {cmd := lean, args := #["--dag",s.toString,p.toString,"--fuel",toString fuel]}
+      require s!"{name}: CLI fuel {fuel}" (out.exitCode == code &&
+        (if code == 0 then out.stdout.startsWith "CHECKED" else out.stderr.startsWith "REJECTED (checker)"))
+
 def graphCorpus (r : Runner) (dir : System.FilePath) : IO Unit := do
   for (name,count,cost) in [("unsigned",6,118376),("mergesort",8,219544),("index",22,895940),
       ("examples",23,905541),("combined",27,1003600),("compute",14,1079494),
-      ("transfer",16,320650),("double",4,333995),("repeated",6,402754),("equiv",8,417621),
-      ("bisect",8,444367),("split",8,458461),("bisect-split",11,539899)] do
+      ("transfer",16,320650),("views",25,923175),("double",4,333995),("repeated",6,402754),("equiv",8,417621),
+      ("bisect",8,444367),("split",8,458461),("bisect-split",11,539899),
+      ("lower",10,1431431),("lower_alt",10,1425064),("lower_swap",13,1480384),
+      ("upper",10,1424159),("upper_alt",10,1417792),("upper_swap",13,1473112),
+      ("first_diff",6,1117087)] do
     let s := dir / s!"{name}.ogs"
     let p := dir / s!"{name}.ogp"
     let bytes ← Frame.graphFiles s p
@@ -241,6 +255,11 @@ def graphCorpus (r : Runner) (dir : System.FilePath) : IO Unit := do
     let ns := (g.map Graph.nodes).sum
     require s!"{name}: module count" (g.length == count)
     if name == "combined" then require name (ns == 33502 && (g.map (·.spec.length)).sum == 365)
+    if name == "views" then
+      require name (ns == 33924 && (g.map (·.spec.length)).sum == 394)
+      for (idx,role) in [(0,"narrow_exact"),(1,"words_all"),(2,"read_at"),(3,"read_fits"),(4,"midpoint_call")] do
+        let bad := g.set 24 {g[24]! with proofs := g[24]!.proofs.set idx [Node.con .zero]}
+        pair r s!"damaged views {role}" (encodeGraph bad) false false s!"24.{role}"
     if name == "compute" then
       require name (ns == 18574 && (g.map (·.spec.length)).sum == 169)
       let bad := g.set 13 {g[13]! with proofs := g[13]!.proofs.set 1 [Node.con .zero]}
@@ -283,14 +302,7 @@ def graphCorpus (r : Runner) (dir : System.FilePath) : IO Unit := do
           (9,0,"9.entry_"),(9,1,"9.live_"),(10,0,"10.equiv_")] do
         let bad := g.set part {g[part]! with proofs := g[part]!.proofs.set idx [Node.con .zero]}
         pair r s!"damaged recursive substitution {role}" (encodeGraph bad) false false role
-    let remaining := Segments.remainingGraph .start (Graph.layout g) Graph.maxFuel
-    require s!"{name}: fuel" (remaining == some (Graph.maxFuel-cost) &&
-      checkGraph cost g && !checkGraph (cost-1) g)
-    if let some (lean,_) := r.executables then
-      for (fuel,code) in [(cost,0),(cost-1,1)] do
-        let out ← IO.Process.output {cmd := lean, args := #["--dag",s.toString,p.toString,"--fuel",toString fuel]}
-        require s!"{name}: CLI fuel {fuel}" (out.exitCode == code &&
-          (if code == 0 then out.stdout.startsWith "CHECKED" else out.stderr.startsWith "REJECTED (checker)"))
+    graphFuel r name g cost s p
     -- The shared addition proof has all its integrity fields regenerated.
     let forged := g.set 0 {g[0]! with proofs := [Node.con .zero] :: g[0]!.proofs.tail}
     let bad := encodeGraph forged

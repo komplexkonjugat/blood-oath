@@ -62,8 +62,28 @@ priv fn operation(mut g: Tree, t: Trace, ws: Widths, ids: Vec<u32>, op: compiler
     }
 }
 
-priv fn guard_term(mut g: Tree, t: Trace, ws: Widths, ids: Vec<u32>, i: u64) -> u32 fails { Problem } {
+priv fn guard_term(mut g: Tree, t: Trace, ws: Widths, ids: Vec<u32>, i: u64, leaf: Option<u32>) -> u32 fails { Problem } {
     let v = t.values[i]
+    if v.expr is .Indexed { input, index, bounds } {
+        let n = g.view_length(ids[input])
+        let valid = g.call("lt",[ids[index],n])
+        if bounds is .IndexMax { max } {
+            let k = g.num(max)
+            let inferred = g.call("le",[ids[index],k])
+            return g.call("both",[inferred,valid])
+        }
+        return valid
+    }
+    if v.expr is .Invoke { x, y, .. } {
+        let left = g.within(32,ids[x])
+        let right = g.within(32,ids[y])
+        let represented = g.call("both",[left,right])
+        let ordered = g.call("lt",[ids[x],ids[y]])
+        let run = g.invoke(leaf,ids[x],ids[y])?
+        let normal = g.call("normal",[run])
+        let ok = g.call("both",[ordered,normal])
+        return g.call("both",[represented,ok])
+    }
     if v.expr is .Read(index) {
         let n = g.num(t.inputs)
         return g.call("lt",[ids[index],n])
@@ -90,7 +110,25 @@ priv fn guard_term(mut g: Tree, t: Trace, ws: Widths, ids: Vec<u32>, i: u64) -> 
     }
 }
 
-priv fn execution(mut g: Tree, t: Trace, ws: Widths, xs: Vec<u32>, depth: u64 = 0, frozen: bool = false)
+fn Tree.within(mut g: Tree, w: u64, x: u32) -> u32 {
+    let width = g.num(w)
+    let cap = g.call("capacity",[width])
+    g.call("le",[x,cap])
+}
+
+fn Tree.view_length(mut g: Tree, xs: u32) -> u32 {
+    let nat = g.prim(.Nat)
+    g.call("views.length",[nat,xs])
+}
+
+priv fn Tree.invoke(mut g: Tree, leaf: Option<u32>, x: u32, y: u32) -> u32 fails { Problem } {
+    let f = leaf ?? fail Problem { why: "missing selected scalar computation" }
+    let a = g.app(f,x)
+    g.app(a,y)
+}
+
+fn execution(mut g: Tree, t: Trace, ws: Widths, xs: Vec<u32>, depth: u64 = 0, frozen: bool = false,
+                  leaf: Option<u32> = .None)
     -> u32 fails { Problem } {
     let loop_vars = loop_terms(mut g,t,depth)
     let rec = rec_terms(mut g,t,depth)
@@ -98,7 +136,14 @@ priv fn execution(mut g: Tree, t: Trace, ws: Widths, xs: Vec<u32>, depth: u64 = 
     for i in t.inputs..t.values.len() {
         let v = t.values[i]
         let id = match v.expr {
-            .Input => fail Problem { why: "unexpected input expression" }
+            .Input | .View => fail Problem { why: "unexpected input expression" }
+            .Length(input) => g.view_length(ids[input])
+            .Trunc(x) => g.call("views.narrow32",[ids[x]])
+            .Indexed { input, index, .. } => g.call("views.read32",[ids[input],ids[index]])
+            .Invoke { x, y, .. } => {
+                let run = g.invoke(leaf,ids[x],ids[y])?
+                g.call("value",[run])
+            }
             .Formal => g.var(depth+1)
             .Bound(result) => rec.bound(mut g,result)
             .Tuple { first, second } => g.tuple(ids[first],ids[second])
@@ -124,13 +169,13 @@ priv fn execution(mut g: Tree, t: Trace, ws: Widths, xs: Vec<u32>, depth: u64 = 
         runs[i] = match t.events[i] {
             .Call { input, .. } => rec.call(mut g,inner,ids[input],next)
             .Guard { result, .. } => {
-                let c = guard_term(mut g,t,ws,ids,result)?
+                let c = guard_term(mut g,t,ws,ids,result,leaf)?
                 if inner { g.call("require",[rec.result,rec.zero,c,next]) }
                 else { g.call("guard",[c,next]) }
             }
             .Branch { condition, other } => {
                 if inner { g.call("select",[rec.result,ids[condition],next,runs[other]]) }
-                else if !t.fueled() && t.values[condition].expr is .Literal(b) { if b == 1 { next } else { runs[other] } }
+                else if !t.views && !t.fueled() && t.values[condition].expr is .Literal(b) { if b == 1 { next } else { runs[other] } }
                 else { g.call("branch",[ids[condition],next,runs[other]]) }
             }
             .Return(value) if inner => g.call("yield_value",[rec.result,ids[value]])
@@ -204,10 +249,14 @@ priv fn declare(mut g: Tree, mut m: oath.core.Module, name: str, o: Obligation, 
     g.register(name)
 }
 
-fn reconstruct(p: Program, t: Trace, move base: oath.core.Module) -> Goals fails { Problem } {
+fn reconstruct(p: Program, t: Trace, move base: oath.core.Module, mean_leaf: bool = false) -> Goals fails { Problem } {
     t.contract_mode()?
     require_base(base,t)?
-    let pol = policy(p,t)?
+    let pol = if mean_leaf {
+        if t.fueled() || t.scan is .Some || t.inputs != 2 || t.values[0].width != 32 ||
+           t.values[1].width != 32 || t.result_width != 32 { fail Problem { why: "expected a u32 midpoint leaf" } }
+        Policy { mean: true, witness: [0,1] }
+    } else { policy(p,t)? }
     let g = Tree {}
     for d in base.entries { g.register(d.name) }
     let narrow = 0u64

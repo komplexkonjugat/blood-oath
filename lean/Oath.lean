@@ -4,6 +4,8 @@ import Oath.Chunks
 import Oath.Visibility
 import Oath.BIR.Contract
 import Oath.BIR.Equiv
+import Oath.BIR.SliceEquiv
+import Oath.BIR.SliceCounter
 
 namespace Oath
 

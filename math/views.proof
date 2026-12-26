@@ -1,0 +1,57 @@
+import loops
+import access
+
+// Each borrowed view is a list of represented words. Its length is a
+// separate property: the VM allocation limit never occurs in this model.
+def words32(xs: List<Nat>) -> Bool {
+    induction xs {
+        Empty => True
+        Link(x,_,ih) => both(le(x,capacity(32)),ih)
+    }
+}
+def read32(xs: List<Nat>, i: Nat) -> Nat { head_or(Nat,0,drop(Nat,i,xs)) }
+def narrow32(n: Nat) -> Nat {
+    Choose(Nat,le(n,capacity(32)),n,remainder(n,Succ(capacity(32))))
+}
+theorem narrow_exact(n: Nat, h: unsigned.Fits(32,n)) -> narrow32(n) == n {
+    choose_yes(Nat,le(n,capacity(32)),n,remainder(n,Succ(capacity(32))),h)
+}
+theorem words_all(xs: List<Nat>) -> Holds(words32(xs)) -> All(Nat,unsigned.Fits(32),xs) {
+    induction xs {
+        Empty => fn(_) => refl
+        Link(x,ys,ih) => fn(ok) =>
+            pair(both_left(le(x,capacity(32)),words32(ys),ok),
+                 ih(both_right(le(x,capacity(32)),words32(ys),ok)))
+    }
+}
+// Only a successful guard licenses the partial lookup. In particular
+// head_or's default cannot provide evidence for an out-of-range load.
+theorem read_at(i: Nat) -> forall(xs: List<Nat>) ->
+    Lt(i,length(Nat,xs)) -> At(Nat,xs,i,read32(xs,i)) {
+    induction i {
+        Zero => fn(xs) => induction xs {
+            Empty => fn(bad) => void(At(Nat,Empty(Nat),0,0),bad)
+            Link(_,ys,_) => fn(_) => pair(ys,refl)
+        }
+        Succ(j,ih) => fn(xs) => induction xs {
+            Empty => fn(bad) => void(At(Nat,Empty(Nat),Succ(j),read32(Empty(Nat),Succ(j))),bad)
+            Link(_,ys,_) => ih(ys)
+        }
+    }
+}
+theorem read_fits(xs: List<Nat>, i: Nat, ok: Holds(words32(xs)), h: Lt(i,length(Nat,xs)))
+    -> unsigned.Fits(32,read32(xs,i)) {
+    at_all(Nat,unsigned.Fits(32),i,xs,read32(xs,i),read_at(i,xs,h),words_all(xs,ok))
+}
+
+// A caller may use any checked scalar computation with this contract.
+// The callee itself need not use the caller's width for its intermediates.
+def Midpoint(f: Nat -> Nat -> Run) -> Type {
+    forall(a: Nat, b: Nat) -> unsigned.Fits(32,a) -> unsigned.Fits(32,b) -> Correct(lt(a,b),Mean(a,b),f(a,b))
+}
+theorem midpoint_call(f: Nat -> Nat -> Run, ok: Midpoint(f), a: Nat, b: Nat,
+                      ha: unsigned.Fits(32,a), hb: unsigned.Fits(32,b), h: Lt(a,b)) ->
+    And(Holds(normal(f(a,b))),Mean(a,b,value(f(a,b)))) {
+    let c = ok(a,b,ha,hb);
+    pair(trans(fst(fst(c)),h),snd(c)(h))
+}

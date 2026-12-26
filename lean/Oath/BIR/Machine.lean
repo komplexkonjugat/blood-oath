@@ -9,10 +9,11 @@ namespace Oath.BIR
 
 inductive Ty where
   | unit | bool | u8 | u16 | u32 | u64 | i64 | pair
+  | view (size : Option Nat) -- immutable u32 slice or fixed array
   deriving DecidableEq, Repr
 
 def Ty.width : Ty → Nat
-  | .unit | .pair => 0 | .bool => 1 | .u8 => 8 | .u16 => 16 | .u32 => 32
+  | .unit | .pair | .view _ => 0 | .bool => 1 | .u8 => 8 | .u16 => 16 | .u32 => 32
   | .u64 | .i64 => 64
 
 def Ty.bits (t : Ty) := if t = .i64 then 63 else t.width
@@ -22,7 +23,7 @@ inductive Mode where
   deriving DecidableEq, Repr
 
 inductive Trap where
-  | overflow | divisionByZero | requiresClause | ensuresClause
+  | overflow | divisionByZero | requiresClause | ensuresClause | bounds
   deriving DecidableEq, Repr
 
 inductive Loc where
@@ -30,10 +31,23 @@ inductive Loc where
   deriving DecidableEq, Repr
 
 inductive Bin where
-  | add | sub | mul | div | rem | eq | lt | le | gt | ge
+  | add | sub | mul | div | rem | eq | ne | lt | le | gt | ge
   deriving DecidableEq, Repr
 
 abbrev Origin := Option Nat
+
+inductive Bounds where
+  | checked | proved | indexMax (maximum : Nat)
+  deriving DecidableEq, Repr
+
+-- Only Library frames can contain these operations. The Report decoder,
+-- machine and symbolic walkers refuse them.
+inductive Access where
+  | length (dst slot : Nat)
+  | index (dst slot reg : Nat) (bounds : Bounds) (site : Origin)
+  | trunc (dst src : Nat)
+  | call (dst id a b : Nat) (site : Origin)
+  deriving DecidableEq, Repr
 
 inductive Instr where
   | const (dst : Nat) (type : Ty) (value : Nat)
@@ -47,6 +61,7 @@ inductive Instr where
   | branch (cond yes no : Nat)
   | ret (reg : Nat)
   | trap (kind : Trap) (site : Origin)
+  | access (op : Access)
   deriving DecidableEq, Repr
 
 -- Computed from the decoded blocks. Neither the step function nor the
@@ -176,6 +191,7 @@ def arithmetic (ty : Ty) (op : Bin) (inferred : Bool) (site : Origin)
   | .gt => k (decide (b < a)).toNat
   | .ge => k (decide (b ≤ a)).toNat
   | .eq => k (decide (a = b)).toNat
+  | .ne => k (!decide (a = b)).toNat
 
 def leave (saved : List (Saved Value)) (v : Value) : Move :=
   match saved with
@@ -184,7 +200,7 @@ def leave (saved : List (Saved Value)) (v : Value) : Move :=
 
 def step (p : Program) (mode : Mode) (depth : Nat) (s : State) : Move :=
   match s.frame.fetch p s.id with
-  | none => .stop .stuck
+  | none | some (.access _) => .stop .stuck
   | some (.const dst _ v) => .more (s.write (.reg dst) (.word v))
   | some (.copy dst src take) =>
     match s.frame.get src with

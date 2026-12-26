@@ -1,0 +1,22 @@
+namespace example
+
+// Return the first mismatch, or the length of the shorter slice if the
+// two agree up to that point. Only the shorter length must fit in u32.
+fn first_diff(a: [u32], b: [u32]) -> u32 {
+    let i = 0u32
+    while i.to_u64() < a.len && i.to_u64() < b.len {
+        if a[i.to_u64()] != b[i.to_u64()] { return i }
+        i += 1
+    }
+    i
+}
+
+// A one-sided comparison misses a mismatch when the left word is larger.
+fn first_diff_bug(a: [u32], b: [u32]) -> u32 {
+    let i = 0u32
+    while i.to_u64() < a.len && i.to_u64() < b.len {
+        if a[i.to_u64()] < b[i.to_u64()] { return i }
+        i += 1
+    }
+    i
+}

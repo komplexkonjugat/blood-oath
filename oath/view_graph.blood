@@ -1,0 +1,135 @@
+/// An open caller proves entry/live for any implementation of Midpoint.
+/// A separate segment closes these roles over this particular leaf. The
+/// last segment sees the specification first, then the open caller and
+/// finally the scalar segment, in its own local DFS order.
+namespace oath
+
+struct ViewSide {
+    approved: ViewSpec
+    trace: Trace
+    key: str
+    leaf: Option<LeafGoals> = .None
+}
+
+fn view_side(p: Program, move a: ViewSpec, move t: Trace) -> ViewSide fails { Problem } {
+    a.interface(p,t)?
+    let key = binding(a.claim,implementation(p))
+    let leaf: Option<LeafGoals> = .None
+    if p.leaves.len() != 0 { leaf = .Some(leaf_goals(p.leaf(p.leaves[0].id)?,a.prefix[0])?) }
+    ViewSide { approved: move a, trace: move t, key, leaf }
+}
+
+fn ViewSpec.check_roles(a: ViewSpec, graph: Vec<oath.core.Segment>, i: u64, roots: Roots) fails { Problem } {
+    let n = a.prefix.len()
+    let bad = Problem { why: "graph differs from the structured specification or reconstructed goals" }
+    if i < n || i >= graph.len() || graph[i].deps.get_cloned(0) != .Some(n-1) || graph[i].spec != roots.spec {
+        fail bad
+    }
+    for j in 0..n {
+        if graph[j].deps != a.prefix[j].deps || graph[j].spec != a.prefix[j].spec { fail bad }
+    }
+}
+
+fn ViewSpec.attach(a: ViewSpec, path: str) -> Vec<oath.core.Segment> needs { std.sys.Fs } fails { Problem } {
+    let sources = a.sources.clone()
+    if (try sources.attach(path)) is .Err(d) { fail source_problem(d) }
+    compile_views(sources,a.prefix)?
+}
+
+fn artifact_of(graph: Vec<oath.core.Segment>) -> Artifact fails { Problem } {
+    let frames = try { oath.proof.encode_graph(graph)? } catch { oath.core.BadFrame { why } => fail Problem { why } }
+    Artifact { frames }
+}
+
+fn start_slot(graph: Vec<oath.core.Segment>, i: u64) -> u32 fails { Problem } {
+    if i > graph.len() { fail Problem { why: "missing graph segment" } }
+    let slot = 0u64
+    for j in 0..i { slot += graph[j].spec.entries.len() }
+    slot.to_u32()
+}
+
+// In a comparison, the second closure need not be a contiguous suffix.
+// Recover its local slot order, even when private imports were shared.
+priv fn local_leaf(graph: Vec<oath.core.Segment>, caller: u64, leaf: u64) -> u32 fails { Problem } {
+    let bad = Problem { why: "invalid local scalar dependency" }
+    if caller >= graph.len() || leaf >= graph.len() { fail bad }
+    let scopes: Vec<oath.core.Scope> = []
+    for i in 0..caller+1 {
+        let scope = oath.core.import_scope(scopes,graph[i].deps) ?? fail bad
+        scopes.push(move scope)
+    }
+    let slot = 0u64
+    for j in scopes[caller].order {
+        if j == leaf { fail bad }
+        slot += graph[j].spec.entries.len()
+    }
+    (slot+graph[leaf].spec.entries.len()-1).to_u32()
+}
+
+fn Tree.apply_slot(mut g: Tree, slot: u32, args: Vec<u32>) -> u32 {
+    let f = g.node(.Global(slot))
+    for arg in args { f = g.app(f,arg) }
+    f
+}
+
+priv fn ViewSide.instance(s: ViewSide, graph: Vec<oath.core.Segment>, caller: u64, leaf: u64)
+    -> oath.core.Segment fails { Problem }
+{
+    let code = local_leaf(graph,caller,leaf)?
+    let roots = s.approved.roles(s.trace,s.key,.Some(code))?
+    let first = code+1-graph[leaf].spec.entries.len().to_u32()-graph[caller].spec.entries.len().to_u32()
+    let g = Tree {}
+    let args: Vec<u32> = [g.node(.Global(code)),g.node(.Global(code-2))]
+    let seg = oath.core.Segment { deps: [s.approved.prefix.len()-1,caller,leaf], spec: move roots.spec }
+    for i in 0..2 {
+        let application = g.apply_slot(first+i.to_u32(),args)
+        seg.proofs.push(g.close(application)?)
+    }
+    seg
+}
+
+fn ViewSide.attachment(s: ViewSide, p: Program, file: str, budget: u64, proof: Option<str> = .None)
+    -> Artifact needs { std.sys.Fs } fails { Problem }
+{
+    let a = s.approved
+    let graph = a.attach(file)?
+    let i = graph.len()-1
+    let roots = a.roles(s.trace,s.key,.None,graph[i].spec.entries.len() == 3)?
+    seal_roles(roots,mut graph[i])?
+    a.check_roles(graph,i,roots)?
+    if s.leaf is .Some(l) {
+        let q = p.leaf(p.leaves[0].id)?
+        graph.push(l.segment(q,a.prefix[0],budget,proof)?)
+        let last = s.instance(graph,i,i+1)?
+        graph.push(move last)
+    } else if proof is .Some { fail Problem { why: "no linked scalar definition" } }
+    artifact_of(graph)?
+}
+
+// Check the open and closed statements. As on the scalar path, evidence
+// for a checked statement is replaceable; no proof table is trusted.
+fn ViewSide.check(s: ViewSide, graph: Vec<oath.core.Segment>, root: u64, swap: bool = false) fails { Problem } {
+    let a = s.approved
+    let bad = Problem { why: "expected the reconstructed leaf, parameterized caller and closed goals" }
+    if root >= graph.len() { fail bad }
+    let caller = root
+    if s.leaf is .Some(l) {
+        let deps = graph[root].deps
+        if deps.len() != 3 || deps[0] != a.prefix.len()-1 || deps[1] >= root || deps[2] >= root { fail bad }
+        caller = deps[1]
+        let leaf = graph[deps[2]]
+        if leaf.deps != [0u64] || leaf.spec != l.spec { fail bad }
+        let code = local_leaf(graph,caller,deps[2])?
+        if graph[root].spec != a.roles(s.trace,s.key,.Some(code))?.spec { fail bad }
+    } else if swap { fail bad }
+    let has_swap = graph[caller].spec.entries.len() == 3
+    if swap && !has_swap { fail Problem { why: "missing all-domain swap theorem" } }
+    a.check_roles(graph,caller,a.roles(s.trace,s.key,.None,has_swap)?)?
+}
+
+fn ViewSide.confirm(s: ViewSide, p: Program) fails { Problem } {
+    if s.leaf is .Some(l) { confirm_return(p.leaf(p.leaves[0].id)?,l.body,[0,1])? }
+    if !(observe_library(p,s.trace,s.approved.request.witness)? is .Normal) {
+        fail Problem { why: "the structured admission witness did not return normally" }
+    }
+}

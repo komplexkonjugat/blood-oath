@@ -1,31 +1,40 @@
-# Blood Oath 0.3.3: verification report
+# Blood Oath 0.4.0: verification report
 
-Blood Oath 0.3.3 targets [Blood 0.0.23](https://github.com/anomalyco/blood/tree/v0.0.23),
+Blood Oath 0.4.0 targets [Blood 0.0.23](https://github.com/anomalyco/blood/tree/v0.0.23),
 revision `f3fc22cb0beab5bef698feaf274a7d472deb61af`. The wire format remains
 [BIR v31](https://github.com/anomalyco/blood/blob/v0.0.23/compiler/bir/bir.blood#L1-L4)
 and the verification model is `oath-bir-v4`.
 
-**Regenerate linked proofs and proof caches on upgrade.** The eight exported
-programs have the same BIR bytes as the preceding Blood 0.0.22 development
-build. Every linked subject changed because the executable and its sealed
-standard library changed. All 18 standalone mathematical pairs and seven
-mathematical graph pairs still match their pinned files.
+**Regenerate linked proofs and proof caches on upgrade.** All eight
+scalar BIR files, 18 mathematical module pairs and seven mathematical
+graph pairs from [0.3.3](https://github.com/komplexkonjugat/blood-oath/blob/v0.3.3/docs/PROGRESS.md)
+are byte-identical. Every linked subject changed. See the [cross-version
+replay results](#build-history-and-replay).
 
-## What changed since 0.2.3
+## What changed since 0.3.3
 
-These are the development milestones included in 0.3.3. See the
-[previous report](https://github.com/komplexkonjugat/blood-oath/blob/e2d33cdbc9d7e3e7e55072e9c86dea77a30a7adb/docs/PROGRESS.md)
-for the earlier kernel optimization and compiler experiments.
+The [binary search walkthrough](SLICES.md) starts with one scalar
+certificate and uses it inside two loops over borrowed `[u32]` slices.
+The [independent specification](../examples/slices/search.proof) asks
+for bounds safety and termination on **every** input of the permitted
+length. Only the exact insertion position depends on sortedness.
 
-| Milestone | What you can check |
+| Linked result | Guarantee or confirmed violation |
 |---|---|
-| 0.2.4 | [Extract obligations and attach a proof](PROOFS.md#attaching-a-proof-to-a-blood-function) for a supported contract. `remaining` proves two subtractions safe from the compound precondition `x + y ≤ 60`. The proof establishes the exact domain even when the CLI reports its size as unavailable. |
-| 0.2.5 | [Check a graph of imports](PROOFS.md#modular-imports) with independent local numbering and shared dependencies. `combined` uses 33,502 nodes across 27 modules, within the unchanged 32,768-node limit per module. |
-| 0.2.6 | Use [compact arithmetic](PROOFS.md#large-naturals) and [frozen specifications](FROZEN.md). Approve a domain and function independently of the implementation, then check a proof or a specific wrong answer. |
-| 0.3.0 | Export scalar BIR with `--emit-bir`. Check [structured scalar loops](BRIDGE.md#scalar-loops) and use [`equiv`](FROZEN.md#check-a-substitution) to prove that a loop and its replacement agree on the approved domain. |
-| 0.3.1 | Independently derive [loop execution and substitution](../lean/README.md#structured-loops-and-substitution) from the program bytes and checked tables. `repeated` and `double` both return `2*x` on all 1,000,001 inputs. |
-| 0.3.2 | Prove totality for [one directly recursive function](BRIDGE.md#direct-recursion), including sibling calls and a helper returning an ordered pair. Independently check the `recede` contract and the `bisect`/`split` comparison in Lean. |
-| 0.3.3 | Build and replay with Blood 0.0.23. Check workspace cache placement, package visibility, toolchain selection, trap locations and the binding between executable, store and evidence. |
+| [`binary_search` and `upper_bound`](../examples/binary_search.blood) | For every `u32` key and length `0..2³²−1`, return normally in `0..xs.len`. On nondecreasing input, count the initial elements `< key` or `≤ key`, respectively. |
+| [Two midpoint substitutions](SLICES.md#substitute-a-helper) | Replacing `midpoint_u32` with `midpoint_alt` preserves each caller's result throughout the **whole** safety domain, including unordered inputs. |
+| [Three failed searches](SLICES.md#refute-a-slice-implementation) | With key `1` in `[1,1]`, the upper search returns `2` under a lower-bound claim requiring `0`. A missing length guard traps on `[]`. An adjacent-only helper denies the first call `(0,2)`. |
+| [`first_diff`](../examples/first_diff.blood) | Return the first unequal index or the shorter length. Each length fits `u64`; only the shorter must fit `u32`. On `[1,3]` and `[1,2]`, a one-sided comparison misses the mismatch and returns `2` instead of `1`. |
+
+Both searches and the two-slice comparison use the same verifier. Each
+adds Blood source, a manifest, a reference and proof attachments. The
+[proof kernel](../kernel/core/), its checking limits, the [49-line compiler
+patch](../integration/blood-0.0.23.patch) and the [standalone mathematical
+manifest](../integration/proofs.sha256) are unchanged.
+
+Independent verification now separates the [general soundness proofs](#proved-in-lean)
+from compiled checks of the distributed artifacts. Expensive reductions
+of individual certificates are [available on demand](#per-artifact-certification).
 
 ## What accepts a proof
 
@@ -38,13 +47,17 @@ Even a cache hit with `--budget 0` requires a fresh check.
 |---|---|
 | Contract `prove` or `replay` | [Link the selected function](../oath/link.blood), translate its ordered clauses and execution, verify the library prefix, compare the **entire** reconstructed OCS and [check the module](../oath/replay.blood). Confirm a normal return on an admitted input. |
 | `--frozen` | Require an independently approved [Claim](FROZEN.md#what-identifies-the-result). Reconstruct the specification, entry and admission, check every module including private lemmas, and confirm the witness in Blood's evaluator. |
-| `equiv` | Bind one Claim to the ordered pair of implementations. [Check both roots and the equality theorem](../oath/equiv.blood) in a single graph, then confirm both admissions. |
+| [Immutable `--frozen`](BRIDGE.md#immutable-library-entries) | Check the representation, safety domain, result bound, exactness condition and reference. The witness must meet both predicates. For a direct call, [relink the actual scalar definition](BRIDGE.md#from-a-scalar-proof-to-a-caller-proof) and check the relocated proof with the caller. |
+| `equiv` | Bind one Claim to the ordered pair of implementations. [Check both roots and the equality theorem](../oath/equiv.blood) in a single graph, then confirm both admissions. A [slice comparison](../oath/view_equiv.blood) requires the same caller context and equality even where the Claim leaves the exact result open. |
 | `proof replay` | Check an [ordered module](../kernel/core/module.blood) or [graph](../kernel/core/graph.blood) against source or the chosen statement file. This establishes a mathematical judgment; the program binding requires linked replay. |
 
 A [contract counterexample](BRIDGE.md#failure-and-trust) (`OCV1`) stores a
 subject-bound input. A [frozen counterexample](FROZEN.md#refute-a-wrong-result)
 (`OCV2`) also proves domain membership and, for a wrong return, the expected
-answer. Blood's evaluator must reproduce the violation. An invalid proof,
+answer. [OCV3](../kernel/RULES.md#structured-counterexamples) preserves
+typed arguments, including the lengths and order of multiple views.
+A wrong value requires the exactness condition; a trap requires only the
+safety domain. Blood's evaluator must reproduce the violation. An invalid proof,
 a false inferred premise or an exhausted diagnostic budget leaves the
 verdict `UNKNOWN`.
 
@@ -55,87 +68,124 @@ verdict `UNKNOWN`.
   and opaque extensions, and sound acceptance for `checkModule` and
   `checkGraph`. [Relocation](../lean/README.md#checked-imports-and-relocation)
   allows different modules to number shared dependencies in different orders.
-- **Concrete derivations.** The [kernel reductions](../lean/README.md#real-proofs-by-lean-kernel-reduction)
-  cover 13 literal standalone modules, the `unsigned` graph and all six
-  linked graphs. A separate reversed diamond tests import order. The
-  remaining distributed pairs receive compiled replay.
-- **Program execution.** The [independent decoder and machine](../lean/README.md#scalar-bir-adequacy)
-  derive finite, unique normal executions from the eight serialized programs.
-  `midpoint_u32`, `remaining`, `countdown` and `recede` also deny exactly
-  the excluded inputs. `double`, `repeated`, `bisect` and `split` return
-  twice the input throughout the approved domain. Each comparison theorem
-  uses two envelopes and one combined graph. The `u8` midpoint and the
-  first-true scan have checked derivations but no independent BIR execution
-  theorem in this release.
-- **Translation faults.** [Six examples](BRIDGE.md#translator-faults) give
-  valid proofs for incorrect translations. The independent check detects
-  omitted guards, reversed branches, a stale loop variable and a wrong
-  field of a returned pair. For example, the stale loop returns zero in
-  the proposed model at input 1; the actual machine returns 2.
+- **BIR execution.** Given a checked proof, a successful independent
+  binding to serialized BIR and the required specification interpretation,
+  [adequacy](../lean/README.md#scalar-bir-adequacy) derives a finite
+  execution with the promised result in the corresponding machine.
+  The proofs cover structured loops and direct recursion, including
+  substitutions. [Immutable execution](../lean/README.md#immutable-views-and-calls)
+  covers reads, checked and inferred bounds, truncation, call and return,
+  and denial at a call site. A bad `IndexMax` is a proof gap even if the
+  same subscript is also out of range.
+- **Substitution and counterexamples.** [Slice substitution](../lean/Oath/BIR/SliceEquiv.lean)
+  requires both validated callers and a checked equality over all safe
+  inputs. A [validated pointwise proof](../lean/Oath/BIR/SliceCounter.lean)
+  with a disagreeing machine execution excludes **any** raw-accepted
+  positive graph validating for those bytes and that specification.
+- **Translation faults.** [Eight refusal theorems](../lean/Refusal.lean)
+  quantify over candidate proofs. Seven use an in-domain disagreement.
+  The eighth detects an omitted guard even though the overflow is outside
+  the approved domain. None requires first reducing a large faulty proof.
+
+The routine `nanoda` export includes these general results and bounded
+examples. Checking that a **particular** proof and BIR file meet the
+premises is a separate step. The routine workflow uses compiled Lean
+for that step, including [independent meanings for search](../lean/Checks/Search.lean)
+and [first difference](../lean/Checks/Difference.lean).
+
+### Per-artifact certification
+
+With `--full-artifacts --external`, Lean and `nanoda` additionally check
+[kernel reductions](../lean/README.md#real-proofs-by-lean-kernel-reduction)
+for 13 standalone modules, the `unsigned` graph, six scalar linked graphs
+and the three segments of the immutable library. This includes concrete
+execution proofs for `midpoint_u32`, `remaining`, `countdown`, `recede`,
+`double`, `repeated`, `bisect` and `split`, both scalar comparisons and
+six scalar fault controls. The `u8` midpoint and first-true scan have
+checked derivations without independent BIR execution theorems.
+
+Slice programs, their comparisons and OCV3 points receive compiled
+validation in both modes. The [resource measurements](BENCHMARKS.md#kernel-replay)
+give the scope and limits of the optional reductions.
 
 ## Tested
 
-These are **local** results for the code in `b7546a3373be948051b17aa6d1adb8156a568532`
-(tree `7861ddef3b17600511e25d992bd3180182ef4946`), on Linux x86-64 with
-Clang and LLD 21.1.8. See [measurements](BENCHMARKS.md) for the host, timings,
-resource limits and artifact identities.
+These are **local** clean-checkout results on Linux x86-64 with Blood
+0.0.23, Clang and LLD 21.1.8, and Lean 4.37.1. See [measurements](BENCHMARKS.md)
+for source and artifact identities, timings and resource limits.
 
 - **Blood.** The [verification driver](../integration/verify.blood) reported
-  zero lint findings, **105/105 VM** and **272/272 native** tests. No cached,
+  zero lint findings, **105/105 VM** and **289/289 native** tests. No cached,
   skipped, refused or omitted tests. All 49 proof benchmark samples and 56
   replay samples passed the work and size checks.
 - **Independent replay.** The [compiled Lean checker](../lean/Verify.lean)
-  accepted all 24 standalone modules and 13 graphs, refused each at zero
+  accepted all 24 standalone modules and 21 graphs, refused each at zero
   fuel and rejected requests above the public limits. Both CLIs agreed
-  on **1,717 pairs** (1,274 standalone, 443 graph), including 13 false
+  on **1,786 pairs** (1,274 standalone, 512 graph), including 13 false
   mathematical claims with fresh checksums. The [machine tests](../lean/Checks/Scalar.lean)
   checked all 65,536 inputs to `remaining` and all 256 inputs each to
   [`countdown`](../lean/Checks/Loops.lean) and [`recede`](../lean/Checks/Calls.lean).
-- **Kernel checks.** Lean audited 5,331 declarations in the imported Oath
-  modules. All [14 replay units](../lean/README.md#real-proofs-by-lean-kernel-reduction)
-  passed. The [external checker](../lean/README.md#independent-kernel-check)
-  `nanoda` rejected the export when `Classical.choice` was withheld.
-  Allowing only `Quot.sound`, `propext` and `Classical.choice`, it checked
-  **238 theorem roots** and their dependencies, **7,482 declarations**
-  in total, with no errors.
+- **BIR and controls.** Compiled Lean validated all 17 BIR files under
+  the selected specifications, including four refutations. There are 16
+  distinct envelopes: `tie.bir` uses the real `upper.bir` with the lower
+  Claim. Each of four ordered substitutions uses two files. All
+  [eight translator controls](BRIDGE.md#translator-faults) required raw
+  acceptance, a match to the intended faulty computation, independent
+  validation failure and an observed disagreement. The [offline run](OFFLINE.md#independent-checks)
+  without a Blood executable checked 1,770 pairs and the same 17 BIR files.
+- **Kernel checks.** Lean audited 6,896 declarations in the imported Oath
+  modules. Nine nonzero checker reductions were charged 4,608 ticks total.
+  The eight BIR observations have separate caps of 512 steps and 8,192
+  bytes in aggregate. With only `Quot.sound`, `propext` and `Classical.choice`
+  allowed, [the external checker](../lean/README.md#independent-kernel-check)
+  `nanoda` checked **201 theorem roots / 7,226 declarations** by default
+  and **280 roots / 8,436 declarations** with `--full-artifacts`. Both
+  exports were rejected when `Classical.choice` was withheld. All 19
+  [metered replay units](BENCHMARKS.md#kernel-replay) in the optional run
+  stayed below 3.5 GiB peak RSS.
+- **Read-only inputs.** [Blood tests](../integration/slice_tests.blood)
+  checked new, cold and zero-budget cached proofs and refutations for all
+  eleven slice cases. The stock compiler passed four tests each in VM and
+  native modes after removing the `@oath` markers from the midpoint file.
+  Removing the markers preserved the linked search BIR and invalidated
+  the old scalar certificate. [Lean tests](../lean/Checks/SearchTests.lean)
+  checked the exact scalar tables after relocation, 70 inputs per search
+  variant, ordered comparisons, unsorted inputs and refusals. The
+  [two-slice tests](../lean/Checks/DifferenceTests.lean) compared 121
+  input pairs against the structural reference, checking success at the
+  exact visit count and exhaustion one visit earlier.
 - **Mathematical sources.** In a separate offline check we used each of
-  the 51 top-level [library files](../math/) as a graph root, including
-  [parity](../math/parity.proof) and [recurrence](../math/recurrence.proof).
-  All 51 graphs passed Blood replay from source and bytes and the compiled
-  Lean checker. The seven shipped mathematical graphs matched byte for byte.
+  the 52 top-level [library files](../math/) as a graph root, including
+  the [immutable library](../math/views.proof). All 52 graphs passed
+  Blood replay from source and bytes and the compiled Lean checker.
+  The eight shipped mathematical graphs matched byte for byte.
   The [incorrect vector length](../math/rejected/append_length.proof) failed
   type checking as expected.
-- **Compatibility.** Both stock and embedded drivers ran all 26 native
-  tests of Blood's unmodified `pkg/core`. The [CLI tests](../integration/cli_tests.blood)
+- **Compatibility.** The [CLI tests](../integration/cli_tests.blood)
   change a direct dependency, remove it, make it test-only and restore it
   in the same workspace. Both drivers accept the ordinary dot call only
   with the visible implementation. A separate transitive dependency also
-  failed to make the method visible. [Ingestion](../oath/compiler_tests.blood)
+  failed to make the method visible in the [0.3.3 compatibility checks](https://github.com/komplexkonjugat/blood-oath/blob/v0.3.3/docs/PROGRESS.md#tested).
+  [Ingestion](../oath/compiler_tests.blood)
   accepts a marked declaration from external package `lib` under `lib` or
-  `lib.child` and refuses `lib_extra` and `app`. In a separate native run,
-  both compilers passed the same 23 upstream tests: 21 for
-  [external namespaces](https://github.com/anomalyco/blood/blob/v0.0.23/compiler/ingest/external_ns_tests.blood)
-  and two for [workspace](https://github.com/anomalyco/blood/blob/v0.0.23/compiler/drive/read_tests.blood#L3866)
-  and [method lookup](https://github.com/anomalyco/blood/blob/v0.0.23/compiler/query/stage/method_history_tests.blood#L1455)
-  visibility.
+  `lib.child` and refuses `lib_extra` and `app`.
 - **Contracts and execution.** [Nine midpoint variants](../oath/exhaustive_tests.blood)
   cover all 65,536 byte pairs each in the evaluator. Across both compilers
   and the development and release profiles, the [native tests](../integration/native_tests.blood)
   ran 1,928 midpoint cases and 1,024 scan cases. The stock
   versions omit only the `@oath` function markers. The overflow at `(2,254)`
   in `example.naive` replays at `midpoint.blood:16:5`, expression `(lo + hi)`.
-  A separate cross-package test moved the call and failing `requires`
-  clause by different numbers of lines. Explicit replay and a zero-budget
-  cache hit both reported the new positions, including in a CRLF source file.
 - **Mutations.** Tests change [linked clauses and instructions](../oath/bridge_tests.blood),
   [loop state](../oath/loop_replay_tests.blood), [recursive results](../oath/recursion_replay_tests.blood),
   [approved definitions](../oath/claim_tests.blood), [ordered comparisons](../integration/equiv_tests.blood)
   and [imported proofs](../lean/Checks/Graph.lean). Fresh checksums alone
   cannot make a changed obligation match. The [scan tests](../oath/scan_tests.blood)
-  also exercise invalid inferred bounds and disallowed writes.
-- **Conversion.** A separate instrumented copy of the
-  [Blood generator](../kernel/core/conversion_tests.blood) matched the
-  [Lean tape](../lean/Checks/Conversion.lean) in both engines: 1,833 draws
+  also exercise invalid inferred bounds and disallowed writes. The
+  [immutable cases](../oath/view_replay_tests.blood) and [OCV3 tests](../oath/view_counter_tests.blood)
+  alter calls, bounds, representation, witnesses, proof dependencies
+  and pointwise evidence.
+- **Conversion.** The [Blood generator](../kernel/core/conversion_tests.blood)
+  and [Lean tape](../lean/Checks/Conversion.lean) cover 1,833 draws
   at seed 27483, 65 equal and 63 unequal pairs.
 
 ## Still trusted
@@ -150,10 +200,11 @@ resource limits and artifact identities.
    lowering and linking, clause matching, BIR translation and Blood's
    evaluator. The formalized checkers and the Blood implementation have
    differential tests; their equivalence is unproved.
-3. **Independent checks.** The eight execution proofs remove dependence on
-   the Blood translator for those BIR judgments. They rely on the formal
-   v31 semantics, identification of the inputs and the checking kernels.
-   Reification, export and compiled execution have separate trust assumptions.
+3. **Independent checks.** The independent decoder and validation proofs
+   bypass the Blood translator for the BIR judgments they cover. They
+   rely on the formal v31 semantics, identification of the inputs and the
+   checking kernels. Compiled artifact checks additionally rely on the
+   compiled Lean programs. Reification and export remain separate assumptions.
 4. **Executables.** LLVM and WebAssembly code generation, runtime resource
    limits and hardware behavior lie outside these proofs. Termination in
    the model gives no guarantee that a native stack will suffice. See
@@ -180,7 +231,7 @@ Use the [same archive checks as CI](../.github/workflows/verify.yml):
 (
   set -eu
   cd build
-  archive=blood-oath-0.3.3-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz
+  archive=blood-oath-0.4.0-blood-0.0.23-x86_64-unknown-linux-gnu.tar.gz
   sha256sum -c "$archive.sha256"
   tar -xzf "$archive" blood-oath/proofs
   cd blood-oath
@@ -191,22 +242,25 @@ Use the [same archive checks as CI](../.github/workflows/verify.yml):
 )
 ```
 
-With the [pinned Lean toolchain](../lean/lean-toolchain), run the clean
-build, axiom audit, differential tests, kernel reductions and external
-check as in the [independent workflow](../.github/workflows/lean.yml):
+With the [pinned Lean toolchain](../lean/lean-toolchain) and GNU `time`,
+run the clean build, axiom audit, differential tests, compiled BIR checks,
+small kernel examples and external check as in the [independent workflow](../.github/workflows/lean.yml):
 
 ```sh
 (cd lean && lean --run Verify.lean --external ../build/blood-oath/proofs ../build/bin/blood-oath)
 ```
 
-The [offline guide](OFFLINE.md) covers individual proofs and both combined
-graphs. The three manifests cover 82 files without overlap:
+For the [per-artifact proofs](#per-artifact-certification), add
+`--full-artifacts` after `--external` or select `full_artifacts` on a
+manual run of the workflow. The [offline guide](OFFLINE.md) covers
+individual proofs, all four comparisons and the four slice refutations.
+The three manifests cover 111 files without overlap:
 
 | Manifest under `proofs/` | Contents | Files | Bytes |
 |---|---|---:|---:|
 | [SHA256SUMS](../integration/proofs.sha256) | 18 mathematical OCS/OCP pairs | 36 | 761,728 |
-| [GRAPHS.sha256](../integration/graphs.sha256) | 7 mathematical OGS/OGP pairs | 14 | 467,032 |
-| `LINKED.sha256` | 6 contract pairs, 4 frozen pairs, 2 ordered comparisons and 8 BIR envelopes | 32 | 537,469 |
+| [GRAPHS.sha256](../integration/graphs.sha256) | 8 mathematical OGS/OGP pairs | 16 | 577,174 |
+| `LINKED.sha256` | 6 contract pairs, 9 frozen pairs, 4 ordered comparisons, 4 OCV3 records and 17 BIR files | 59 | 1,934,667 |
 
 ### Build history and replay
 
@@ -230,7 +284,7 @@ There are three separate kinds of stored state:
   The executable's small [identity cache](https://github.com/anomalyco/blood/blob/v0.0.23/compiler/emit/stage_ids.blood#L436-L463)
   can appear under `v1/bin-id` before the workspace check refuses a path.
 - **Sealed standard library.** Keep `bin/blood-oath` and `bin/std-store-oath`
-  together. [Opening the store](../oath/compiler.blood#L54-L69) requires
+  together. [Opening the store](../oath/compiler.blood#L59-L74) requires
   the matching executable image. A valid store from the stock compiler
   yields `UNKNOWN` on linked replay.
 - **Oath evidence.** Proof commands use a temporary compiler checkout.
@@ -238,7 +292,7 @@ There are three separate kinds of stored state:
   entry usable. Oath still reconstructs the obligations and checks all
   proof terms on every hit.
 
-We exchanged the 12 linked pairs between the Blood 0.0.22 and 0.0.23 builds.
+We exchanged the 12 shared linked pairs between Blood Oath 0.3.3 and 0.4.0.
 Their ordered imports, statement terms, definitions and proof terms were
 identical. Only the `entry_`, `live_` and `equiv_` labels and the digests
 that depend on them changed. Each verifier used its own source, manifest
@@ -250,6 +304,6 @@ and standard library.
 
 We repeated the exchange with two [frozen counterexamples](FROZEN.md#refute-a-wrong-result)
 at input 5: a return of 6 instead of 10, and a failed `requires x < 5`.
-Both Blood versions and Lean accepted the enclosed mathematical graphs.
+Both Blood Oath versions and Lean accepted the enclosed mathematical graphs.
 Each linked verifier refused the other build's records on explicit and
 cached replay, then reproduced both violations with its own records.

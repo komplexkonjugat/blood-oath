@@ -2,7 +2,7 @@
 /// own versions; a release label alone never identifies an executable.
 namespace oath
 
-pub const VERSION: str = "0.3.3"
+pub const VERSION: str = "0.4.0"
 pub const BLOOD_REVISION: str = "f3fc22cb0beab5bef698feaf274a7d472deb61af"
 pub const MODEL: str = "oath-bir-v4"
 pub const CHECKER: str = oath.math.CHECKER
@@ -24,6 +24,7 @@ priv struct Version {
     machine_base: str = MACHINE_SHA256
     loops_base: str = LOOPS_SHA256
     recursion_base: str = RECURSION_SHA256
+    views_base: str = VIEWS_SHA256
     bir_version: u8 = compiler.WIRE_VERSION
 }
 

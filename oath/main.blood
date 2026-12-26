@@ -1,6 +1,6 @@
 namespace oath
 
-priv const USAGE: str = "Blood Oath verification:\n  blood-oath prove PATH FUNCTION --dump-obligations [--json]\n  blood-oath prove PATH FUNCTION [--proof FILE.proof] [--out FILE.ocp [--emit-bir]] [--cache DIR] [--budget N] [--dump] [--json]\n  blood-oath prove [PATH] [--cache DIR] [--budget N] [--dump] [--json]\n  blood-oath replay PATH FUNCTION EVIDENCE [--dump] [--json]\n  blood-oath claim FILE.oath [--json]\nFor a frozen claim add --frozen FILE.oath --expect-claim DIGEST to named prove or replay.\nUse an independently approved digest. The claim command only computes a candidate.\nFor a frozen refutation add --counterexample INPUT[,INPUT...]:EXPECTED or :trap to prove.\nSupply --proof FILE.proof for the pointwise goals, or inspect them with --dump-obligations.\nPATH is a Blood file, package or workspace (default: current directory).\nOmit FUNCTION to select every @oath function. --budget bounds proof search (0 to 200000).\n--dump-obligations prints a proof template without verification. --proof bypasses search and cache reads.\nContract proofs use .ocs/.ocp, frozen proofs .ogs/.ogp, counterexamples .ocv. --dump prints the checked linked goals.\n--emit-bir writes the linked .bir envelope beside a proved .ocp or .ogp.\nExit: 0 proved or template printed, 1 refuted, 2 unknown or invalid usage.\n"
+priv const USAGE: str = "Blood Oath verification:\n  blood-oath prove PATH FUNCTION --dump-obligations [--json]\n  blood-oath prove PATH FUNCTION [--proof FILE.proof] [--out FILE.ocp [--emit-bir]] [--cache DIR] [--budget N] [--dump] [--json]\n  blood-oath prove [PATH] [--cache DIR] [--budget N] [--dump] [--json]\n  blood-oath replay PATH FUNCTION EVIDENCE [--dump] [--json]\n  blood-oath claim FILE.oath [--json]\nFor a frozen claim add --frozen FILE.oath --expect-claim DIGEST to named prove or replay.\nUse an independently approved digest. The claim command only computes a candidate.\nFor a frozen refutation add --counterexample INPUT[,INPUT...]:EXPECTED or :trap to prove.\nSlice manifests use a JSON argument list, e.g. --counterexample '[[1,1],1]:0'.\nSupply --proof FILE.proof for the pointwise goals, or inspect them with --dump-obligations.\nFor a slice caller, --dump-obligations --dump-callee shows the selected scalar contract.\nAdd --callee-proof FILE.proof or FILE.ocp to --proof to bypass scalar proof search.\nPATH is a Blood file, package or workspace (default: current directory).\nOmit FUNCTION to select every @oath function. --budget bounds proof search (0 to 200000).\n--dump-obligations prints a proof template without verification. --proof bypasses cache reads.\nContract proofs use .ocs/.ocp, frozen proofs .ogs/.ogp, counterexamples .ocv. --dump prints the checked linked goals.\n--emit-bir writes the linked .bir beside a proved .ocp or .ogp or a slice counterexample .ocv.\nExit: 0 proved or template printed, 1 refuted, 2 unknown or invalid usage.\n"
 
 struct Options {
     file: str
@@ -8,6 +8,8 @@ struct Options {
     marked: bool = false
     evidence: Option<str> = .None
     attachment: Option<str> = .None
+    callee_proof: Option<str> = .None
+    dump_callee: bool = false
     frozen: Option<str> = .None
     expected: Option<str> = .None
     counter: Option<str> = .None
@@ -46,6 +48,7 @@ fn options(args: Vec<str>) -> Option<Options> {
         i += 1
         if flag == "--json" && !opt.json { opt.json = true; continue }
         if flag == "--dump" && !opt.dump { opt.dump = true; continue }
+        if flag == "--dump-callee" && !opt.dump_callee { opt.dump_callee = true; continue }
         if flag == "--emit-bir" && !opt.emit_bir { opt.emit_bir = true; continue }
         if flag == "--dump-obligations" && !opt.marked && !opt.obligations && opt.evidence is .None {
             opt.obligations = true
@@ -59,6 +62,9 @@ fn options(args: Vec<str>) -> Option<Options> {
         else if flag == "--expect-claim" && !opt.marked && opt.expected is .None { opt.expected = .Some(value.clone()) }
         else if opt.evidence is .Some { return .None }
         else if flag == "--counterexample" && !opt.marked && opt.counter is .None { opt.counter = .Some(value.clone()) }
+        else if flag == "--callee-proof" && opt.callee_proof is .None && (value.ends_with(".proof") || value.ends_with(".ocp")) {
+            opt.callee_proof = .Some(value.clone())
+        }
         else if flag == "--out" && !opt.marked && opt.output is .None { opt.output = .Some(value.clone()) }
         else if flag == "--proof" && !opt.marked && opt.attachment is .None && value.ends_with(".proof") {
             opt.attachment = .Some(value.clone())
@@ -71,9 +77,12 @@ fn options(args: Vec<str>) -> Option<Options> {
         } else { return .None }
     }
     if (opt.expected is .Some || opt.counter is .Some) && opt.frozen is .None { return .None }
+    if opt.dump_callee && (!opt.obligations || opt.frozen is .None || opt.counter is .Some) { return .None }
+    if opt.callee_proof is .Some && (opt.frozen is .None || opt.attachment is .None || opt.counter is .Some) { return .None }
     if opt.emit_bir {
         let out = opt.output ?? return .None
-        if opt.counter is .Some || !out.ends_with(if opt.frozen is .Some { ".ogp" } else { ".ocp" }) { return .None }
+        let suffix = if opt.counter is .Some { ".ocv" } else if opt.frozen is .Some { ".ogp" } else { ".ocp" }
+        if !out.ends_with(suffix) { return .None }
     }
     if opt.obligations && (opt.dump || opt.output is .Some || opt.attachment is .Some ||
                            opt.cache is .Some || has_budget) { return .None }
@@ -176,7 +185,7 @@ priv fn bir_path(opt: Options) -> str fails { Problem } {
 // decode_version retains a copy of the exact envelope hashed in link_program.
 // Never serialize the symbolic translation as a substitute for these bytes.
 priv fn finish(p: Program, opt: Options, move verdict: Verdict, mut report: Report) needs { std.sys.Fs } fails { Problem } {
-    if opt.emit_bir && verdict is .Proved {
+    if opt.emit_bir && (verdict is .Proved || (p.views && opt.counter is .Some)) {
         let path = bir_path(opt)?
         let bytes = p.module.bytes.slice_u8(0,p.module.bytes.len())
         if blood.digest("oath.bir.v1",bytes) != p.bir { fail Problem { why: "linked BIR digest mismatch" } }
@@ -190,7 +199,11 @@ priv fn verify_target(tool: Compiler, mut batch: Checkout, input: Capture, opt: 
 {
     let report = Report { file: opt.file.clone(), target: target.name.clone() }
     try {
-        let p = tool.link(mut batch, target.name, input.single_file)?
+        let views = if opt.frozen is .Some(path) { uses_views(path)? } else { false }
+        if !views && (opt.callee_proof is .Some || opt.dump_callee || (opt.emit_bir && opt.counter is .Some)) {
+            fail Problem { why: "expected a slices manifest" }
+        }
+        let p = tool.link(mut batch, target.name, LinkOptions { single_file: input.single_file, views })?
         if opt.marked && p.sources[0].file != target.file {
             fail Problem { why: "the selected definition is not the @oath function in ${target.file}" }
         }

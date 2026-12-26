@@ -26,7 +26,12 @@ pub struct Program {
     // Same order as module.functions, with the selected entry first.
     sources: Vec<Source>
     base: str = "build/bin/bridge"
+    views: bool = false
+    // Report envelopes re-linked from the actual selected Library units.
+    leaves: Vec<ScalarLeaf> = []
 }
+
+pub struct ScalarLeaf { id: u32, module: compiler.BirModule }
 
 struct Compiler {
     id: blood.emit.BinaryIdentity
@@ -109,7 +114,10 @@ fn Compiler.prepare(mut tool: Compiler, input: Capture, db: str, targets: Vec<Ta
     Checkout { read: move read, products }
 }
 
-fn Compiler.link(tool: Compiler, mut batch: Checkout, target: str, single_file: bool) -> Program
+@derive(Copy)
+struct LinkOptions { single_file: bool, views: bool = false }
+
+fn Compiler.link(tool: Compiler, mut batch: Checkout, target: str, opts: LinkOptions) -> Program
     needs { std.sys.Fs } fails { Problem }
 {
     let root = batch.entry(target) ?? fail Problem { why: "expected a single definition: $target" }
@@ -117,15 +125,15 @@ fn Compiler.link(tool: Compiler, mut batch: Checkout, target: str, single_file: 
     let prog = batch.read.cs.closed(root) ?? fail Problem { why: "Blood could not close the selected definition" }
     let key = tool.lib.key
     let library = blood.Hash { a: key.a, b: key.b, c: key.c, d: key.d }
-    let p = link_program(prog, link, batch.read.sites, target, tool.id.image, library, single_file)?
+    let p = link_program(prog, link, batch.read.sites, target, tool.id.image, library, opts)?
     p.base = tool.base.clone()
     p
 }
 
-fn Compiler.checkout(mut tool: Compiler, input: Capture, db: str, target: str) -> Program
+fn Compiler.checkout(mut tool: Compiler, input: Capture, db: str, target: str, views: bool = false) -> Program
     needs { std.os.Libc, std.sys.Fs, std.sys.Process } fails { Problem }
 {
     let batch = tool.prepare(input, db, [Target { name: target.clone(), file: "" }])?
     defer batch.read.cs.close()
-    tool.link(mut batch, target, input.single_file)?
+    tool.link(mut batch, target, LinkOptions { single_file: input.single_file, views })?
 }

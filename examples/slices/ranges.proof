@@ -1,0 +1,63 @@
+import spec
+
+// Shrinking a nonempty half-open interval at an arbitrary interior gap.
+// Both proofs cancel the original lower endpoint after restoring the
+// subtractions. They make no assumption on the gap selection algorithm.
+theorem shrink_left(a: Nat, j: Nat, b: Nat, aj: Le(a,j), jb: Lt(j,b)) ->
+    Lt(sub(j,a),sub(b,a)) {
+    let ab = le_trans(a,j,b,aj,weaken(j,b,jb));
+    add_cancel(a,Succ(sub(j,a)),sub(b,a),
+        rw(add_succ(a,sub(j,a)),restore(a,j,aj),restore(a,b,ab),jb))
+}
+theorem shrink_right(a: Nat, j: Nat, b: Nat, aj: Lt(a,j), jb: Le(j,b)) ->
+    Lt(sub(b,j),sub(b,a)) {
+    let ab = le_trans(a,j,b,weaken(a,j,aj),jb);
+    let k = sub(b,j);
+    let bound = plus_mono(Succ(a),k,j,k,aj,le_refl(k));
+    let fit = rewrite(restore(j,b,jb),Le(Succ(a)+k),bound);
+    add_cancel(a,Succ(k),sub(b,a),rw(add_succ(a,k),restore(a,b,ab),fit))
+}
+
+// Characterize a Boolean test of sortedness by the library's Chain.
+def identity_key(x: Nat) -> Nat { x }
+theorem chain_from(xs: List<Nat>) ->
+    forall(t: Nat) -> Holds(ordered(xs,t)) -> Chain(Nat,identity_key,xs,t) {
+    induction xs {
+        Empty => fn(_,_) => refl
+        Link(x,ys,ih) => fn(t,h) => pair(both_left(le(t,x),ordered(ys,x),h),
+            ih(x,both_right(le(t,x),ordered(ys,x),h)))
+    }
+}
+
+// Linear search partitions a sorted list for any downward-closed test.
+// At an arbitrary valid index, a passing test therefore witnesses an
+// element strictly before the cut and a failing one at or beyond it.
+def cut(xs: List<Nat>, p: Nat -> Bool) -> Nat { linear(Nat,p,xs) }
+theorem split_at(xs: List<Nat>, p: Nat -> Bool, down: Down(Nat,identity_key,p),
+                 sorted: Holds(ordered(xs,0))) -> Partition(Nat,p,xs,cut(xs,p)) {
+    linear_partition(Nat,identity_key,p,down,xs,chain_from(xs,0,sorted))
+}
+theorem passes(xs: List<Nat>, p: Nat -> Bool, i: Nat, h: Lt(i,length(Nat,xs)),
+               ok: Partition(Nat,p,xs,cut(xs,p)), pass: Holds(p(read32(xs,i)))) ->
+    Lt(i,cut(xs,p)) {
+    let n = cut(xs,p);
+    cases lt(i,n) {
+        True(t) => t
+        False(f) =>
+            let fail = at_after(Nat,fn(x) => Fails(p(x)),n,xs,i,read32(xs,i),
+                not_lt(i,n,f),read_at(i,xs,h),snd(snd(ok)));
+            void(Lt(i,n),clash(p(read32(xs,i)),pass,fail))
+    }
+}
+theorem fails_at(xs: List<Nat>, p: Nat -> Bool, i: Nat, h: Lt(i,length(Nat,xs)),
+                 ok: Partition(Nat,p,xs,cut(xs,p)), fail: Fails(p(read32(xs,i)))) ->
+    Le(cut(xs,p),i) {
+    let n = cut(xs,p);
+    cases lt(i,n) {
+        True(t) =>
+            let pass = at_before(Nat,fn(x) => Holds(p(x)),n,xs,i,read32(xs,i),
+                t,read_at(i,xs,h),fst(snd(ok)));
+            void(Le(n,i),clash(p(read32(xs,i)),pass,fail))
+        False(f) => not_lt(i,n,f)
+    }
+}

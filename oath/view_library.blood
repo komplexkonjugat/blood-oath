@@ -1,0 +1,23 @@
+/// Install the existing standalone DAG as three consecutive segments.
+/// The first two share the exact scalar and loop declarations. The last
+/// has its own local OCS pin (starting at slot 219, importing loops).
+namespace oath
+
+const VIEWS_SIZE: u64 = 394
+const VIEWS_SHA256: str = "707d5a09ca2173caae40573f6020cdf051a166c70c22ed5179bc1f64eb7f5c7a"
+
+fn require_views(graph: Vec<oath.core.Segment>) fails { Problem } {
+    if graph.len() < 3 || graph[2].deps != [1u64] { fail Problem { why: "expected the pinned views library" } }
+    require_pin(graph[0].spec,MACHINE_SIZE,MACHINE_SHA256)?
+    require_loops(graph[0],graph[1])?
+    require_pin(graph[2].spec,VIEWS_SIZE-LOOPS_SIZE,VIEWS_SHA256)?
+}
+
+fn view_library(base: str) -> Vec<oath.core.Segment> needs { std.sys.Fs } fails { Problem } {
+    let graph = read_artifact("$base-views.ogp")?.decode()?
+    let parts = try {
+        oath.proof.regroup(graph,[MACHINE_SIZE,LOOPS_SIZE,VIEWS_SIZE])?
+    } catch { oath.core.BadFrame { why } => fail Problem { why } }
+    require_views(parts)?
+    parts
+}

@@ -1,0 +1,251 @@
+namespace oath
+
+test "slice manifests and points preserve every type and parameter boundary" provide { std.sys.SystemFs } {
+    let m = view_manifest("$VIEW_FIXTURE/read.oath")?.manifest
+    m.inputs = ["[u32; 2]","u64","[u32]","u32"]
+    m.witness = std.json.Value.parse("[[7,9],18446744073709551615,[],4294967295]")?
+    let text = std.json.encode(m)
+    let a = parse_views(text)?
+    assert a.types == [ViewType.Array(2),.U64,.Slice,.U32]
+    assert a.witness[0].items == [7u32,9] && a.witness[1].word == std.u64.MAX
+    assert a.witness[2].items.len() == 0 && a.witness[3].word == maximum(32)
+    let point = a.point("[[7,9],18446744073709551615,[],4294967295]:0")?
+    assert point.args == a.witness && point.expected == .Some(0u64)
+    assert a.point("[[7,9],0,[],1]:trap")?.expected is .None
+    for s in ["u8","[u64]","[u32;]","[u32;02]","[u32;-2]","[u32;4294967296]","[u32; 1]","[u32;3]"] {
+        assert (try parse_views(text.replace("[u32; 2]",s))) is .Err
+    }
+    for s in [text.replace("{","{\"extra\":true,"),text.replace("{","{\"mode\":\"slices\","),
+              text.replace("{","{\"\\u0074arget\":\"probe.read\","),text.replace("\"version\":2,",""),
+              text.replace("slices","frozen"),text.replace(MODEL,"old"),text.replace("spec.proof","../spec.proof"),
+              text.replace("\"Limit\"","\"other.Limit\""),text.replace("4294967295","4294967296"),
+              text.replace("18446744073709551615","18446744073709551616")] {
+        assert (try parse_views(s)) is .Err
+    }
+    for s in ["", "[]:1","[[7,9],1,2,3]:2","[[7,9],[],1,2]:2","[[7,9],1,[],[2]]:3",
+              "[[7,9],1,[[1]],2]:1","[[7],1,[9],2]:1","[[7,9],1,[4294967296],3]:0",
+              "[[7,9],-1,[],0]:1","[[7,9],1,[],true]:0","[[7,9],1,[],0]:4294967296",
+              "[[7,9],1,[],0]:trap:0","[[7,9],1,[],0]:","[[7,9],1,[],0,1]:1"] {
+        assert (try a.point(s)) is .Err
+    }
+}
+
+test "structured Claim commits to all four transparent observations and static dimensions" provide { std.sys.SystemEnv, std.sys.SystemFs } {
+    let temp = std.r#test.TempDir.with_prefix("oath-slice-claim")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let path = "$dir/test.oath"
+    let m = view_manifest("$VIEW_FIXTURE/read.oath")?.manifest
+    let src = std.sys.Fs.read_text("$VIEW_FIXTURE/spec.proof")?
+    let lib = view_library("build/bin/bridge")?
+    m.target = "another.function"
+    m.callee = "another.scalar"
+    m.witness = std.json.Value.parse("[[7,8]]")?
+    std.sys.Fs.write_atomic(path,std.json.encode(m))?
+    std.sys.Fs.write_atomic("$dir/spec.proof",src)?
+    assert approve_views(path,view_manifest(path)?,lib)?.claim == VIEW_CLAIM
+    for (before,after) in [("Safe(xs: List<Nat>) -> Bool { True","Safe(xs: List<Nat>) -> Bool { False"),
+                           ("Limit(xs: List<Nat>) -> Nat { 1","Limit(xs: List<Nat>) -> Nat { 2"),
+                           ("Exact(xs: List<Nat>) -> Bool { True","Exact(xs: List<Nat>) -> Bool { False"),
+                           ("Ref(xs: List<Nat>) -> Nat { 1","Ref(xs: List<Nat>) -> Nat { 0")] {
+        std.sys.Fs.write_atomic("$dir/spec.proof",src.replace(before,after))?
+        assert approve_views(path,view_manifest(path)?,lib)?.claim != VIEW_CLAIM
+    }
+    std.sys.Fs.write_atomic("$dir/spec.proof",src)?
+    m.inputs = ["[u32;2]"]
+    let fixed = approve_views(path,parse_views(std.json.encode(m))?,lib)?.claim
+    assert fixed != VIEW_CLAIM
+    m.inputs = ["[u32;1]"]
+    m.witness = std.json.Value.parse("[[7]]")?
+    assert approve_views(path,parse_views(std.json.encode(m))?,lib)?.claim != fixed
+    m.inputs = ["[u32]"]
+    m.result = "u64"
+    assert approve_views(path,parse_views(std.json.encode(m))?,lib)?.claim != VIEW_CLAIM
+    m.function = "Safe"
+    assert (try approve_views(path,parse_views(std.json.encode(m))?,lib)) is .Err
+    std.sys.Fs.write_atomic("$dir/spec.proof",src.replace("List<Nat>","Nat"))?
+    m.function = "Ref"
+    assert (try approve_views(path,parse_views(std.json.encode(m))?,lib)) is .Err
+}
+
+fn fixture_options(name: str) -> Options {
+    Options { file: "$VIEW_FIXTURE/$name.blood", target: "probe.$name", frozen: .Some("$VIEW_FIXTURE/$name.oath"),
+              expected: .Some(VIEW_CLAIM), attachment: .Some("$VIEW_FIXTURE/$name.proof") }
+}
+
+@timeout(secs: 120)
+test "slice replay checks every role and the scalar proof even without an installed library" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-slice-replay")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let opt = fixture_options("call")
+    opt.file = "$VIEW_FIXTURE/good.blood"
+    let src = std.sys.Fs.read_text(opt.file)?
+    let p = compile_view(src,opt.target)?
+    opt.cache = .Some(dir.clone())
+    let r = frozen_report(p,opt)?
+    assert r.verdict == "PROVED" && !r.cached && r.mode == "slices"
+    assert r.witness.len() == 0 && r.structured is .Some(w) && w.inputs == ["[u32]"]
+    let path = r.evidence
+    let graph = read_artifact(path)?.decode()?
+    assert graph.len() == 7 && graph[6].deps == [3u64,4,5]
+    assert graph[5].deps == [0u64] && graph[5].spec.entries[3].name == "leafCode"
+    let cost = checked_graph(graph)?
+    assert oath.core.check_graph(graph,cost.fuel)? == cost
+    assert (try oath.core.check_graph(graph,cost.fuel-1)) is .Err
+    opt.budget = 0
+    assert (try frozen_report(p,opt)) is .Err
+    opt.callee_proof = .Some("$VIEW_FIXTURE/mid.proof")
+    assert frozen_report(p,opt)?.verdict == "PROVED"
+    opt.callee_proof = .Some("$VIEW_FIXTURE/read.proof")
+    assert (try frozen_report(p,opt)) is .Err
+    let m = view_library(p.base)?[0]
+    let q = p.leaf(p.leaves[0].id)?
+    let leaf = leaf_goals(q,m)?
+    let ps = [m.proofs[i].clone() for i in 0..leaf.prefix_proofs]
+    ps.append_move(attached(leaf.portable(),leaf.body,std.sys.Fs.read_text("$VIEW_FIXTURE/mid.proof")?,false)?)
+    let spec = leaf.goal.spec
+    std.sys.Fs.write_atomic("$dir/mid.ocs",statements(spec)?.view_of())?
+    std.sys.Fs.write_atomic("$dir/mid.ocp",spec.certificate(ps)?.view_of())?
+    opt.callee_proof = .Some("$dir/mid.ocp")
+    assert frozen_report(p,opt)?.verdict == "PROVED"
+    ps[ps.len()-1] = oath.core.Terms { nodes: [.Const(.Zero)] }
+    std.sys.Fs.write_atomic("$dir/mid.ocp",spec.certificate(ps)?.view_of())?
+    assert (try frozen_report(p,opt)) is .Err
+    std.sys.Fs.write_atomic("$dir/mid.ocs",statements(m.spec)?.view_of())?
+    assert (try frozen_report(p,opt)) is .Err
+    opt.attachment = .None
+    opt.callee_proof = .None
+    let explicit = opt.clone()
+    explicit.cache = .None
+    explicit.evidence = .Some(path.clone())
+    let other = compile_view(src.replace("a + (b-a)/2","a"),opt.target)?
+    assert (try frozen_report(other,explicit)) is .Err
+    let initial = artifact_of(graph)?
+    initial.store(opt.file,"$VIEW_FIXTURE/call.oath",path)?
+    p.base = "$dir/absent"
+    assert frozen_report(p,opt)?.cached
+    assert frozen_report(p,explicit)?.evidence_id == r.evidence_id
+    // Keep every checksum and digest consistent. Broken derivations
+    // and well-typed replacements of public roles must both fail.
+    for i in [4u64,5,6] {
+        for j in 0..graph[i].proofs.len() {
+            let edit = graph.clone()
+            edit[i].proofs[j] = oath.core.Terms { nodes: [.Const(.Zero)] }
+            for change in [false,true] {
+                if change {
+                    if i != 6 { continue }
+                    edit[i].spec.entries[j].statement = oath.core.Terms { nodes: [.Const(.Nat)] }
+                    let _ = checked_graph(edit)?
+                }
+                artifact_of(edit)?.store(opt.file,"$VIEW_FIXTURE/call.oath",path)?
+                for request in [explicit.clone(),opt.clone()] {
+                    let .Err(e) = try frozen_report(p,request) else { assert false; return }
+                    assert e.why.contains(if change { "closed goals" } else { "core rejected graph declaration" })
+                }
+            }
+        }
+    }
+}
+
+@timeout(secs: 180)
+test "immutable substitution rechecks two closed callers and the ordered equality" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let temp = std.r#test.TempDir.with_prefix("oath-slice-swap")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let dir = temp.path()
+    let src = std.sys.Fs.read_text("$VIEW_FIXTURE/good.blood")?
+    let original = compile_view(src,"probe.call")?
+    let full = src.replace("requires a < b",
+        "requires a < b\n    ensures { result => a <= result && result < b }\n    ensures { result => result.to_u64() == (a.to_u64() + b.to_u64()) / 2 }\n")
+    let extra = compile_view(full,"probe.call")?
+    let a = Candidate { file: "$VIEW_FIXTURE/good.blood", target: "probe.call",
+                        manifest: "$VIEW_FIXTURE/call.oath", proof: "$VIEW_FIXTURE/call.proof" }
+    let b = a.clone()
+    b.file = "$dir/guarded.blood"
+    std.sys.Fs.write_atomic(b.file,full)?
+    let opt = EquivOptions { left: a, right: b, expected: VIEW_CLAIM, cache: dir.clone(), dump: true }
+    let report = equiv_report(opt)
+    run_equiv(original,extra,opt,mut report)?
+    assert report.verdict == "PROVED" && !report.cached && report.claim == VIEW_CLAIM
+    assert report.left.bir != report.right.bir && report.left.structured is .Some
+    assert std.json.encode(report.left.structured) == std.json.encode(report.right.structured)
+    assert report.goals.contains("EqualRuns") && report.goals.contains("left.leafCode") && report.goals.contains("right.leafCode")
+    let path = report.evidence
+    let graph = read_artifact(path)?.decode()?
+    assert graph.len() == 10 && graph[9].deps == [3u64,6,8]
+    assert graph[6].deps == [3u64,4,5] && graph[8].deps == [3u64,4,7]
+    let cost = checked_graph(graph)?
+    assert (try oath.core.check_graph(graph,cost.fuel-1)) is .Err
+    let narrow = compile_view(src.replace("requires a < b","requires a < b && b-a == 1"),"probe.call")?
+    assert observe_library(narrow,trace(narrow)?,[slice_arg([0])])? is .Fault { kind: .Some(.RequiresViolation), caller: .Some, .. }
+    let changed = compile_view(src.replace("mid(0,2)","mid(0,1)"),"probe.call")?
+    let ignored = equiv_report(opt)
+    assert (try run_equiv(original,narrow,opt,mut ignored)) is .Err
+    assert (try run_equiv(original,changed,opt,mut ignored)) is .Err
+    assert (try run_equiv(original,original,opt,mut ignored)) is .Err
+    opt.left.proof = ""
+    opt.right.proof = ""
+    opt.budget = 0
+    original.base = "$dir/absent"
+    extra.base = "$dir/absent"
+    let cached = equiv_report(opt)
+    run_equiv(original,extra,opt,mut cached)?
+    assert cached.cached && cached.evidence_id == report.evidence_id
+    let replay = opt.clone()
+    replay.cache = ""
+    replay.replay = path.clone()
+    let cold = equiv_report(replay)
+    run_equiv(original,extra,replay,mut cold)?
+    assert !cold.cached && cold.evidence_id == report.evidence_id
+    assert (try run_equiv(extra,original,replay,mut ignored)) is .Err
+    for k in 0..5 {
+        let bad = graph.clone()
+        match k {
+            0 => bad[9].deps = [3,8,6]
+            1 => bad[8].deps = [3,4,5]
+            2 => bad[9].proofs[0] = oath.core.Terms { nodes: [.Const(.Zero)] }
+            3 => bad[7].proofs[1] = oath.core.Terms { nodes: [.Const(.Zero)] }
+            _ => {
+                bad[9].spec.entries[0].statement = oath.core.Terms { nodes: [.Const(.Nat)] }
+                bad[9].proofs[0] = oath.core.Terms { nodes: [.Const(.Zero)] }
+                let _ = checked_graph(bad)?
+            }
+        }
+        let edit = try artifact_of(bad)
+        if edit is .Ok(e) {
+            e.store(opt.left.file,opt.left.manifest,path)?
+            assert (try run_equiv(original,extra,opt,mut ignored)) is .Err
+            assert (try run_equiv(original,extra,replay,mut ignored)) is .Err
+        } else {
+            assert k < 2
+            assert (try checked_graph(bad)) is .Err
+        }
+    }
+}
+
+test "slice CLI options keep the scalar and caller proof routes distinct" {
+    let args: Vec<str> = ["prove","p.blood","p.f","--frozen","s.oath","--expect-claim",VIEW_CLAIM]
+    let dump = args.clone()
+    dump.append_move(["--dump-obligations","--dump-callee"])
+    assert options(dump) is .Some(Options { dump_callee: true, obligations: true })
+    let refute = args.clone()
+    refute.append_move(["--counterexample","[[]]:trap","--emit-bir","--out","point.ocv"])
+    assert options(refute) is .Some(Options { emit_bir: true })
+    for path in ["x.proof","x.ocp"] {
+        let solve = args.clone()
+        solve.append_move(["--proof","caller.proof","--callee-proof",path.clone(),"--budget","0"])
+        assert options(solve) is .Some(o) && o.callee_proof == .Some(path.clone()) && o.budget == 0
+    }
+    let bad: Vec<Vec<str>> = [["--dump-callee"],["--callee-proof","x.proof"],
+        ["--proof","p.proof","--callee-proof","x.ogp"],["--proof","p.proof","--dump-callee"],
+        ["--dump-callee","--dump-obligations","--counterexample","[[]]:trap"],
+        ["--counterexample","[[]]:trap","--emit-bir","--out","point.ogp"],
+        ["--counterexample","[[]]:trap","--proof","p.proof","--callee-proof","x.ocp"],
+        ["--proof","p.proof","--callee-proof","x.ocp","--callee-proof","x.ocp"]]
+    for rest in bad {
+        let s = args.clone()
+        s.append_move(rest.clone())
+        assert options(s) is .None
+    }
+    assert options(["replay","p","p.f","x.ogp","--frozen","s.oath","--callee-proof","x.ocp"]) is .None
+}

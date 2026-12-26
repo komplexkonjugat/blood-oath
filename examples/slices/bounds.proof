@@ -1,0 +1,7 @@
+import spec
+
+theorem domain ->
+    Holds(both(both(both(words32(Empty(Nat)),le(length(Nat,Empty(Nat)),capacity(64))),
+        both(le(0,capacity(32)),True)),Domain(Empty(Nat),0))) {
+    refl
+}

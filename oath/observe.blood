@@ -91,13 +91,32 @@ priv fn Trace.bounded(t: Trace, input: Vec<u64>, mut work: u64, frozen: bool = f
     .None
 }
 
-priv fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64, frozen: bool, current: Activation, mut state: Vec<u64>)
+fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64, frozen: bool, current: Activation, mut state: Vec<u64>,
+                    args: Vec<ViewArg> = [], leaves: Vec<LeafTrace> = [])
     -> Outcome fails { Problem } {
     let vs = input.clone()
     let ok = Vec.filled(t.inputs,true)
+    let faults = Map.new<u64,Outcome>()
     for i in t.inputs..t.values.len() {
         let (v,valid) = match t.values[i].expr {
-            .Input => fail Problem { why: "unexpected input" }
+            .Input | .View => fail Problem { why: "unexpected input" }
+            .Length(j) => (args[j].items.len(),true)
+            .Trunc(x) => (vs[x] & maximum(32),true)
+            .Indexed { input: j, index, bounds } => {
+                if bounds is .IndexMax { max } && vs[index] > max { (0u64,false) }
+                else if args[j].items.get_cloned(vs[index]) is .Some(n) { (n.to_u64(),true) }
+                else { (0u64,false) }
+            }
+            .Invoke { callee, x, y } => {
+                let l = for leaf in leaves { if leaf.id == callee { break leaf } }
+                    else { fail Problem { why: "missing scalar observation" } }
+                let outcome = l.body.observe([vs[x],vs[y]],true)?
+                if outcome is .Normal(n) { (n,true) }
+                else if outcome is .Fault { site, kind, .. } {
+                    faults.insert(i,.Fault { site: Site { function: l.index, origin: site.origin }, kind })
+                    (0u64,false)
+                } else { fail Problem { why: "unsupported scalar outcome" } }
+            }
             .Formal => (current.arg,true)
             // Only executed events consume these values. The continuation
             // is evaluated afresh each time a callee adds a binding.
@@ -122,7 +141,15 @@ priv fn Trace.visit(t: Trace, input: Vec<u64>, cursor: u64, frozen: bool, curren
         let event = t.events[at]
         at += 1
         match event {
-            .Guard { result, site, trap } => if !ok[result] { return .Fault { kind: trap, site } }
+            .Guard { result, site, trap } => if !ok[result] {
+                if t.values[result].expr is .Indexed { index, bounds: .IndexMax { max }, .. } && vs[index] > max {
+                    return .Fault { kind: .None, site }
+                }
+                if faults.get_cloned(result) is .Some(.Fault { kind, site: inner, .. }) {
+                    return .Fault { kind, site: inner, caller: .Some(site) }
+                }
+                return .Fault { kind: trap, site }
+            }
             .Branch { condition, other } => if vs[condition] == 0 { at = other }
             .Call { input: arg, site, level } => {
                 if level != current.results.len() { fail Problem { why: "invalid recursive binding" } }

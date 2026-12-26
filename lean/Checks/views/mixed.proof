@@ -1,0 +1,63 @@
+import spec
+
+// The fixed argument supplies both reads of a. Only the true branch
+// reads the slice, and the other branch keeps the low 32 bits of i.
+theorem entry(a: List<Nat>, i: Nat, b: List<Nat>, k: Nat) ->
+    Terminates(both(both(both(both(words32(a),le(length(Nat,a),capacity(64))),same(length(Nat,a),2)),
+        both(le(i,capacity(64)),both(both(words32(b),le(length(Nat,b),capacity(64))),
+            both(le(k,capacity(32)),True)))),Safe(a,i,b,k)),
+        fn(r) => And(Le(r,Ref(a,i,b,k)),Holds(Safe(a,i,b,k)) -> r == Ref(a,i,b,k)),
+        fn(_) => branch(lt(i,length(Nat,b)),
+            guard(lt(1,length(Nat,a)),guard(lt(i,length(Nat,b)),
+                branch(neg(same(read32(a,1),read32(b,i))),returned(k),
+                    guard(lt(0,length(Nat,a)),returned(read32(a,0)))))),
+            returned(narrow32(i)))) {
+    fn(h) =>
+        let n = length(Nat,a);
+        let len = length(Nat,b);
+        let fixed = both(words32(a),le(n,capacity(64)));
+        let shape = both(fixed,same(n,2));
+        let rest = both(le(i,capacity(64)),both(both(words32(b),le(len,capacity(64))),
+                                                both(le(k,capacity(32)),True)));
+        let size = same_eq(n,2,both_right(fixed,same(n,2),both_left(shape,rest,
+            both_left(both(shape,rest),True,h))));
+        let x = read32(a,0);
+        let cmp = same(read32(a,1),read32(b,i));
+        let ref = Choose(Nat,lt(i,len),Choose(Nat,cmp,x,k),narrow32(i));
+        let p = fn(r: Nat) => And(Le(r,ref),Holds(True) -> r == ref);
+        let yes = guard(lt(0,n),returned(x));
+        let pick = branch(neg(cmp),returned(k),yes);
+        let body = guard(lt(i,len),pick);
+        let done: forall(v: Nat) -> ref == v -> Returns(p,returned(v)) =
+            fn(v,e) => pair(refl,pair(rewrite(e,fn(z) => Le(z,ref),le_refl(ref)),fn(_) => symm(e)));
+        pair(0,visit_branch(p,lt(i,len),guard(lt(1,n),body),returned(narrow32(i)),
+            fn(t) =>
+                let e = choose_yes(Nat,lt(i,len),Choose(Nat,cmp,x,k),narrow32(i),t);
+                visit_guard(p,lt(1,n),body,rw(size,refl),
+                    visit_guard(p,lt(i,len),pick,t,cases cmp {
+                        True(y) => rw(neg_false(cmp,y),visit_guard(p,lt(0,n),returned(x),rw(size,refl),
+                            done(x,trans(e,choose_yes(Nat,cmp,x,k,y)))))
+                        False(z) => rw(neg_true(cmp,z),done(k,trans(e,choose_no(Nat,cmp,x,k,z))))
+                    })),
+            fn(f) => done(narrow32(i),choose_no(Nat,lt(i,len),Choose(Nat,cmp,x,k),narrow32(i),f))))
+}
+
+theorem live ->
+    Live(both(both(both(both(both(words32(Link(Nat,8,Link(Nat,5,Empty(Nat)))),
+            le(length(Nat,Link(Nat,8,Link(Nat,5,Empty(Nat)))),capacity(64))),
+            same(length(Nat,Link(Nat,8,Link(Nat,5,Empty(Nat)))),2)),
+        both(le(1,capacity(64)),both(both(words32(Link(Nat,9,Link(Nat,5,Empty(Nat)))),
+            le(length(Nat,Link(Nat,9,Link(Nat,5,Empty(Nat)))),capacity(64))),
+            both(le(17,capacity(32)),True)))),
+        Safe(Link(Nat,8,Link(Nat,5,Empty(Nat))),1,Link(Nat,9,Link(Nat,5,Empty(Nat))),17)),
+        Safe(Link(Nat,8,Link(Nat,5,Empty(Nat))),1,Link(Nat,9,Link(Nat,5,Empty(Nat))),17)),
+        fn(_) => branch(lt(1,length(Nat,Link(Nat,9,Link(Nat,5,Empty(Nat))))),
+            guard(lt(1,length(Nat,Link(Nat,8,Link(Nat,5,Empty(Nat))))),
+                guard(lt(1,length(Nat,Link(Nat,9,Link(Nat,5,Empty(Nat))))),
+                    branch(neg(same(read32(Link(Nat,8,Link(Nat,5,Empty(Nat))),1),
+                        read32(Link(Nat,9,Link(Nat,5,Empty(Nat))),1))),returned(17),
+                        guard(lt(0,length(Nat,Link(Nat,8,Link(Nat,5,Empty(Nat))))),
+                            returned(read32(Link(Nat,8,Link(Nat,5,Empty(Nat))),0)))))),
+            returned(narrow32(1)))) {
+    pair(0,pair(refl,refl))
+}

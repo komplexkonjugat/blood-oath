@@ -51,13 +51,14 @@ priv fn Library.open_imports(lib: Library, imports: Vec<Imports>, order: Vec<u64
 }
 
 /// A linked consumer can supply its machine library and its optional
-/// loops and recursion extensions in place of empty sources. The graph
+/// loops, recursion and view extensions in place of empty sources. The graph
 /// still carries every declaration and proof. The caller pins statements;
 /// the kernel checks the resulting graph independently of this elaborator.
 pub fn elaborate_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: bool = false,
                        machine: Option<oath.core.Segment> = .None,
                        extension: Option<oath.core.Segment> = .None,
-                       recursion: Option<oath.core.Segment> = .None)
+                       recursion: Option<oath.core.Segment> = .None,
+                       views: Option<oath.core.Segment> = .None)
     -> GraphCandidate fails { Diagnostic }
 {
     let origin = Position {}
@@ -88,7 +89,8 @@ pub fn elaborate_graph(imports: Vec<Imports>, texts: Vec<str>, statements_only: 
             }
         }
         let supplied = if i == 0 { machine } else if entry.name == "loops" { extension }
-            else if entry.name == "recursion" { recursion } else { Option<oath.core.Segment>.None }
+            else if entry.name == "recursion" { recursion } else if entry.name == "views" { views }
+            else { Option<oath.core.Segment>.None }
         if supplied is .Some(part) {
             let valid = if i == 0 { entry.name == "machine" && part.deps.len() == 0 }
                 else if entry.name == "loops" { part.deps == [0u64] }

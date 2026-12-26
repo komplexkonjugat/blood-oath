@@ -1,0 +1,153 @@
+/// The manifest and concrete records describe arguments in parameter
+/// order. Array dimensions belong to the type, even for empty arrays.
+/// The limits here apply to concrete evidence only.
+namespace oath
+
+@derive(Copy, Eq, bind.Pack)
+enum ViewType { U32, U64, Slice, Array(u32) }
+
+fn ViewType.sequence(t: ViewType) -> bool { t is .Slice | .Array }
+
+fn ViewType.label(t: ViewType) -> str {
+    match t {
+        .U32 => "u32"
+        .U64 => "u64"
+        .Slice => "[u32]"
+        .Array(n) => "[u32;$n]"
+    }
+}
+
+fn view_type(s: str) -> ViewType fails { Problem } {
+    let bad = Problem { why: "expected u32, u64, [u32] or [u32;N]" }
+    if s == "u32" { return .U32 }
+    if s == "u64" { return .U64 }
+    if s == "[u32]" { return .Slice }
+    if !s.starts_with("[u32;") || !s.ends_with("]") { fail bad }
+    let count = std.text.trim(s[5..s.len-1])
+    let n = coordinate(count)?
+    if n > maximum(32) || count != "$n" { fail bad }
+    .Array(n.to_u32())
+}
+
+fn parameter(m: compiler.BirModule, ty: u32) -> ViewType fails { Problem } {
+    let bad = Problem { why: "unsupported immutable parameter type" }
+    match m.types.get_cloned(ty.to_u64()) ?? fail bad {
+        .Scalar { scalar: .U32 } => .U32
+        .Scalar { scalar: .U64 } => .U64
+        .Array { elem, len } => {
+            if m.types.get_cloned(elem.to_u64()) != .Some(.Scalar { scalar: .U32 }) { fail bad }
+            .Array(len)
+        }
+        .Slice { elem } => {
+            if m.types.get_cloned(elem.to_u64()) != .Some(.Scalar { scalar: .U32 }) { fail bad }
+            .Slice
+        }
+        _ => fail bad
+    }
+}
+
+@derive(Eq, bind.Pack)
+struct ViewArg { ty: ViewType, word: u64 = 0, items: Vec<u32> = [] }
+
+fn ViewArg.json(x: ViewArg) -> std.json.Value {
+    if !x.ty.sequence() { return std.json.Value.from_u64(x.word) }
+    let values: Vec<std.json.Value> = [std.json.Value.from_u64(n.to_u64()) for n in x.items]
+    .List { items: move values.items }
+}
+
+@derive(std.Json)
+struct ViewWitness {
+    version: u64 = 2
+    inputs: Vec<str>
+    values: Vec<std.json.Value>
+}
+
+fn view_witness(xs: Vec<ViewArg>) -> ViewWitness {
+    ViewWitness { inputs: [x.ty.label() for x in xs], values: [x.json() for x in xs] }
+}
+
+fn view_args(types: Vec<ViewType>, value: std.json.Value) -> Vec<ViewArg> fails { Problem } {
+    let bad = Problem { why: "structured argument arity, type, length or word range mismatch" }
+    let .List { items } = value else { fail bad }
+    if types.len() == 0 || types.len() > 64 || types.len() != items.len() { fail bad }
+    // Validate the bounded JSON before allocating any typed sequence.
+    let remaining = compiler.MAX_SEQUENCE_ITEMS
+    for i in 0..types.len() {
+        let ty = types[i]
+        if ty.sequence() {
+            let .List { items: xs } = items[i] else { fail bad }
+            if xs.len() > remaining || (ty is .Array(n) && xs.len() != n.to_u64()) { fail bad }
+            remaining -= xs.len()
+            for j in 0..xs.len() { if (xs[j].as_u64() ?? fail bad) > maximum(32) { fail bad } }
+        } else {
+            let n = items[i].as_u64() ?? fail bad
+            if ty is .U32 && n > maximum(32) { fail bad }
+        }
+    }
+    let args: Vec<ViewArg> = []
+    for i in 0..types.len() {
+        let a = ViewArg { ty: types[i] }
+        if items[i] is .List { items: xs } {
+            for j in 0..xs.len() { a.items.push((xs[j].as_u64() ?? fail bad).to_u32()) }
+        } else { a.word = items[i].as_u64() ?? fail bad }
+        args.push(move a)
+    }
+    args
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+struct ViewManifest {
+    version: u64
+    mode: str
+    model: str
+    target: str
+    callee: str
+    inputs: Vec<str>
+    result: str
+    spec: str
+    domain: str
+    limit: str
+    condition: str
+    function: str
+    witness: std.json.Value
+}
+
+struct ViewRequest {
+    manifest: ViewManifest
+    types: Vec<ViewType>
+    result: ViewType
+    witness: Vec<ViewArg>
+}
+
+fn parse_views(text: str) -> ViewRequest fails { Problem } {
+    let m = std.json.decode<ViewManifest>(text) ?? fail Problem { why: "invalid or non-strict slice manifest" }
+    if m.version != 2 || m.mode != "slices" || m.model != MODEL {
+        fail Problem { why: "expected a version 2 slices manifest for $MODEL" }
+    }
+    if m.target == "" || m.inputs.len() == 0 || m.inputs.len() > 64 || !oath.proof.binder_name(m.domain) ||
+       !oath.proof.binder_name(m.function) || !oath.proof.binder_name(m.limit) || !oath.proof.binder_name(m.condition) ||
+       !m.spec.ends_with(".proof") || !oath.proof.binder_name(m.spec[0..m.spec.len-6]) {
+        fail Problem { why: "expected a target, inputs, a sibling name.proof, domain, limit, condition and function" }
+    }
+    let types: Vec<ViewType> = []
+    for s in m.inputs { types.push(view_type(s)?) }
+    let result = view_type(m.result)?
+    if !types.any(|t| t.sequence()) || result.sequence() { fail Problem { why: "expected a view and a scalar result" } }
+    let witness = view_args(types,m.witness)?
+    ViewRequest { manifest: move m, types, result, witness }
+}
+
+fn view_manifest(path: str) -> ViewRequest needs { std.sys.Fs } fails { Problem } {
+    let bytes = std.sys.Fs.read_regular_bounded(path,16384) ?? fail Problem { why: "cannot read slice manifest at $path" }
+    parse_views(std.bytes.to_str(bytes.view_of()) ?? fail Problem { why: "expected UTF-8 manifest" })?
+}
+
+// This only chooses an ABI. The selected verifier parses the complete
+// manifest strictly and checks the independent expected Claim again.
+fn uses_views(path: str) -> bool needs { std.sys.Fs } fails { Problem } {
+    let bytes = std.sys.Fs.read_regular_bounded(path,16384) ?? fail Problem { why: "cannot read frozen manifest at $path" }
+    let obj = std.json.Value.parse_bytes(bytes.view_of()) ?? fail Problem { why: "invalid frozen manifest JSON" }
+    let mode = obj.get("mode") ?? return false
+    mode.as_str() == .Some("slices")
+}

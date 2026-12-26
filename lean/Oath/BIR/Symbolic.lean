@@ -21,6 +21,7 @@ inductive Test where
   | lit (b : Bool)
   | flag (slot : Nat)
   | eq (x y : Expr)
+  | ne (x y : Expr)
   | le (x y : Expr)
   | lt (x y : Expr)
   | fits (t : Ty) (x : Expr)
@@ -83,6 +84,7 @@ def Test.atState (x : Nat → Nat) (s : Values) : Test → Bool
   | .lit b => b
   | .flag i => (s i).2
   | .eq a b => decide (a.atState x s = b.atState x s)
+  | .ne a b => !decide (a.atState x s = b.atState x s)
   | .le a b => decide (a.atState x s ≤ b.atState x s)
   | .lt a b => decide (a.atState x s < b.atState x s)
   | .fits t a => decide (a.atState x s < 2 ^ t.bits)
@@ -148,6 +150,7 @@ def calculate (t : Ty) (a b : Expr) : Bin → Option (Cell × Option Test)
     | .lit (d+1) => some (.num (.rem a d),some (.lt (.lit 0) b))
     | _ => none
   | .eq => some (.bit (.eq a b),none)
+  | .ne => some (.bit (.ne a b),none)
   | .lt => some (.bit (.lt a b),none)
   | .le => some (.bit (.le a b),none)
   | .gt => some (.bit (.lt b a),none)
@@ -224,7 +227,7 @@ def explore (p : Program) (mode : Mode) (cut : Option Cut) : Nat → Frame Cell 
       let .num a ← s.get (.reg r) | none
       return .returned a
     | .trap k i => return .stop (terminal mode 0 k i)
-    | .tuple .. | .project .. | .call .. => none
+    | .tuple .. | .project .. | .call .. | .access _ => none
 
 def trace (p : Program) (mode : Mode) := explore p mode none
 

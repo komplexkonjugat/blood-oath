@@ -1,0 +1,69 @@
+import views
+
+// Two ordered word arguments and a normal return are checked at the
+// call. When the input guard fails the continuation cannot be observed.
+def represented_pair(a: Nat, b: Nat) -> Bool {
+    both(le(a,capacity(32)),le(b,capacity(32)))
+}
+def call_guard(f: Nat -> Nat -> machine.Run, a: Nat, b: Nat) -> Bool {
+    both(represented_pair(a,b),both(lt(a,b),normal(f(a,b))))
+}
+theorem call_ok(f: Nat -> Nat -> machine.Run, hf: Midpoint(f), a: Nat, b: Nat,
+                ha: machine.Fits(32,a), hb: machine.Fits(32,b), h: Lt(a,b)) ->
+    And(Holds(call_guard(f,a,b)),Mean(a,b,value(f(a,b)))) {
+    let c = midpoint_call(f,hf,a,b,ha,hb,h);
+    pair(both_intro(represented_pair(a,b),both(lt(a,b),normal(f(a,b))),
+        both_intro(le(a,capacity(32)),le(b,capacity(32)),ha,hb),
+        both_intro(lt(a,b),normal(f(a,b)),h,fst(c))),snd(c))
+}
+theorem replace_call(f: Nat -> Nat -> machine.Run, g: Nat -> Nat -> machine.Run,
+                     hf: Midpoint(f), hg: Midpoint(g), a: Nat, b: Nat,
+                     p: Nat -> machine.Run, q: Nat -> machine.Run,
+                     same_result: forall(r: Nat) -> p(r) == q(r)) ->
+    guard(call_guard(f,a,b),p(value(f(a,b)))) == guard(call_guard(g,a,b),q(value(g(a,b)))) {
+    let ok = represented_pair(a,b);
+    let x = both(lt(a,b),normal(f(a,b)));
+    let y = both(lt(a,b),normal(g(a,b)));
+    cases ok {
+        True(words) => cases lt(a,b) {
+            True(h) =>
+                let ha = both_left(le(a,capacity(32)),le(b,capacity(32)),words);
+                let hb = both_right(le(a,capacity(32)),le(b,capacity(32)),words);
+                let u = call_ok(f,hf,a,b,ha,hb,h);
+                let v = call_ok(g,hg,a,b,ha,hb,h);
+                let e = trans(fst(snd(snd(u))),symm(fst(snd(snd(v)))));
+                rw(fst(u),fst(v),e,same_result(value(g(a,b))))
+            False(stop) =>
+                let no: Fails(call_guard(f,a,b)) =
+                    both_false_right(ok,x,both_false_left(lt(a,b),normal(f(a,b)),stop));
+                let no2: Fails(call_guard(g,a,b)) =
+                    both_false_right(ok,y,both_false_left(lt(a,b),normal(g(a,b)),stop));
+                rw(no,no2,refl)
+        }
+        False(bad) =>
+            let no: Fails(call_guard(f,a,b)) = both_false_left(ok,x,bad);
+            let no2: Fails(call_guard(g,a,b)) = both_false_left(ok,y,bad);
+            rw(no,no2,refl)
+    }
+}
+
+// No extensionality: the induction hypothesis compares just the states
+// passed to a continuation. The two visits have the same finite bound.
+def Aligned(A: Type, s: loops.Step(A), t: loops.Step(A)) -> Type {
+    forall(a: A, p: A -> machine.Run, q: A -> machine.Run) ->
+        (forall(b: A) -> p(b) == q(b)) -> s(a,p) == t(a,q)
+}
+theorem visit_eq(A: Type, s: loops.Step(A), t: loops.Step(A), h: Aligned(A,s,t), k: Nat) ->
+    forall(a: A) -> visits(A,s,k,a) == visits(A,t,k,a) {
+    induction k {
+        Zero => fn(_) => refl
+        Succ(n,ih) => fn(a) => h(a,visits(A,s,n),visits(A,t,n),ih)
+    }
+}
+theorem replace_run(P: Nat -> Type, p: Nat -> machine.Run, q: Nat -> machine.Run,
+                    eq: forall(k: Nat) -> p(k) == q(k), ok: Finite(P,p)) ->
+    EqualRuns(p,q) {
+    let k = fst(ok);
+    let yes = fst(snd(ok));
+    pair(k,pair(k,pair(yes,pair(trans(symm(cong(normal,eq(k))),yes),cong(value,eq(k))))))
+}

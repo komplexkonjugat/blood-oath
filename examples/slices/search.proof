@@ -1,0 +1,15 @@
+import views
+
+// Only the exact position depends on sortedness. Safety, termination
+// and the limit apply to every represented slice of this length.
+def ordered(xs: List<Nat>) -> Nat -> Bool {
+    induction xs {
+        Empty => fn(_) => True
+        Link(x,_,ih) => fn(t) => both(le(t,x),ih(x))
+    }
+}
+def Domain(xs: List<Nat>, key: Nat) -> Bool { le(length(Nat,xs),capacity(32)) }
+def Limit(xs: List<Nat>, key: Nat) -> Nat { length(Nat,xs) }
+def Sorted(xs: List<Nat>, key: Nat) -> Bool { ordered(xs,0) }
+def Lower(xs: List<Nat>, key: Nat) -> Nat { linear(Nat,fn(x) => lt(x,key),xs) }
+def Upper(xs: List<Nat>, key: Nat) -> Nat { linear(Nat,fn(x) => le(x,key),xs) }

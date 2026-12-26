@@ -53,7 +53,7 @@ private def check (modules names : Array String) : IO Unit := IO.FS.withTempDir 
 
 def main (args : List String) : IO Unit := do
   let names ← roots "Audit.lean"
-  unless names.size >= 160 &&
+  unless names.size >= 188 &&
       ["Oath.action_replace","Oath.action_up","Oath.Red.betaMany","Oath.Ty.appMany",
        "Oath.checkModule_sound","Oath.consistency","Oath.module_consistency",
        "Oath.extension_consistency","Oath.checkModule_prefixes","Oath.Red.opaqueSlot",
@@ -63,7 +63,10 @@ def main (args : List String) : IO Unit := do
        "Oath.Graph.slot_injective","Oath.LocalTables.counts","Oath.Segments.chainRelocated",
        "Oath.Segments.chainGraph","Oath.Segments.afterBlock","Oath.checkGraph_sound",
        "Oath.checkGraph_zero","Oath.checkGraph_prefixes","Oath.checkGraph_binding","Oath.checkGraph_opaque",
-       "Oath.Examples.diamond_derivable","Oath.Examples.diamond_sibling",
+        "Oath.Examples.checked","Oath.Examples.derivation","Oath.Examples.opaque_stuck",
+        "Oath.Examples.unused_cycle","Oath.Examples.wrong_index","Oath.Examples.ignored_branch",
+        "Oath.Examples.diamond_order","Oath.Examples.diamond_checked",
+        "Oath.Examples.diamond_derivable","Oath.Examples.diamond_sibling",
        "Oath.Examples.diamond_dependency","Oath.Examples.diamond_reordered",
        "Oath.Segments.table_stack","Oath.Segments.extend_bindings","Oath.Segments.chainBindings",
        "Oath.Segments.theoremStep","Oath.Segments.afterPart","Oath.Segments.finishParts",
@@ -85,11 +88,27 @@ def main (args : List String) : IO Unit := do
         "Oath.BIR.Calls.normal_execution","Oath.BIR.Calls.denied_execution",
        "Oath.BIR.Computation.family_denotes","Oath.BIR.Computation.correct","Oath.BIR.Computation.admitted",
        "Oath.BIR.Contract.checkModule_adequate","Oath.BIR.Frozen.checkGraph_adequate",
-       "Oath.BIR.Frozen.refuse_mismatch","Oath.BIR.Equiv.sound","Oath.BIR.Equiv.checkGraph_adequate"].all names.contains do
+        "Oath.BIR.Frozen.refuse_mismatch","Oath.BIR.Equiv.sound","Oath.BIR.Equiv.checkGraph_adequate",
+        "Oath.BIR.Slice.load_word","Oath.BIR.Slice.maximum_first","Oath.BIR.Slice.narrow_iff",
+        "Oath.BIR.Slice.return_to_caller","Oath.BIR.Slice.denial_blames_caller",
+        "Oath.BIR.Slice.observe_sound","Oath.BIR.Slice.walk_sound","Oath.BIR.Slice.recover_sound",
+        "Oath.BIR.Slice.pins_of_checked","Oath.BIR.Slice.Pins.read","Oath.BIR.Slice.Pins.trunc",
+        "Oath.BIR.Slice.Pins.legal","Oath.BIR.Slice.Effect.denotes","Oath.BIR.Slice.Path.denotes",
+        "Oath.BIR.Slice.Body.denotes","Oath.BIR.Slice.Callee.covered","Oath.BIR.Slice.Callee.sound",
+        "Oath.BIR.Slice.Spec.checkGraph_adequate","Oath.BIR.Slice.Spec.refuse",
+         "Oath.BIR.Slice.Spec.checkGraph_substitution","Oath.BIR.Slice.Spec.counter_sound",
+         "Oath.BIR.Slice.Spec.checkGraph_refutes"].all names.contains do
     throw (IO.userError "incomplete formal theorem selection")
+  let refusals ← roots "Refusal.lean"
+  unless ["refuse_entry","observation","mismatch","mismatchView","guard_refused","branch_refused",
+          "mul_refused","back_refused","rise_refused","field_refused","read_refused","call_refused",
+          "budget"].all (fun n => refusals.contains s!"Refusal.{n}") do
+    throw (IO.userError "incomplete universal refusal or kernel smoke suite")
+  let base := #["Oath","Oath.Examples","Refusal"]
+  let names := names ++ refusals
   match args with
-  | [] => check #["Oath","Oath.Examples"] names
-  | ["--artifacts"] =>
+  | [] => check base names
+  | ["--full-artifacts"] =>
     let pairs ← roots "KernelReplay.lean"
     unless pairs.size >= 32 && ["paths_derivable","flags_derivable","halves_derivable","unsigned_derivable",
              "execution_derivable","bridge_derivable","midpoint_derivable",
@@ -123,7 +142,10 @@ def main (args : List String) : IO Unit := do
             "rise_fault_checked","rise_fault_refused","field_fault_checked","field_fault_refused"].all
               results.contains do
       throw (IO.userError "incomplete recursive theorem selection")
-    check (#["Oath","Oath.Examples","KernelReplay","ScalarReplay","LoopReplay","LoopSemantics",
-             "FaultReplay"] ++ recursion)
-      (names ++ pairs ++ scalar ++ runs ++ loops ++ controls ++ results)
-  | _ => throw (IO.userError "usage: lean --run External.lean [--artifacts]")
+    let views ← roots "ViewReplay.lean"
+    unless views.contains "views_graph_checked" do
+      throw (IO.userError "missing immutable library replay")
+    check (base ++ #["KernelReplay","ScalarReplay","LoopReplay","LoopSemantics",
+             "FaultReplay","ViewReplay"] ++ recursion)
+      (names ++ pairs ++ scalar ++ runs ++ loops ++ controls ++ results ++ views)
+  | _ => throw (IO.userError "usage: lean --run External.lean [--full-artifacts]")

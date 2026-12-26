@@ -6,14 +6,14 @@
 |---|---|---|
 | `proof check`, `proof certify`, `proof replay` | Mathematical definitions and statements, from source or an exported specification on replay | `oath.core` checks every declaration in an ordered module or, with `--dag`, a graph of modules. Universally quantified inputs have no machine-size bound. |
 | `prove`, `replay` | A Blood package, selected function and ordinary contracts | The consumer reconstructs an ordered module from source clauses and linked BIR. `oath.core` checks every declaration. Blood's evaluator must also agree on a concrete normal return. |
-| `prove`, `replay` with `--frozen` | A Blood function, [manifest and specification](docs/FROZEN.md), and an independently approved Claim digest | The consumer reconstructs the specification and linked obligations. `oath.core` checks the whole graph. Success requires normal return with the specified value on the approved domain and a concrete admission witness. |
+| `prove`, `replay` with `--frozen` | A Blood function, [manifest and specification](docs/FROZEN.md), and an independently approved Claim digest | Check the whole graph against the reconstructed specification and linked obligations. Scalar entries return the specified value on the approved domain. [Immutable entries](docs/SLICES.md) have a result bound and a condition for exactness. Both require a concrete admission. |
 | `equiv` | Two Blood functions, their manifests and a single approved Claim digest | The consumer checks both implementations, both admissions and a [pointwise equality theorem](docs/FROZEN.md#check-a-substitution) in one graph. |
 
-The [Lean project](lean/README.md) certifies the calculus and a separate checking algorithm. For eight [programs](lean/README.md#scalar-bir-adequacy) it also derives execution properties directly from serialized BIR and the checked certificates, including substitution of a loop by a straight-line expression and agreement between two recursive implementations. Source lowering and compiled native code remain outside those proofs.
+The [Lean project](lean/README.md) certifies the calculus, a separate checking algorithm and the connection between checked statements and execution in its BIR machines. Compiled Lean independently checks the distributed programs against consumer-selected specifications. [Optional kernel reductions](lean/README.md#real-proofs-by-lean-kernel-reduction) also close the proofs for eight scalar programs and two comparisons. Source lowering and compiled native code remain outside those proofs.
 
 ## Extending Blood
 
-**Every valid Blood program should remain valid unchanged.** Blood Oath 0.3.3 embeds [Blood 0.0.23](https://github.com/anomalyco/blood/tree/v0.0.23) with a [49-line patch](integration/blood-0.0.23.patch). The patch exposes the ordinary driver and recognizes a bare `@oath` on functions. Naming a function explicitly lets a project use the same source with stock Blood. Dependent types currently live in separate `.proof` files.
+**Every valid Blood program should remain valid unchanged.** Blood Oath 0.4.0 embeds [Blood 0.0.23](https://github.com/anomalyco/blood/tree/v0.0.23) with a [49-line patch](integration/blood-0.0.23.patch). The patch exposes the ordinary driver and recognizes a bare `@oath` on functions. Naming a function explicitly lets a project use the same source with stock Blood. Dependent types currently live in separate `.proof` files.
 
 The [compatibility tests](integration/cli_tests.blood) exercise ordinary packages with both compilers, including Blood's unmodified core tests and dot calls whose visibility changes with the [package dependencies](https://github.com/anomalyco/blood/blob/v0.0.23/docs/guide/packages.md). Verification respects the target's toolchain pin and the compiler's namespace rules for external packages.
 
@@ -35,8 +35,13 @@ An ordinary Blood function can still run when verification returns `Unknown`. Co
 
 Today the verifier follows the linked bodies of ordinary direct calls. For
 one self-recursive function it constructs a separate [recursion obligation](docs/BRIDGE.md#direct-recursion).
-`equiv` compares two entries on their shared domain. Reusing an independently
-verified callee inside a caller remains a separate goal.
+For a [read-only slice caller](docs/BRIDGE.md#from-a-scalar-proof-to-a-caller-proof)
+it can reuse an independently proved `u32` midpoint. The call ID selects
+the body. The verifier links the same unit separately, compares the
+relocated frame, reconstructs the full scalar statements and checks their
+proofs together with the caller. The caller must justify every call,
+including on inputs where the exact result is unconstrained. General
+callee interfaces and mutable arguments remain open.
 
 ## Agent-first verification
 
@@ -62,7 +67,7 @@ When an agent revises a function, the verification report should separate change
 
 An agent or automated prover can submit a proof certificate containing evidence for the obligations. A deterministic checker must validate it without repeating proof search or calling an AI model. A counterexample must replay against the same program and contract.
 
-Each linked result [identifies](oath/link.blood) the selected program, contract and referenced definitions, compiler image and library, verification model and assumptions. `--version --json` exposes the five pinned OCS digests and checker. OCS contains the claims and transparent definitions; OCP carries the opaque proofs. OGS and OGP group these records into graphs. A concrete violation uses a separate negative-only OCV file.
+Each linked result [identifies](oath/link.blood) the selected program, contract and referenced definitions, compiler image and library, verification model and assumptions. `--version --json` exposes the five scalar prefix digests, the immutable library segment digest and the checker. OCS contains the claims and transparent definitions; OCP carries the opaque proofs. OGS and OGP group these records into graphs. A concrete violation uses a separate negative-only OCV file.
 
 Those inputs key a content-addressed proof cache. An unrelated edit can leave reusable evidence intact. A changed callee, imported predicate or arithmetic model invalidates dependent results. [Fresh, cached and explicitly replayed proofs](oath/main.blood) all pass through the same checks for their mode. The verifier compares the [whole contract OCS](oath/replay.blood) or [frozen prefix and root](oath/frozen_replay.blood) and checks every proof from scratch. No checked prefix or positive Boolean verdict can be supplied by a producer.
 
@@ -170,6 +175,13 @@ each module's own slot numbering. A distinct ordered subject binds the
 Claim and both Implementations. Replaying a different pair requires a
 fresh comparison against the newly linked bodies.
 
+A conditional specification changes that argument. On unsorted input the
+two [search implementations](examples/binary_search.blood) can each meet
+their bound without returning the same index. The [caller comparison](oath/view_equiv.blood)
+therefore reconstructs an equality on the whole safety domain. The proof
+uses the unique value guaranteed by `Mean` at each call and carries the
+equality through the loop. It needs no assumption of sortedness.
+
 **Large arithmetic.** [Compact naturals](docs/PROOFS.md#large-naturals)
 use transparent doubling and successor. A proof producer can compute a
 product with machine arithmetic, but the result needs a term built from
@@ -197,7 +209,7 @@ A cleanup proof must distinguish normal returns, declared failures, and traps. B
 
 ## Checking Blood contracts
 
-The [linked fragment](docs/BRIDGE.md) covers pure scalar programs with at most 64 total input bits and acyclic direct calls. A program may also use one structured scalar loop, a restricted first-true scan or [one directly recursive function](docs/BRIDGE.md#direct-recursion). The recursive function can return an integer or an ordered pair of nonnegative `i64` values. Compiler-inferred `NoWrap`, `NonZero` and `.Proved` bounds facts produce obligations in the execution model. Each guard must hold on the paths reaching it. The model includes explicit rules for unsigned wrapping addition and subtraction. Unsupported operations are refused.
+The [scalar fragment](docs/BRIDGE.md#control-flow-and-arithmetic) covers pure programs with at most 64 total input bits and acyclic direct calls. A program may also use one structured scalar loop, a restricted first-true scan or [one directly recursive function](docs/BRIDGE.md#direct-recursion). The recursive function can return an integer or an ordered pair of nonnegative `i64` values. Compiler-inferred `NoWrap`, `NonZero` and `.Proved` bounds facts produce obligations in the execution model. Each guard must hold on the paths reaching it. The model includes explicit rules for unsigned wrapping addition and subtraction. Unsupported operations are refused.
 
 Extract the contract and Blood intermediate representation (BIR) from the same compiler build. Generate obligations for **total correctness**:
 
@@ -259,6 +271,27 @@ implementations disagreeing without this evidence cannot identify the
 incorrect one. For a trap, the domain proof alone supplies the mathematical
 premise; the verifier separately confirms the trap.
 
+### Read-only inputs
+
+The [immutable profile](docs/BRIDGE.md#immutable-library-entries) uses
+Blood's `Library` ABI. It represents each borrowed `[u32]` or `[u32;N]`
+as a list of words, with a `u64` length and the exact fixed dimension
+where applicable. A borrowed view can be observed through length and
+indexed reads. No operation can change the view, escape it or compare
+its address. The same description therefore covers overlapping read-only
+inputs. A subscript must be in range even if its value is discarded.
+`IndexMax` creates a further obligation on the index.
+
+The [consumer](oath/view_claim.blood) approves four transparent definitions:
+domain, result bound, exactness condition and reference function. For
+represented inputs in the domain, execution must terminate normally with
+a result at most the bound. If the condition holds, that result must also
+equal the reference. The concrete witness must meet both predicates.
+For [binary search](docs/SLICES.md#separate-safety-from-sortedness),
+`length < 2³²` suffices for safety; sortedness gives the insertion position.
+For [first difference](docs/SLICES.md#compare-two-slices), exactness holds
+on the entire domain, which limits only the shorter length to `u32`.
+
 ### Verdicts
 
 - **Proved:** the checker accepts evidence for all obligations under the listed assumptions.
@@ -271,7 +304,7 @@ In contract mode a false entry precondition excludes an input. An error evaluati
 
 The proof author and proof search tools are outside the trusted base. Users still need to review the contracts and the specifications they reference. Both checks rely on correct execution of the checker itself, including the compiler, runtime and standard library it uses.
 
-**Formal certification.** [Lean](lean/README.md) proves preservation, consistency under ordered extension and sound acceptance for its module and graph checkers. Opaque witnesses establish semantic validity while staying unavailable to conversion. Lean's kernel checks literal tables for 13 standalone modules, including both midpoints, the scan, `countdown` and `recede`, plus the `unsigned` graph and all six linked graphs. The independent Rust kernel `nanoda` checks the exported theorem closures. File identification, certificate decoding, Blood's arena implementation and the compiled executables remain separate obligations.
+**Formal certification.** [Lean](lean/README.md) proves preservation, consistency under ordered extension and sound acceptance for its module and graph checkers. Opaque witnesses establish semantic validity while staying unavailable to conversion. The independent Rust kernel `nanoda` checks the exported theorem closures. The [routine workflow](lean/README.md#certification-coverage) covers universal verifier and BIR soundness, mismatch refusals and a bounded set of small reductions. Each packaged proof also gets compiled Lean replay. Opt-in certification adds kernel reductions of selected tables and envelopes. File identification, certificate decoding, Blood's arena implementation and compiled execution remain separate obligations.
 
 **Mathematical replay.** For an independently supplied `.ocs`, review the
 [fixed signature](kernel/core/signature.blood), [typing](kernel/core/check.blood),
@@ -300,11 +333,20 @@ cover the `recede` contract and the `bisect` and `split` implementations
 of doubling. The independent comparison checks which field `split` reads
 and which values survive the two calls in `bisect`.
 
-The diagram shows the separate inputs to that check. The operational semantics define the scalar model under review. Agreement with Blood's implementation of v31, selection of the intended source and specification, and support for other BIR fragments remain open. The ordinary `prove` and `replay` commands run without Lean.
+**Independent immutable check.** The [Lean machine](lean/README.md#immutable-views-and-calls)
+keeps view inputs separate from scalar cells. It follows calls by definition
+ID and resumes a suspended caller with the computed word. A denial in the
+scalar machine becomes a precondition trap at the call site. The adequacy
+theorem requires a checked graph, an interpretation of the consumer's
+specification and successful validation against the actual bytes. For a
+refutation, the checked pointwise proof and a disagreeing machine execution
+rule out every positive graph for that specification and program.
+
+The diagram shows the separate inputs to the independent check. Agreement with Blood's implementation of v31, selection of the intended source and specification, and support for other BIR fragments remain open. The ordinary `prove` and `replay` commands run without Lean.
 
 ```mermaid
 flowchart TD
-    accTitle: Independent scalar proof validation
+    accTitle: Independent BIR proof validation
     accDescr: The checker receives the serialized BIR, the consumer's specification, the proof certificate and the formal BIR semantics.
     S[Blood source] -->|Pinned compiler| B[Serialized BIR]
     B -->|Verification engine| C[Proof certificate]
@@ -357,6 +399,7 @@ The same calculus supports both a fixed-width midpoint and proofs about families
 - [x] Derive [execution theorems](lean/README.md#scalar-bir-adequacy) from eight serialized BIR programs and their checked proofs.
 - [x] Check [a scalar loop and a straight-line replacement](docs/FROZEN.md#check-a-substitution) against the same frozen function and replay the equality proof.
 - [x] Prove [two recursive implementations](docs/FROZEN.md#prove-a-recursive-function) equivalent, including sibling calls and tuple projection.
+- [x] Reuse an independently checked midpoint in [lower and upper binary searches](docs/SLICES.md), replace it under both loops and verify a [two-slice comparison](examples/first_diff.blood).
 
 ### Midpoint verification
 
@@ -385,7 +428,7 @@ Returning `lo` gives the exact midpoint only for the 255 intervals containing a 
 - [x] Refute the safe midpoint implementation if its postcondition overflows while computing `(lo + hi) / 2` in `u8`.
 - [x] Reject a certificate for a different function body or a weaker contract, such as a range-only proof when the exact midpoint is required.
 - [x] Reject corrupted certificates and certificates missing a required proof.
-- [x] Independently reject [valid proofs of incorrectly translated runs](docs/BRIDGE.md#translator-faults) after omitting an arithmetic guard, reversing a branch, carrying a stale loop variable or reading the wrong field of a recursive result.
+- [x] Independently reject [valid proofs of incorrectly translated runs](docs/BRIDGE.md#translator-faults) after omitting a guard or a read, reversing a branch, carrying a stale loop variable, reading the wrong field of a recursive result or selecting the wrong scalar body.
 - [x] Reject proofs with holes and all attempts to introduce user axioms.
 - [x] Require a normal-return witness. For `lo < hi && hi <= lo` report [possible vacuity](oath/model_tests.blood#L87-L90) and return `Unknown`. Failure to find a witness alone cannot establish that the domain is empty.
 - [x] Return `Unknown` for unsupported operations and exhausted proof budgets. Keep all required targets in the report.

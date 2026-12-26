@@ -6,6 +6,12 @@ any of those inputs. An overflow check alone would miss the error.
 Here the consumer chooses the mathematical function and its domain
 independently of the Blood source and the proof author.
 
+This guide covers scalar inputs. For read-only `[u32]` and `[u32;N]`
+arguments see [Verifying read-only slices](SLICES.md). Its version 2
+manifest keeps a safety domain and a result bound separate from the
+condition for exactness. For example, an unsorted input still has to
+terminate and stay in bounds.
+
 ## Review the claim
 
 After [building](../README.md#get-started), run the examples below from
@@ -370,8 +376,8 @@ Changing only a private proof can preserve every statement and change
 the evidence ID. Changing the private lemmas can also change the OGS
 digest. Changing the compiler image requires fresh linked evidence.
 
-For example, the switch to Blood 0.0.23 preserves the approved doubling
-Claim above. The executable and its sealed library change, so the four
+For example, upgrading from Blood Oath 0.3.3 to 0.4.0 preserves the approved
+doubling Claim above. The executable and its sealed library change, so the four
 Implementations and both ordered comparisons need new certificates.
 Reuse the reviewed `.proof` sources with the new executable, then replay
 the new `.ogp` pairs. An unchanged BIR digest alone cannot authorize an
