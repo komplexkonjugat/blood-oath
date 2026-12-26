@@ -1,0 +1,128 @@
+namespace oath
+
+// Keep the implementation and its binding fixed. Only the translator
+// sees a missing guard, a different index, or the pre-write array.
+priv fn omit_check(mut t: Trace, i: u64) {
+    assert t.events[i] is .Guard
+    t.events = [t.events[j] for j in 0..t.events.len() if j != i]
+    for e in mut t.events {
+        if e is .Branch { condition, other } && other > i {
+            e = .Branch { condition, other: other-1 }
+        }
+    }
+}
+
+priv fn cell_faults(dir: str, name: str) needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process }
+    fails { Problem, std.sys.IoError, std.Malformed, oath.core.BadFrame }
+{
+    let opt = repeated_options()
+    opt.file = "lean/Checks/owned/$name.blood"
+    opt.target = "demo.$name"
+    let p = compile(std.sys.Fs.read_text(opt.file)?,opt.target)?
+    let bytes = std.enc.hex_str(p.module.bytes.view_of())
+    assert std.sys.Fs.read_text("lean/Checks/owned/$name-bir.hex")? == "$bytes\n"
+    let t = trace(p)?
+    if name == "nest" {
+        assert t.steps.len() == 2 && t.steps[1].outer == [0u64]
+        assert normal_value(p,t,[1],"nested return",true)? == 1
+        let reset = 0u64
+        for event in t.events {
+            if event is .Enter(i) && t.destinations[i] == 0 { reset = t.states[i][0] }
+            if event is .Back(i) && t.destinations[i] == 0 {
+                assert t.values[reset].expr is .Filled
+                assert t.values[t.states[i][0]].expr is .Carried { step: 1, index: 0 }
+                t.states[i][0] = reset
+            }
+        }
+        assert t.observe([1],true)? is .Normal(0)
+        translator_fault(dir,"owned/nest",opt,p,t,
+            "def D(n: Nat) -> Bool { same(n,1) }\ndef S(n: Nat) -> Nat { 0 }")?
+        return
+    }
+    assert t.steps.len() == 0 && t.events.len() == 7
+    let .Guard { result: rem, .. } = t.events[1] else { assert false; return }
+    let .Guard { result: store, .. } = t.events[2] else { assert false; return }
+    let .Guard { result: load, .. } = t.events[4] else { assert false; return }
+    assert t.values[rem].expr is .Binary { op: .IntRemChecked, y: 0, .. }
+    let .Byte { array, bounds, write: .Some(v), .. } = t.values[store].expr else { assert false; return }
+    let .Byte { array: updated, index, write: .None, .. } = t.values[load].expr else { assert false; return }
+    assert updated == store && t.values[array].expr is .Filled
+    for (fault,n,wrong) in [("rem",0u64,1u64),("store",4,0),("load",2,0),("index",1,1),("stale",3,0)] {
+        let u = t.clone()
+        if fault == "index" {
+            u.values[store].expr = .Byte { array, index: 0, bounds, write: .Some(v) }
+        } else if fault == "stale" {
+            u.values[load].expr = .Byte { array, index, bounds, write: .None }
+        } else {
+            let (trap,_) = confirm_trap(p,t,[n],true)?
+            assert trap.trap == (if fault == "rem" { "division_by_zero" } else { "bounds_check" })
+            omit_check(mut u,if fault == "rem" { 1 } else if fault == "store" { 2 } else { 4 })
+        }
+        if fault == "index" || fault == "stale" {
+            assert normal_value(p,t,[n],"array observation",true)? == 1-wrong
+            assert u.observe([n],true)? is .Normal(k) && k == wrong
+        }
+        translator_fault(dir,"owned/$fault",opt,p,u,
+            "def D(n: Nat) -> Bool { same(n,$n) }\ndef S(n: Nat) -> Nat { $wrong }",n)?
+    }
+}
+
+test "owned translator faults recheck six raw proofs under the actual subjects" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio } {
+    let temp = std.r#test.TempDir.with_prefix("oath-owned")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    for name in ["cells","nest"] {
+        try { cell_faults(temp.path(),name)? } catch {
+            Problem { why } => { std.sys.Stdio.write_err_bytes("$name: $why\n")?; assert false }
+            _ => ?
+        }
+    }
+}
+
+test "owned nested loop replay binds updates to the program on cold and cached paths" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let tmp = std.r#test.TempDir.with_prefix("oath-owned-cache")?
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let dir = tmp.path()
+    let file = "lean/Checks/owned/nest"
+    let claim = "9dbd8df31c3c8fa9be3ad86f102c88fb0f3c0d31e90eebd1f4b32bc30a6ee107"
+    let opt = Options { file: "$file.blood", target: "demo.nest", frozen: .Some("$file.oath"),
+        expected: .Some(claim.clone()), attachment: .Some("$file.proof"), cache: .Some(dir.clone()),
+        dump: true, budget: 0 }
+    let src = std.sys.Fs.read_text(opt.file)?
+    let p = compile(src,opt.target)?
+    let first = frozen_report(p,opt)?
+    assert first.code() == 0 && !first.cached && first.witness == [1u64]
+    assert first.graph is .Some(g) && (g.modules,g.fuel,g.peak_nodes,g.nodes) == (4,423724,5992,15927)
+    opt.attachment = .None
+    let cold = opt.clone()
+    cold.cache = .None
+    cold.evidence = .Some(first.evidence.clone())
+    p.base = "$dir/no-producer-library"
+    for request in [cold.clone(),opt.clone()] {
+        let again = frozen_report(p,request)?
+        assert again.goals == first.goals && again.cached == (request.cache is .Some)
+        assert again.evidence_id == first.evidence_id
+    }
+    let graph = read_artifact(first.evidence)?.decode()?
+    let last = graph.len()-1
+    for i in [0u64,1] {
+        let damaged = graph.clone()
+        damaged[last].proofs[i] = oath.core.Terms { nodes: [.Const(.Zero)] }
+        let bad = Artifact { frames: oath.proof.encode_graph(damaged)? }
+        bad.store(opt.file,"$file.oath",first.evidence)?
+        for request in [cold.clone(),opt.clone()] { assert (try frozen_report(p,request)) is .Err }
+    }
+    let changed = compile(src.replace("= 1u8","= 0u8"),opt.target)?
+    assert changed.bir != p.bir && normal_value(changed,trace(changed)?,[1],"changed store",true)? == 0
+    let key = binding(claim,implementation(changed))
+    assert key != first.subject
+    graph[last].spec.entries[0].name = "entry_${key[0..32]}"
+    graph[last].spec.entries[1].name = "live_${key[32..64]}"
+    let _ = checked_graph(graph)?
+    let forged = Artifact { frames: oath.proof.encode_graph(graph)? }
+    forged.store(opt.file,"$file.oath","$dir/$key.ogp")?
+    cold.evidence = .Some("$dir/$key.ogp")
+    for request in [cold.clone(),opt.clone()] {
+        let .Err(error) = try frozen_report(changed,request) else { assert false; return }
+        assert error.why.contains("reconstructed goals")
+    }
+}

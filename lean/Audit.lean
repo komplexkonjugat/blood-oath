@@ -179,6 +179,8 @@ import Lean.Util.CollectAxioms
 #print axioms Oath.BIR.Contract.refuse_denied
 #print axioms Oath.BIR.Frozen.checkGraph_adequate
 #print axioms Oath.BIR.Frozen.refuse_mismatch
+#print axioms Oath.BIR.Frozen.counter_sound
+#print axioms Oath.BIR.Frozen.checkGraph_refutes
 #print axioms Oath.BIR.Equiv.sound
 #print axioms Oath.BIR.Equiv.checkGraph_adequate
 #print axioms Oath.BIR.Slice.load_word

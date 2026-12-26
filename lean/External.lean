@@ -53,7 +53,7 @@ private def check (modules names : Array String) : IO Unit := IO.FS.withTempDir 
 
 def main (args : List String) : IO Unit := do
   let names ← roots "Audit.lean"
-  unless names.size >= 204 &&
+  unless names.size >= 206 &&
       ["Oath.action_replace","Oath.action_up","Oath.Red.betaMany","Oath.Ty.appMany",
        "Oath.checkModule_sound","Oath.consistency","Oath.module_consistency",
        "Oath.extension_consistency","Oath.checkModule_prefixes","Oath.Red.opaqueSlot",
@@ -81,14 +81,14 @@ def main (args : List String) : IO Unit := do
        "Oath.BIR.Loop.recover_sound","Oath.BIR.Loop.tuple_reads","Oath.BIR.Loop.pins_of_checked",
        "Oath.BIR.Loop.witness","Oath.BIR.Loop.Pins.finite","Oath.BIR.Loop.Pins.terminates",
        "Oath.BIR.Loop.Pins.exactRun","Oath.BIR.Loop.Pins.live","Oath.BIR.Loop.Pins.equalRuns",
-         "Oath.BIR.Loop.Body.denotes","Oath.BIR.Loop.normal_execution","Oath.BIR.Loop.denied_execution",
-         "Oath.BIR.Library.guarded_rem","Oath.BIR.Library.number","Oath.BIR.Library.put_denotes",
-         "Oath.BIR.Library.bytes","Oath.BIR.load_store_same","Oath.BIR.load_store_other",
-         "Oath.BIR.Structured.index_sound","Oath.BIR.Structured.maximum_first","Oath.BIR.Structured.outside",
-         "Oath.BIR.Structured.memory_sound","Oath.BIR.Structured.Resumes.install_step",
-         "Oath.BIR.Structured.walk_sound","Oath.BIR.Structured.Path.render_denotes",
-         "Oath.BIR.Structured.Path.denotes","Oath.BIR.Structured.normal_execution",
-         "Oath.BIR.Structured.denied_execution",
+        "Oath.BIR.Loop.Body.denotes","Oath.BIR.Loop.normal_execution","Oath.BIR.Loop.denied_execution",
+        "Oath.BIR.Library.guarded_rem","Oath.BIR.Library.number","Oath.BIR.Library.put_denotes",
+        "Oath.BIR.Library.bytes","Oath.BIR.load_store_same","Oath.BIR.load_store_other",
+        "Oath.BIR.Structured.index_sound","Oath.BIR.Structured.maximum_first","Oath.BIR.Structured.outside",
+        "Oath.BIR.Structured.memory_sound","Oath.BIR.Structured.Resumes.install_step",
+        "Oath.BIR.Structured.walk_sound","Oath.BIR.Structured.Path.render_denotes",
+        "Oath.BIR.Structured.Path.denotes","Oath.BIR.Structured.normal_execution",
+        "Oath.BIR.Structured.denied_execution",
         "Oath.BIR.Calls.walk_sound","Oath.BIR.Calls.recur_sound","Oath.BIR.Calls.recover_sound",
         "Oath.BIR.Calls.pins_of_checked","Oath.BIR.Calls.Path.sub_render","Oath.BIR.Calls.Body.sub_family",
         "Oath.BIR.Calls.Path.denotes","Oath.BIR.Calls.Body.denotes",
@@ -96,6 +96,7 @@ def main (args : List String) : IO Unit := do
        "Oath.BIR.Computation.family_denotes","Oath.BIR.Computation.correct","Oath.BIR.Computation.admitted",
        "Oath.BIR.Contract.checkModule_adequate","Oath.BIR.Frozen.checkGraph_adequate",
         "Oath.BIR.Frozen.refuse_mismatch","Oath.BIR.Equiv.sound","Oath.BIR.Equiv.checkGraph_adequate",
+        "Oath.BIR.Frozen.counter_sound","Oath.BIR.Frozen.checkGraph_refutes",
         "Oath.BIR.Slice.load_word","Oath.BIR.Slice.maximum_first","Oath.BIR.Slice.narrow_iff",
         "Oath.BIR.Slice.return_to_caller","Oath.BIR.Slice.denial_blames_caller",
         "Oath.BIR.Slice.observe_sound","Oath.BIR.Slice.walk_sound","Oath.BIR.Slice.recover_sound",
@@ -109,6 +110,8 @@ def main (args : List String) : IO Unit := do
   let refusals ← roots "Refusal.lean"
   unless ["refuse_entry","observation","mismatch","mismatchView","guard_refused","branch_refused",
           "mul_refused","back_refused","rise_refused","field_refused","read_refused","call_refused",
+          "point_mismatch","rem_refused","store_refused","load_refused","index_refused",
+          "stale_refused","nest_refused",
           "budget"].all (fun n => refusals.contains s!"Refusal.{n}") do
     throw (IO.userError "incomplete universal refusal or kernel smoke suite")
   let base := #["Oath","Oath.Examples","Refusal"]

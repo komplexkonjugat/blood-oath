@@ -30,3 +30,82 @@ test "owned byte arrays cross nested and sequential loop headers without unrolli
         assert normal_value(p,t,[n],"nested marking",true)? == r
     }
 }
+
+priv fn store_mode(p: Program, bounds: compiler.Bounds) -> Program fails { std.Malformed } {
+    let q = p.clone()
+    let edits = 0u64
+    for b in mut q.module.functions[0].function.blocks {
+        for inst in mut b.insts {
+            let op = inst.op.clone()
+            if op is .StorePlace { place, src } && place.projections.len() == 1 &&
+               place.projections[0] is .Index { index, elem_ty, .. } {
+                let at = place.clone()
+                at.projections[0] = .Index { index, elem_ty, bounds }
+                inst.op = .StorePlace { place: at, src }
+                edits += 1
+            }
+        }
+    }
+    assert edits == 1
+    repack(mut q)?
+    q
+}
+
+test "owned read and write safety distinguish a checked trap from a failed compiler proof" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    let p = compile(std.sys.Fs.read_text("lean/Checks/owned/cells.blood")?,"demo.cells")?
+    let t = trace(p)?
+    assert store_mode(p,.Checked)?.bir == p.bir && indexed_variant(p,.Checked)?.bir == p.bir
+    assert (try trace(indexed_variant(p,.Proved,false)?)) is .Err
+    let goals = byte_template(p,t)?
+    for write in [false,true] {
+        let n = if write { 4u64 } else { 2u64 }
+        let (trap,_) = confirm_trap(p,t,[n],true)?
+        assert trap.trap == "bounds_check"
+        for b in [compiler.Bounds.Proved,.IndexMax { max: 0 },.IndexMax { max: 3 }] {
+            let q = if write { store_mode(p,b)? } else { indexed_variant(p,b)? }
+            let u = trace(q)?
+            let changed = byte_template(q,u)?
+            assert p.bir != q.bir && normal_value(q,u,[3],"index zero",true)? == 1
+            if b is .Proved { assert changed == goals }
+            else { assert changed != goals && changed.contains("machine.both(machine.le(") }
+            if b is .IndexMax { max: 3 } {
+                let (checked,_) = confirm_trap(q,u,[n],true)?
+                assert checked.trap == trap.trap
+            } else {
+                assert u.observe([n],true)? is .Fault { kind: .None, .. }
+                assert (try confirm_trap(q,u,[n],true)) is .Err
+                assert try { let _ = execute(q,u,[n])?; false } catch {
+                    blood.eval.Gap { what } => what.contains("bounds") || what.contains("index_max")
+                    blood.eval.Trap { .. } => false
+                }
+            }
+        }
+    }
+}
+
+test "owned slots reject whole-array copies, dynamic storage and invalid initializers" provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    for body in ["let a=[3u8; 3]; let b=a; b[n.to_u64()].to_i64()",
+                 "let a=[3u16; 3]; a[n.to_u64()].to_i64()",
+                 "let a=[0u8,1u8,2u8]; a[n.to_u64()].to_i64()"] {
+        let p = compile("fn f(n: i64) -> i64 { $body }","f")?
+        assert (try trace(p)) is .Err
+    }
+    // Vec brings runtime bindings, so the scalar linker refuses it even
+    // before array admission.
+    let vec = "fn f(n: i64) -> i64 { let a=Vec.filled(3,0u8); a[n.to_u64()].to_i64() }"
+    assert (try compile(vec,"f")) is .Err(Problem { why }) && why.contains("self-contained BIR entry")
+    let p = compile(std.sys.Fs.read_text("lean/Checks/owned/cells.blood")?,"demo.cells")?
+    for mode in 0..3 {
+        let q = p.clone()
+        for b in mut q.module.functions[0].function.blocks {
+            for inst in mut b.insts {
+                if inst.op is .MakeArrayRepeat { dst, elem_ty, len, elem } {
+                    if mode == 0 { inst.op = .MakeArrayRepeat { dst, elem_ty, len: len+1, elem } }
+                    else if mode == 1 { inst.op = .MakeArrayRepeat { dst, elem_ty, len, elem: dst } }
+                    else { inst.op = .Copy { dst, src: elem } }
+                }
+            }
+        }
+        assert (try trace(q)) is .Err
+    }
+}

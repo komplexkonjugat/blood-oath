@@ -48,7 +48,7 @@ def faultGraph (g : Graph) (name : String) : IO Graph := do
   let first := [base,Segment.mk [0] spec []]
   if name == "mul" then return first ++ [⟨[1],root,ps⟩]
   let some loops := g[2]? | throw (IO.userError "missing loop library")
-  if name == "back" then return first ++ [loops,⟨[1,2],root,ps⟩]
+  if name == "back" || name.startsWith "owned/" then return first ++ [loops,⟨[1,2],root,ps⟩]
   let some recursive := g[3]? | throw (IO.userError "missing recursion library")
   return first ++ [loops,recursive,⟨[1,2,3],root,ps⟩]
 
@@ -71,6 +71,10 @@ def squareClaim : Frozen :=
 
 def zeroClaim : Frozen :=
   ⟨repeatedClaim.name,lam N (glob 37 ⋆ ♯0 ⋆ numeral 1),lam N Z,1⟩
+
+def pointClaim (name : String) (x answer : Nat) : Frozen :=
+  ⟨("oath_input:demo." ++ name).toList.map Char.toNat,
+    lam N (glob 37 ⋆ ♯0 ⋆ numeral x),lam N (numeral answer),x⟩
 
 def riseClaim : Frozen :=
   ⟨"oath_input:demo.rise".toList.map Char.toNat,squareClaim.domain,

@@ -1,0 +1,12 @@
+import spec
+import loops
+
+// The native test sets the singleton domain and witness together.
+// The proof uses the actual injected roots, including the live run.
+attach entry := fn(n,h) =>
+    let fit: Holds(I64NatBool(POINT)) = i64_bound(POINT,num_bound(POINT,63));
+    rw(same_eq(n,POINT,h),pair(0,rw(fit,pair(refl,refl))))
+
+attach live :=
+    let ok = goal.entry(POINT,same_refl(POINT));
+    pair(fst(ok),pair(same_refl(POINT),fst(snd(ok))))

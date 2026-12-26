@@ -1,4 +1,4 @@
-/// The one supported loop frame: a local immutable array made from all
+/// The legacy Boolean scan frame: a local immutable array made from all
 /// Boolean arguments, in order, and a u64 cursor initially zero. All other
 /// registers and slots must be defined afresh on every visit to the header.
 namespace oath

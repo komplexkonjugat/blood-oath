@@ -1,0 +1,3 @@
+import double
+
+attach domain := num_le(2,1000000)
